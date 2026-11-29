@@ -595,12 +595,27 @@ vec3 sceneSdf(vec3 p)
 	return vec3(minDist, max(float(finalMaterialId), 0.0), globalBlend);
 }
 
+// INJECTION POINT
+#include "custom_patterns_injection"
+
+#ifndef HAS_CUSTOM_PATTERNS
+vec3 evaluateCustomPattern(int id, MaterialData mat, vec3 worldPos, vec3 normal)
+{
+	return mat.color.xyz;
+}
+#endif
+
 vec3 getMaterial(vec3 p, int id, vec3 N, vec3 dpdx, vec3 dpdy)
 {
 	vec3 color = id < 16 ? u_materials[id].color.xyz : (0.83 * vec3(1.0));
 	vec3 secondaryColor = id < 16 ? u_materials[id].secondaryColor.xyz : vec3(0.0);
 	int pattern = id < 16 ? u_materials[id].pattern : 0;
 	float patternScale = id < 16 ? u_materials[id].patternScale : 1.0;
+
+	if (pattern == 4 && id >= 0 && id < 16) // Custom
+	{
+		return evaluateCustomPattern(id, u_materials[id], p, N);
+	}
 
 	if (pattern > 0)
 	{

@@ -10,6 +10,8 @@
 #include "weird-renderer/resources/Texture.h"
 #include "weird-renderer/scene/Camera.h"
 #include "weird-renderer/scene/Light.h"
+#include <array>
+#include <string>
 #include <vector>
 
 namespace WeirdEngine
@@ -90,6 +92,10 @@ namespace WeirdEngine
 
 			glm::mat4 m_oldCameraMatrix;
 			int m_frameCounter;
+
+			std::array<MaterialPattern, 16> m_lastMaterialPatterns{};
+			std::array<std::string, 16> m_lastMaterialCustomCodes{};
+			bool m_materialPatternsInitialized = false;
 		};
 	} // namespace WeirdRenderer
 } // namespace WeirdEngine

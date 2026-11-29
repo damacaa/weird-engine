@@ -12,7 +12,9 @@ namespace WeirdEngine
 		Checkers = 1,
 		PerlinNoise = 2,
 		Waves = 3,
-		Gradient = 4
+		Gradient = 4,
+		TopEdge = 5,
+		Custom = 6
 	};
 
 	struct Material2D
@@ -26,6 +28,19 @@ namespace WeirdEngine
 		vec4 secondaryColor = vec4(0.0f, 0.0f, 0.0f, 1.0f); // Secondary color for patterns/gradients
 		Pattern2D pattern = Pattern2D::None;
 		float patternScale = 1.0f;
+
+		// Custom GLSL function body evaluated when pattern == Pattern2D::Custom.
+		// Available: mat (color, secondaryColor, patternScale), worldPos (vec2),
+		// dist (float, signed distance in world units, < 0 inside shapes),
+		// normal (vec2, outward unit SDF normal), u_time, u_resolution, hash(vec2).
+		// Must return a vec4 RGBA color (sRGB).
+		std::string customPatternCode = "";
+
+		void setCustomPattern(std::string glslCode)
+		{
+			pattern = Pattern2D::Custom;
+			customPatternCode = std::move(glslCode);
+		}
 	};
 
 	struct Material2DHandle

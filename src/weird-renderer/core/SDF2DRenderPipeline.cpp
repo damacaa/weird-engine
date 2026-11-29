@@ -1224,6 +1224,64 @@ namespace WeirdEngine
 		{
 			PROFILE_SCOPE(m_config.isUI ? "renderMaterialColors (UI)" : "renderMaterialColors (World)");
 
+			// Inject custom 2D material patterns if any changed
+			bool customPatternsDirty = false;
+			bool hasAnyCustomPattern = false;
+			for (int i = 0; i < 16; ++i)
+			{
+				const bool wasCustom = m_materialPatternsInitialized &&
+									   (m_lastMaterialPatterns[i] == Pattern2D::Custom) &&
+									   !m_lastMaterialCustomCodes[i].empty();
+				const bool isCustom =
+					(materials[i].pattern == Pattern2D::Custom) && !materials[i].customPatternCode.empty();
+				if (isCustom)
+				{
+					hasAnyCustomPattern = true;
+				}
+				if (wasCustom != isCustom ||
+					(isCustom && m_lastMaterialCustomCodes[i] != materials[i].customPatternCode))
+				{
+					customPatternsDirty = true;
+				}
+			}
+
+			if (!m_materialPatternsInitialized || customPatternsDirty)
+			{
+				m_materialPatternsInitialized = true;
+				for (int i = 0; i < 16; ++i)
+				{
+					m_lastMaterialPatterns[i] = materials[i].pattern;
+					m_lastMaterialCustomCodes[i] = materials[i].customPatternCode;
+				}
+
+				if (customPatternsDirty)
+				{
+					std::string injectedCode;
+					if (hasAnyCustomPattern)
+					{
+						injectedCode = "#define HAS_CUSTOM_PATTERNS\n";
+						std::string dispatch =
+							"vec4 evaluateCustomPattern(int materialId, Material2D mat, vec2 worldPos, float dist, "
+							"vec2 normal)\n{\n";
+						for (int i = 0; i < 16; ++i)
+						{
+							if (materials[i].pattern == Pattern2D::Custom && !materials[i].customPatternCode.empty())
+							{
+								std::string fnName = "evaluateCustomPattern_" + std::to_string(i);
+								injectedCode += "vec4 " + fnName +
+												"(Material2D mat, vec2 worldPos, float dist, vec2 normal)\n{\n" +
+												materials[i].customPatternCode + "\n}\n";
+								dispatch += "\tif (materialId == " + std::to_string(i) + ") return " + fnName +
+											"(mat, worldPos, dist, normal);\n";
+							}
+						}
+						dispatch += "\treturn mat.color;\n}\n";
+						injectedCode += dispatch;
+					}
+					m_materialColorShader.setFragmentIncludeCode(1, injectedCode);
+				}
+			}
+
 			m_colorRender.bind();
 			invalidateColorAttachment0();
 

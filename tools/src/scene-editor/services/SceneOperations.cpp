@@ -687,6 +687,7 @@ namespace WeirdEngine::Tools::SceneEd
 			mat.secondaryColor = vec4(0.0f, 0.0f, 0.0f, 1.0f);
 			mat.pattern = Pattern2D::None;
 			mat.patternScale = 1.0f;
+			mat.customPatternCode.clear();
 		}
 
 		// 7. Update render contexts

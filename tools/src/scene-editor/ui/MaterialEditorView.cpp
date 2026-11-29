@@ -267,14 +267,16 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		// Pattern
-		const char* patternNames[] = {"None", "Checkers", "Perlin Noise", "Waves", "Gradient"};
+		static constexpr const char* patternNames[] = {"None",	   "Checkers", "Perlin Noise", "Waves",
+													   "Gradient", "Top Edge", "Custom"};
+		constexpr int patternCount = static_cast<int>(std::size(patternNames));
 		int currentPattern = static_cast<int>(mat.pattern);
-		if (currentPattern < 0 || currentPattern > 4)
+		if (currentPattern < 0 || currentPattern >= patternCount)
 		{
 			currentPattern = 0;
 		}
 
-		if (ImGui::Combo("Pattern##SlotPattern", &currentPattern, patternNames, 5))
+		if (ImGui::Combo("Pattern##SlotPattern", &currentPattern, patternNames, patternCount))
 		{
 			mat.pattern = static_cast<Pattern2D>(currentPattern);
 			ctx.isSceneDirty = true;
@@ -296,6 +298,33 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 		}
 
+		if (mat.pattern == Pattern2D::Custom)
+		{
+			static int lastEditedSlot = -1;
+			static std::string lastSyncedCode;
+			static char codeBuf[4096] = {};
+
+			if (lastEditedSlot != ctx.selectedMaterialSlot || lastSyncedCode != mat.customPatternCode)
+			{
+				lastEditedSlot = ctx.selectedMaterialSlot;
+				lastSyncedCode = mat.customPatternCode;
+				std::snprintf(codeBuf, sizeof(codeBuf), "%s", mat.customPatternCode.c_str());
+			}
+
+			ImGui::TextDisabled("GLSL body (returns vec4): mat, worldPos, dist, normal, u_time");
+			ImGui::InputTextMultiline("##CustomPatternGLSL", codeBuf, sizeof(codeBuf), ImVec2(-1.0f, 110.0f),
+									  ImGuiInputTextFlags_AllowTabInput);
+
+			const bool hasUnapplied = (mat.customPatternCode != codeBuf);
+			if (ImGui::Button(hasUnapplied ? "Apply Custom Pattern*" : "Apply Custom Pattern", ImVec2(-1.0f, 22.0f)))
+			{
+				mat.customPatternCode = codeBuf;
+				lastSyncedCode = mat.customPatternCode;
+				ctx.isSceneDirty = true;
+				ctx.worldRenderContext->shapesNeedUpdate = true;
+			}
+		}
+
 		ImGui::Spacing();
 		if (ImGui::Button("Reset Slot to Default", ImVec2(-1.0f, 22.0f)))
 		{
@@ -310,6 +339,7 @@ namespace WeirdEngine::Tools::SceneEd
 			mat.secondaryColor = vec4(0.0f, 0.0f, 0.0f, 1.0f);
 			mat.pattern = Pattern2D::None;
 			mat.patternScale = 1.0f;
+			mat.customPatternCode.clear();
 			ctx.isSceneDirty = true;
 			ctx.worldRenderContext->shapesNeedUpdate = true;
 		}

@@ -105,6 +105,65 @@ namespace WeirdEngine
 			if (!m_config.enablePathTracer)
 				m_frameCounter = 0;
 
+			// Inject custom 3D material patterns if any changed
+			bool customPatternsDirty = false;
+			bool hasAnyCustomPattern = false;
+			for (int i = 0; i < 16; ++i)
+			{
+				const bool wasCustom = m_materialPatternsInitialized &&
+									   (m_lastMaterialPatterns[i] == MaterialPattern::Custom) &&
+									   !m_lastMaterialCustomCodes[i].empty();
+				const bool isCustom =
+					(materials[i].pattern == MaterialPattern::Custom) && !materials[i].customPatternCode.empty();
+				if (isCustom)
+				{
+					hasAnyCustomPattern = true;
+				}
+				if (wasCustom != isCustom ||
+					(isCustom && m_lastMaterialCustomCodes[i] != materials[i].customPatternCode))
+				{
+					customPatternsDirty = true;
+				}
+			}
+
+			if (!m_materialPatternsInitialized || customPatternsDirty)
+			{
+				m_materialPatternsInitialized = true;
+				for (int i = 0; i < 16; ++i)
+				{
+					m_lastMaterialPatterns[i] = materials[i].pattern;
+					m_lastMaterialCustomCodes[i] = materials[i].customPatternCode;
+				}
+
+				if (customPatternsDirty)
+				{
+					std::string injectedCode;
+					if (hasAnyCustomPattern)
+					{
+						injectedCode = "#define HAS_CUSTOM_PATTERNS\n";
+						std::string dispatch =
+							"vec3 evaluateCustomPattern(int id, MaterialData mat, vec3 worldPos, vec3 normal)\n{\n";
+						for (int i = 0; i < 16; ++i)
+						{
+							if (materials[i].pattern == MaterialPattern::Custom &&
+								!materials[i].customPatternCode.empty())
+							{
+								std::string fnName = "evaluateCustomPattern_" + std::to_string(i);
+								injectedCode += "vec3 " + fnName +
+												"(MaterialData mat, vec3 worldPos, vec3 normal)\n{\n" +
+												materials[i].customPatternCode + "\n}\n";
+								dispatch += "\tif (id == " + std::to_string(i) + ") return " + fnName +
+											"(mat, worldPos, normal);\n";
+							}
+						}
+						dispatch += "\treturn mat.color.xyz;\n}\n";
+						injectedCode += dispatch;
+					}
+					m_sdfShader.setFragmentIncludeCode(2, injectedCode, true);
+					m_frameCounter = 0;
+				}
+			}
+
 			// Trigger shader hot-reload/recompilation checks before deciding whether to raymarch
 			bool shaderChanged = m_sdfShader.hasRecompiled();
 			m_sdfShader.use();

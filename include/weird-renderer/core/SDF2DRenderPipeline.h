@@ -13,6 +13,8 @@
 #include "weird-renderer/scene/Camera.h"
 #include "weird-renderer/scene/Light.h"
 #include <algorithm>
+#include <array>
+#include <string>
 #include <vector>
 
 namespace WeirdEngine
@@ -186,6 +188,10 @@ namespace WeirdEngine
 
 			BackgroundType m_lastBackgroundType = (BackgroundType)-1;
 			std::string m_lastBackgroundCustomCode = "";
+
+			std::array<Pattern2D, 16> m_lastMaterialPatterns{};
+			std::array<std::string, 16> m_lastMaterialCustomCodes{};
+			bool m_materialPatternsInitialized = false;
 
 			struct GridInfo
 			{

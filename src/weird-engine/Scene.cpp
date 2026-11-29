@@ -995,7 +995,8 @@ namespace WeirdEngine
 					ImGui::SliderFloat("Metallic", &mat.metallic, 0.0f, 1.0f);
 					ImGui::SliderFloat("Roughness", &mat.roughness, 0.0f, 1.0f);
 
-					static constexpr const char* pattern3DNames[] = {"None", "Checkers", "Perlin Noise", "Waves"};
+					static constexpr const char* pattern3DNames[] = {"None", "Checkers", "Perlin Noise", "Waves",
+																	 "Custom"};
 					renderPatternControls(mat, pattern3DNames, static_cast<int>(std::size(pattern3DNames)));
 
 					ImGui::DragFloat("Emission", &mat.emission, 0.05f, 0.0f, 10.0f);
@@ -1005,8 +1006,8 @@ namespace WeirdEngine
 					auto& mat = m_materials2D[selectedMaterial];
 					renderCommonHeader(mat, "##Picker2D");
 
-					static constexpr const char* pattern2DNames[] = {"None", "Checkers", "Perlin Noise", "Waves",
-																	 "Gradient"};
+					static constexpr const char* pattern2DNames[] = {"None",	 "Checkers", "Perlin Noise", "Waves",
+																	 "Gradient", "Top Edge", "Custom"};
 					renderPatternControls(mat, pattern2DNames, static_cast<int>(std::size(pattern2DNames)));
 				}
 

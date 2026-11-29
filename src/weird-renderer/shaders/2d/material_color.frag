@@ -33,7 +33,29 @@ struct Material2D
 
 uniform Material2D u_materials[16];
 
-vec4 evaluatePattern(Material2D mat, vec2 worldPos)
+// INJECTION POINT
+#include "custom_patterns_injection"
+
+#ifndef HAS_CUSTOM_PATTERNS
+vec4 evaluateCustomPattern(int materialId, Material2D mat, vec2 worldPos, float dist, vec2 normal)
+{
+	return mat.color;
+}
+#endif
+
+vec2 computeNormal2D(vec2 screenUV)
+{
+	vec2 eps = vec2(2.0) / u_resolution;
+	float dx = texture(t_materialDataTexture, screenUV + vec2(eps.x, 0.0)).x -
+			   texture(t_materialDataTexture, screenUV - vec2(eps.x, 0.0)).x;
+	float dy = texture(t_materialDataTexture, screenUV + vec2(0.0, eps.y)).x -
+			   texture(t_materialDataTexture, screenUV - vec2(0.0, eps.y)).x;
+	vec2 grad = vec2(dx, dy);
+	float len2 = dot(grad, grad);
+	return (len2 > 1e-10) ? grad * inversesqrt(len2) : vec2(0.0, 1.0);
+}
+
+vec4 evaluatePattern(int materialId, Material2D mat, vec2 worldPos, vec2 screenUV, float worldDist)
 {
 	vec4 baseColor = mat.color;
 
@@ -67,6 +89,18 @@ vec4 evaluatePattern(Material2D mat, vec2 worldPos)
 		float g = clamp(0.5 + (worldPos.y * mat.patternScale * 0.1), 0.0, 1.0);
 		baseColor = mix(mat.secondaryColor, mat.color, g);
 	}
+	else if (mat.pattern == 5) // TopEdge
+	{
+		vec2 normal = computeNormal2D(screenUV);
+		float top = smoothstep(0.35, 0.65, normal.y);
+		float edge = 1.0 - smoothstep(mat.patternScale * 0.75, mat.patternScale, -worldDist);
+		baseColor = mix(mat.color, mat.secondaryColor, top * edge);
+	}
+	else if (mat.pattern == 6) // Custom
+	{
+		vec2 normal = computeNormal2D(screenUV);
+		baseColor = evaluateCustomPattern(materialId, mat, worldPos, worldDist, normal);
+	}
 
 	return baseColor;
 }
@@ -84,12 +118,13 @@ void main()
 	vec2 uv = (2.0 * screenUV) - 1.0;
 	uv.x *= aspectRatio;
 	vec2 worldPos = (zoom * uv) - u_camMatrix[3].xy;
+	float worldDist = distance * (2.0 * zoom * aspectRatio);
 
 	// New material color
 	vec4 c = vec4(1.0, 1.0, 1.0, 0.0);
 	if (materialId >= 0 && materialId < 16)
 	{
-		c = evaluatePattern(u_materials[materialId], worldPos);
+		c = evaluatePattern(materialId, u_materials[materialId], worldPos, screenUV, worldDist);
 	}
 	c = vec4(toLinear(c.rgb), c.a);
 

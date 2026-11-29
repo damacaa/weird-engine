@@ -330,6 +330,10 @@ namespace WeirdEngine
 										mat.secondaryColor.a};
 				mj["pattern"] = static_cast<uint32_t>(mat.pattern);
 				mj["patternScale"] = mat.patternScale;
+				if (!mat.customPatternCode.empty())
+				{
+					mj["customPatternCode"] = mat.customPatternCode;
+				}
 				materialsJson.push_back(mj);
 			}
 			j["materials2D"] = materialsJson;
@@ -997,6 +1001,7 @@ namespace WeirdEngine
 					}
 					mat.pattern = static_cast<Pattern2D>(mj.value("pattern", 0));
 					mat.patternScale = mj.value("patternScale", 1.0f);
+					mat.customPatternCode = mj.value("customPatternCode", "");
 					if (!mat.name.empty())
 					{
 						scene.m_material2DNameToId[mat.name] = id;

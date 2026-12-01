@@ -24,7 +24,8 @@ namespace WeirdEngine::Tools::ShapeEd
 		static void render(ServiceProvider& services, NodeGraph& graph, EditorFileManager& fileManager, bool& outDirty,
 						   bool& outSyncPositionsToImNodes, bool& hasUnsavedChanges,
 						   const std::function<void(std::function<void()>)>& confirmAction = nullptr,
-						   const UndoHooks* undoHooks = nullptr);
+						   const UndoHooks* undoHooks = nullptr,
+						   const std::function<void(std::function<void()>)>& saveBeforeRun = nullptr);
 		static void renderAddNodeMenu(NodeGraph& graph, ImVec2 spawnPos, bool& outDirty);
 	};
 } // namespace WeirdEngine::Tools::ShapeEd

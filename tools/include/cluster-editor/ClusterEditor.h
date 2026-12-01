@@ -431,6 +431,7 @@ namespace WeirdEngine::Tools
 			m_cameraPosition = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity()).position;
 
 			pollFileActions();
+			ToolsSession::getInstance().projectRunner().update();
 
 			const bool modalBlocking =
 				m_unsavedPrompt.isOpenOrPending() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
@@ -576,6 +577,9 @@ namespace WeirdEngine::Tools
 			renderControlsWindow();
 			renderSceneOverlay();
 			renderUnsavedChangesModal();
+			ToolsSession::updateProjectRunnerUI(!m_unsavedPrompt.isOpenOrPending(),
+												[this](std::function<void()> proceed)
+												{ saveBeforeProceed(std::move(proceed)); });
 
 			if (!m_cameraCentered && m_menuBarHeight > 0.0f)
 			{
@@ -719,6 +723,8 @@ namespace WeirdEngine::Tools
 				}
 
 				ToolsSession::renderQuickBackMenuButton(*m_tempSvc, SCENE_CLUSTER_EDITOR, confirmLeave);
+				ToolsSession::renderProjectRunMenuButton(
+					[this](std::function<void()> proceed) { saveBeforeProceed(std::move(proceed)); });
 
 				std::string statusText = m_currentFilePath.empty()
 											 ? ("Unsaved (" + currentFileName() + ")")
@@ -4633,6 +4639,27 @@ namespace WeirdEngine::Tools
 						proceed();
 					}
 				});
+		}
+
+		void saveBeforeProceed(std::function<void()> proceed)
+		{
+			m_unsavedPrompt.saveAndThen(
+				isClusterDirty(),
+				[this]() -> bool
+				{
+					if (m_isSimulating)
+					{
+						setSimulation(false);
+					}
+					if (!m_currentFilePath.empty())
+					{
+						saveClusterTo(m_currentFilePath);
+						return !isClusterDirty();
+					}
+					openSaveFileDialog();
+					return false;
+				},
+				std::move(proceed));
 		}
 
 		void requestNewCluster()

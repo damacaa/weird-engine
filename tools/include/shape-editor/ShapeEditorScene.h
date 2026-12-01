@@ -191,11 +191,19 @@ namespace WeirdEngine::Tools
 			}
 
 			m_previewController.update(registry, services);
+#ifndef WEIRD_TOOLS_SHAPE_EDITOR_ONLY
+			ToolsSession::getInstance().projectRunner().update();
+#endif
 		}
 
 		void onCustomUI(Registry& registry, ServiceProvider& services) override
 		{
 			renderEditorUI(services);
+#ifndef WEIRD_TOOLS_SHAPE_EDITOR_ONLY
+			ToolsSession::updateProjectRunnerUI(!m_unsavedPrompt.isOpenOrPending(),
+												[this](std::function<void()> proceed)
+												{ saveBeforeProceed(std::move(proceed)); });
+#endif
 		}
 
 	private:
@@ -312,6 +320,32 @@ namespace WeirdEngine::Tools
 			m_unsavedPrompt.request(m_hasUnsavedChanges, std::move(docName), std::move(action));
 		}
 
+		void saveBeforeProceed(std::function<void()> action)
+		{
+			if (!ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			{
+				syncUndoSnapshotIfChanged();
+			}
+			m_unsavedPrompt.saveAndThen(
+				m_hasUnsavedChanges,
+				[this]() -> bool
+				{
+					if (m_fileManager.hasCurrentFilePath())
+					{
+						if (m_fileManager.saveGraph(m_graph))
+						{
+							markSaved();
+							return true;
+						}
+						m_unsavedPrompt.notifySaveFinished(false);
+						return false;
+					}
+					m_fileManager.openSaveFileDialog();
+					return false;
+				},
+				std::move(action));
+		}
+
 		void renderEditorUI(ServiceProvider& services)
 		{
 			const auto confirmAction = [this](std::function<void()> action) { confirmIfDirty(std::move(action)); };
@@ -346,8 +380,10 @@ namespace WeirdEngine::Tools
 			{
 				ImGui::PopStyleVar(3);
 
+				const auto saveBeforeRun = [this](std::function<void()> proceed)
+				{ saveBeforeProceed(std::move(proceed)); };
 				ShapeEd::MenuBarView::render(services, m_graph, m_fileManager, m_dirty, m_syncPositionsToImNodes,
-											 m_hasUnsavedChanges, confirmAction, &undoHooks);
+											 m_hasUnsavedChanges, confirmAction, &undoHooks, saveBeforeRun);
 
 				float menuH = ImGui::GetFrameHeight();
 				float contentH = static_cast<float>(winH) - menuH;

@@ -171,6 +171,7 @@ namespace WeirdEngine
 			}
 		}
 		m_sceneOps.pollFileActions();
+		Tools::ToolsSession::getInstance().projectRunner().update();
 
 		auto now = std::chrono::steady_clock::now();
 		if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_context.lastAssetPollTime).count() >= 250)
@@ -355,6 +356,9 @@ namespace WeirdEngine
 		m_viewport.renderViewportOverlays(m_context, m_sceneOps);
 		m_sceneOps.syncUndoStateAfterUI();
 		m_sceneOps.renderUnsavedChangesModal();
+		Tools::ToolsSession::updateProjectRunnerUI(!m_context.unsavedPrompt.isOpenOrPending(),
+												   [this](std::function<void()> proceed)
+												   { m_sceneOps.saveBeforeProceed(std::move(proceed)); });
 	}
 
 	void SceneEditor::renderLeftPanel()

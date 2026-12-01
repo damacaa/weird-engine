@@ -251,7 +251,10 @@ namespace WeirdEngine::Tools::SceneEd
 
 			if (ctx.services != nullptr)
 			{
+				const auto saveBeforeRun = [&sceneOps](std::function<void()> proceed)
+				{ sceneOps.saveBeforeProceed(std::move(proceed)); };
 				ToolsSession::renderQuickBackMenuButton(*ctx.services, SCENE_EDITOR, confirmLeave);
+				ToolsSession::renderProjectRunMenuButton(saveBeforeRun);
 			}
 
 			float textWidth = ImGui::CalcTextSize(statusText.c_str()).x;

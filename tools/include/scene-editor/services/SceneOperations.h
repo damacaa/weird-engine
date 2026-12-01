@@ -44,6 +44,7 @@ namespace WeirdEngine::Tools::SceneEd
 		void saveScene(const std::string& path);
 		void pollFileActions();
 		void confirmIfDirty(std::function<void()> action);
+		void saveBeforeProceed(std::function<void()> action);
 		void renderUnsavedChangesModal();
 
 		// Spawning

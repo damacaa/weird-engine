@@ -478,6 +478,7 @@ namespace WeirdEngine::Tools
 	void MainMenuScene::onUpdate(Registry& /*registry*/, ServiceProvider& services)
 	{
 		pollPendingDialogs(services);
+		ToolsSession::getInstance().projectRunner().update();
 	}
 
 	void SDLCALL MainMenuScene::onDialogCallback(void* userdata, const char* const* filelist, int /*filter*/)
@@ -610,6 +611,10 @@ namespace WeirdEngine::Tools
 			ImGui::SetWindowFontScale(2.0f);
 			ImGui::TextColored(ImVec4(0.95f, 0.96f, 0.98f, 1.0f), "Weird Editor");
 			ImGui::SetWindowFontScale(1.0f);
+			if (ToolsSession::getInstance().projectRunner().isBusy())
+			{
+				ToolsSession::renderProjectRunMenuButton();
+			}
 
 			renderNewProjectModal(services);
 			renderInitProjectModal(services);
@@ -629,6 +634,8 @@ namespace WeirdEngine::Tools
 
 		ImGui::PopStyleColor();
 		ImGui::PopStyleVar(3);
+
+		ToolsSession::updateProjectRunnerUI(true);
 	}
 
 	void MainMenuScene::tryOpenProjectFolder(ServiceProvider& services, const std::string& path)

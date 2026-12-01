@@ -32,6 +32,33 @@ namespace WeirdEngine::Tools
 			m_openRequested = true;
 		}
 
+		/// Saves immediately if `isDirty` (without prompting), opening the async Save As
+		/// dialog if needed and deferring `action` until save completes.
+		template <typename SaveFn>
+		void saveAndThen(bool isDirty, const SaveFn& trySave, std::function<void()> action)
+		{
+			if (isOpenOrPending())
+			{
+				return;
+			}
+			if (!isDirty)
+			{
+				if (action)
+				{
+					action();
+				}
+				return;
+			}
+
+			m_pendingAction = std::move(action);
+			m_waitingForSave = true;
+			m_openRequested = false;
+			if (trySave())
+			{
+				notifySaveFinished(true);
+			}
+		}
+
 		/// Completes or cancels a deferred action waiting on an async Save dialog.
 		void notifySaveFinished(bool saved)
 		{

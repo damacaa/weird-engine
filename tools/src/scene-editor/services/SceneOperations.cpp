@@ -945,6 +945,31 @@ namespace WeirdEngine::Tools::SceneEd
 									std::move(customMessage));
 	}
 
+	void SceneOperations::saveBeforeProceed(std::function<void()> action)
+	{
+		if (m_ctx.services && m_ctx.scene && !m_ctx.isSimulating && !m_ctx.isDragging && hasPendingEditorEdit())
+		{
+			syncUndoStateIfChanged();
+		}
+		m_ctx.unsavedPrompt.saveAndThen(
+			m_ctx.isSceneDirty,
+			[this]() -> bool
+			{
+				if (m_ctx.isSimulating)
+				{
+					toggleSimulation();
+				}
+				if (!m_ctx.currentScenePath.empty())
+				{
+					saveScene(m_ctx.currentScenePath);
+					return !m_ctx.isSceneDirty;
+				}
+				openSaveSceneDialog();
+				return false;
+			},
+			std::move(action));
+	}
+
 	void SceneOperations::requestNewScene()
 	{
 		confirmIfDirty([this]() { newScene(); });

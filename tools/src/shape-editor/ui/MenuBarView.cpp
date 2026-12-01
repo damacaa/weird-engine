@@ -50,10 +50,12 @@ namespace WeirdEngine::Tools::ShapeEd
 	void MenuBarView::render(ServiceProvider& services, NodeGraph& graph, EditorFileManager& fileManager,
 							 bool& outDirty, bool& outSyncPositionsToImNodes, bool& hasUnsavedChanges,
 							 const std::function<void(std::function<void()>)>& confirmAction,
-							 const UndoHooks* undoHooks)
+							 const UndoHooks* undoHooks,
+							 const std::function<void(std::function<void()>)>& saveBeforeRun)
 	{
 #ifdef WEIRD_TOOLS_SHAPE_EDITOR_ONLY
 		(void)services;
+		(void)saveBeforeRun;
 #endif
 		const auto runConfirmed = [&confirmAction](std::function<void()> action)
 		{
@@ -257,6 +259,7 @@ namespace WeirdEngine::Tools::ShapeEd
 			}
 
 			ToolsSession::renderQuickBackMenuButton(services, SCENE_SHAPE_EDITOR, confirmAction);
+			ToolsSession::renderProjectRunMenuButton(saveBeforeRun);
 #endif
 
 			std::string statusText = fileManager.hasCurrentFilePath()

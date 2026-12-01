@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ProjectRunner.h"
 #include "weird-engine/services/ServiceProvider.h"
 #include "weird-engine/vec.h"
 
@@ -161,6 +162,8 @@ namespace WeirdEngine::Tools
 		void setActiveProjectRoot(const std::string& path);
 		bool selectActiveProject(const std::string& folderPath, bool createAssetsIfMissing = false);
 		const std::string& getActiveProjectRoot() const;
+		const std::string& getActiveProjectRunArgs() const;
+		void setActiveProjectRunArgs(const std::string& args, bool persist = false);
 
 		// Navigation
 		void navigateTo(ServiceProvider& services, const std::string& fromScene, const std::string& targetScene);
@@ -235,11 +238,22 @@ namespace WeirdEngine::Tools
 			return m_sceneClipboard;
 		}
 
+		ProjectRunner& projectRunner()
+		{
+			return m_projectRunner;
+		}
+		const ProjectRunner& projectRunner() const
+		{
+			return m_projectRunner;
+		}
+
 		static std::string getSceneTempSessionPath();
 		static std::string getClusterTempSessionPath();
 
 		/// Receives `proceed()`: may execute immediately if clean, or defer behind a Save/Discard/Cancel prompt.
 		using ConfirmLeaveFn = std::function<void(std::function<void()> proceed)>;
+		/// Receives `proceed()`: saves current editor changes before executing `proceed()`.
+		using PrepareRunFn = std::function<void(std::function<void()> proceed)>;
 
 		// Shared ImGui menu helpers for switching between tools
 		static void renderFileNavigationMenuItems(ServiceProvider& services, const char* currentScene,
@@ -248,6 +262,8 @@ namespace WeirdEngine::Tools
 										 const ConfirmLeaveFn& confirmLeave = nullptr);
 		static void renderQuickBackMenuButton(ServiceProvider& services, const char* currentScene,
 											  const ConfirmLeaveFn& confirmLeave = nullptr);
+		static void renderProjectRunMenuButton(const PrepareRunFn& saveBeforeRun = nullptr);
+		static void updateProjectRunnerUI(bool allowHotkey = true, const PrepareRunFn& saveBeforeRun = nullptr);
 
 	private:
 		ToolsSession();
@@ -259,6 +275,7 @@ namespace WeirdEngine::Tools
 
 		bool m_configLoaded = false;
 		std::string m_activeProjectRoot;
+		std::unordered_map<std::string, std::string> m_projectRunArgs;
 		std::vector<RecentItem> m_recentItems;
 		std::string m_returnScene;
 		std::string m_pendingTargetScene;
@@ -272,5 +289,6 @@ namespace WeirdEngine::Tools
 		ClusterEditorSession m_clusterState;
 		ShapeEditorSession m_shapeState;
 		SceneClipboardState m_sceneClipboard;
+		ProjectRunner m_projectRunner;
 	};
 } // namespace WeirdEngine::Tools

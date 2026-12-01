@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdio>
 #include <fstream>
 #include <imgui.h>
 #include <SDL3/SDL_events.h>
@@ -458,6 +459,21 @@ namespace WeirdEngine::Tools
 						}
 					}
 				}
+				if (j.contains("projectRunArgs") && j["projectRunArgs"].is_object())
+				{
+					m_projectRunArgs.clear();
+					for (auto it = j["projectRunArgs"].begin(); it != j["projectRunArgs"].end(); ++it)
+					{
+						if (it.value().is_string())
+						{
+							std::string normKey = normalizePath(it.key());
+							if (!normKey.empty())
+							{
+								m_projectRunArgs[std::move(normKey)] = it.value().get<std::string>();
+							}
+						}
+					}
+				}
 				return;
 			}
 			catch (const std::exception& e)
@@ -550,6 +566,16 @@ namespace WeirdEngine::Tools
 			recentArr.push_back({{"type", recentTypeToString(item.type)}, {"path", item.path}});
 		}
 		j["recentItems"] = recentArr;
+
+		nlohmann::json runArgsObj = nlohmann::json::object();
+		for (const auto& [projectPath, args] : m_projectRunArgs)
+		{
+			if (!projectPath.empty() && !args.empty())
+			{
+				runArgsObj[projectPath] = args;
+			}
+		}
+		j["projectRunArgs"] = runArgsObj;
 
 		std::ofstream f(TOOLS_CONFIG_FILE);
 		if (f.is_open())
@@ -706,6 +732,38 @@ namespace WeirdEngine::Tools
 	const std::string& ToolsSession::getActiveProjectRoot() const
 	{
 		return m_activeProjectRoot;
+	}
+
+	const std::string& ToolsSession::getActiveProjectRunArgs() const
+	{
+		static const std::string kEmpty;
+		if (m_activeProjectRoot.empty())
+		{
+			return kEmpty;
+		}
+		auto it = m_projectRunArgs.find(m_activeProjectRoot);
+		return (it != m_projectRunArgs.end()) ? it->second : kEmpty;
+	}
+
+	void ToolsSession::setActiveProjectRunArgs(const std::string& args, bool persist)
+	{
+		loadConfig();
+		if (m_activeProjectRoot.empty())
+		{
+			return;
+		}
+		if (args.empty())
+		{
+			m_projectRunArgs.erase(m_activeProjectRoot);
+		}
+		else
+		{
+			m_projectRunArgs[m_activeProjectRoot] = args;
+		}
+		if (persist)
+		{
+			saveConfig();
+		}
 	}
 
 	void ToolsSession::navigateTo(ServiceProvider& services, const std::string& fromScene,
@@ -1088,5 +1146,187 @@ namespace WeirdEngine::Tools
 							  });
 		}
 		ImGui::PopStyleColor(2);
+	}
+
+	namespace
+	{
+		void triggerProjectRun(const ToolsSession::PrepareRunFn& saveBeforeRun)
+		{
+			auto& session = ToolsSession::getInstance();
+			auto& runner = session.projectRunner();
+			if (runner.isBusy() || session.getActiveProjectRoot().empty())
+			{
+				return;
+			}
+
+			auto startRun = []()
+			{
+				auto& s = ToolsSession::getInstance();
+				s.projectRunner().runProject(s.getActiveProjectRoot(), s.getActiveProjectRunArgs());
+			};
+
+			if (saveBeforeRun)
+			{
+				saveBeforeRun(std::move(startRun));
+			}
+			else
+			{
+				startRun();
+			}
+		}
+	} // namespace
+
+	void ToolsSession::renderProjectRunMenuButton(const PrepareRunFn& saveBeforeRun)
+	{
+		auto& session = getInstance();
+		auto& runner = session.projectRunner();
+		const ProjectRunner::State state = runner.getState();
+		const bool hasProject = !session.getActiveProjectRoot().empty();
+
+		ImGui::SameLine();
+
+		if (state == ProjectRunner::State::Idle)
+		{
+			if (!hasProject)
+			{
+				ImGui::BeginDisabled();
+			}
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.45f, 0.24f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.58f, 0.32f, 1.0f));
+			if (ImGui::SmallButton("Run (F5)"))
+			{
+				triggerProjectRun(saveBeforeRun);
+			}
+			ImGui::PopStyleColor(2);
+			if (!hasProject)
+			{
+				ImGui::EndDisabled();
+			}
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			{
+				ImGui::SetTooltip("%s", hasProject ? "Save changes, compile, and run the active project (F5)"
+												   : "Open a project folder to run");
+			}
+		}
+		else if (state == ProjectRunner::State::Configuring || state == ProjectRunner::State::Building)
+		{
+			const char* label = (state == ProjectRunner::State::Configuring) ? "Configuring..." : "Building...";
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.58f, 0.40f, 0.14f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.72f, 0.48f, 0.18f, 1.0f));
+			if (ImGui::SmallButton(label))
+			{
+				runner.stop();
+			}
+			ImGui::PopStyleColor(2);
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("Click to cancel");
+			}
+		}
+		else if (state == ProjectRunner::State::Running)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.20f, 0.20f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.76f, 0.26f, 0.26f, 1.0f));
+			if (ImGui::SmallButton("Stop"))
+			{
+				runner.stop();
+			}
+			ImGui::PopStyleColor(2);
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("Stop running project");
+			}
+		}
+
+		// Custom CLI arguments input next to the Run button
+		ImGui::SameLine(0.0f, 6.0f);
+		const bool disableArgs = !hasProject || runner.isBusy();
+		if (disableArgs)
+		{
+			ImGui::BeginDisabled();
+		}
+
+		char argsBuf[256] = {};
+		const std::string& currentArgs = session.getActiveProjectRunArgs();
+		std::snprintf(argsBuf, sizeof(argsBuf), "%s", currentArgs.c_str());
+
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 1.0f));
+		ImGui::SetNextItemWidth(150.0f);
+		if (ImGui::InputTextWithHint("##ProjectRunArgs", "Run args...", argsBuf, sizeof(argsBuf)))
+		{
+			session.setActiveProjectRunArgs(argsBuf, false);
+		}
+		if (ImGui::IsItemDeactivatedAfterEdit())
+		{
+			session.setActiveProjectRunArgs(argsBuf, true);
+		}
+		ImGui::PopStyleVar();
+
+		if (disableArgs)
+		{
+			ImGui::EndDisabled();
+		}
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			ImGui::SetTooltip("%s", hasProject ? "Custom command-line arguments passed when running the game"
+											   : "Open a project folder to set run arguments");
+		}
+	}
+
+	void ToolsSession::updateProjectRunnerUI(bool allowHotkey, const PrepareRunFn& saveBeforeRun)
+	{
+		auto& session = getInstance();
+		auto& runner = session.projectRunner();
+		runner.update();
+
+		if (allowHotkey && !runner.isBusy() && !session.getActiveProjectRoot().empty())
+		{
+			const ImGuiIO& io = ImGui::GetIO();
+			const bool blocked = io.WantTextInput || ImGui::IsAnyItemActive() ||
+								 ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+			if (!blocked && !io.KeyCtrl && !io.KeyAlt && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F5, false))
+			{
+				triggerProjectRun(saveBeforeRun);
+			}
+		}
+
+		constexpr const char* kErrorPopupId = "Run Project Failed##ProjectRunnerError";
+		if (runner.hasPendingError() && !ImGui::IsPopupOpen(kErrorPopupId))
+		{
+			ImGui::OpenPopup(kErrorPopupId);
+		}
+
+		ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+		ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		ImGui::SetNextWindowSizeConstraints(ImVec2(420.0f, 0.0f), ImVec2(680.0f, 480.0f));
+		if (ImGui::BeginPopupModal(kErrorPopupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			ImGui::TextColored(ImVec4(0.95f, 0.42f, 0.38f, 1.0f), "%s", runner.getLastErrorTitle().c_str());
+			ImGui::Spacing();
+			ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + 620.0f);
+			ImGui::TextUnformatted(runner.getLastErrorMessage().c_str());
+			ImGui::PopTextWrapPos();
+
+			if (!runner.getLastErrorDetails().empty())
+			{
+				ImGui::Spacing();
+				ImGui::Separator();
+				ImGui::Spacing();
+				ImGui::BeginChild("##ProjectRunnerErrorDetails", ImVec2(620.0f, 180.0f), ImGuiChildFlags_Borders,
+								  ImGuiWindowFlags_HorizontalScrollbar);
+				ImGui::TextUnformatted(runner.getLastErrorDetails().c_str());
+				ImGui::EndChild();
+			}
+
+			ImGui::Spacing();
+			if (ImGui::Button("OK", ImVec2(100.0f, 0.0f)) ||
+				(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+				 (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_Enter))))
+			{
+				runner.clearPendingError();
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
+		}
 	}
 } // namespace WeirdEngine::Tools

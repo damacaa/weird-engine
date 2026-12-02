@@ -669,6 +669,127 @@ namespace
 				"Launch config must survive scene unload cleanly.");
 	}
 
+	struct ReloadLocalState
+	{
+		int value = 0;
+		int sceneTag = 0;
+		uint64_t instanceSeq = 0;
+	};
+
+	template <int SceneTag> class ReloadTrackingScene : public WeirdTests::InspectableScene<Scene2D>
+	{
+	public:
+		inline static uint64_t s_nextInstanceSeq = 0;
+
+	protected:
+		void onStart(Registry& reg, ServiceProvider& svc) override
+		{
+			InspectableScene::onStart(reg, svc);
+			auto& local = reg.emplaceState<ReloadLocalState>();
+			local.value = 1;
+			local.sceneTag = SceneTag;
+			local.instanceSeq = ++s_nextInstanceSeq;
+			if (auto* progress = reg.getGlobalState<TestProgressGlobal>())
+			{
+				progress->level += 1;
+			}
+		}
+
+		void onDestroy(Registry& reg, ServiceProvider&) override
+		{
+			if (auto* progress = reg.getGlobalState<TestProgressGlobal>())
+			{
+				progress->hits += 1;
+			}
+		}
+	};
+
+	void testSceneManagerLoadNextScene()
+	{
+		struct ScopedSceneManagerReset
+		{
+			ScopedSceneManagerReset()
+			{
+				auto& m = SceneManager::getInstance();
+				m.clearScenes();
+				m.resetGlobalStates();
+			}
+			~ScopedSceneManagerReset()
+			{
+				auto& m = SceneManager::getInstance();
+				m.clearScenes();
+				m.resetGlobalStates();
+			}
+		} resetGuard;
+
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = false;
+		manager.setPhysicsSettings(settings);
+
+		// Calling loadNextScene with no scenes registered must not crash or load anything.
+		manager.loadNextScene();
+		require(manager.getCurrentScene() == nullptr, "loadNextScene with zero scenes must leave no active scene.");
+
+		// Single registered scene: loadNextScene must reload it cleanly.
+		ReloadTrackingScene<1>::s_nextInstanceSeq = 0;
+		ReloadTrackingScene<2>::s_nextInstanceSeq = 0;
+		manager.registerGlobalState<TestProgressGlobal>({.level = 1, .hits = 0, .energy = 5.0f});
+		manager.registerScene<ReloadTrackingScene<1>>("solo");
+
+		manager.loadScene(0);
+		auto* first = static_cast<ReloadTrackingScene<1>*>(manager.getCurrentScene());
+		require(first != nullptr && first->registry->getState<ReloadLocalState>()->sceneTag == 1,
+				"Single scene must load at index 0.");
+		const uint64_t firstInstanceSeq = first->registry->getState<ReloadLocalState>()->instanceSeq;
+		require(manager.getGlobalState<TestProgressGlobal>()->level == 2 &&
+					manager.getGlobalState<TestProgressGlobal>()->hits == 0,
+				"Initial load must run onStart once without onDestroy.");
+
+		first->services->time().setTime(2.5);
+		first->registry->getState<ReloadLocalState>()->value = 42;
+		first->services->sceneControl().goToNextScene();
+
+		manager.loadNextScene();
+		auto* second = static_cast<ReloadTrackingScene<1>*>(manager.getCurrentScene());
+		require(second != nullptr && second->registry->getState<ReloadLocalState>()->sceneTag == 1,
+				"Reloaded single scene must stay on scene 1.");
+		const uint64_t secondInstanceSeq = second->registry->getState<ReloadLocalState>()->instanceSeq;
+		require(secondInstanceSeq == firstInstanceSeq + 1,
+				"Single-scene loadNextScene must instantiate a fresh Scene.");
+		require(second->services->time().time() == 0.0,
+				"Reloaded scene must reset simulation time for transition ramp.");
+		require(second->registry->getState<ReloadLocalState>()->value == 1,
+				"Reloaded scene must reset scene-local state.");
+		require(manager.getGlobalState<TestProgressGlobal>()->level == 3 &&
+					manager.getGlobalState<TestProgressGlobal>()->hits == 1,
+				"Single-scene loadNextScene must run old onDestroy, preserve global state, and run new onStart.");
+
+		// Subsequent getCurrentScene must not trigger another reload.
+		auto* stable = static_cast<ReloadTrackingScene<1>*>(manager.getCurrentScene());
+		require(stable != nullptr && stable->registry->getState<ReloadLocalState>()->instanceSeq == secondInstanceSeq &&
+					manager.getGlobalState<TestProgressGlobal>()->level == 3,
+				"getCurrentScene must not reload again once pending transition is consumed.");
+
+		// Re-registering an existing name must not duplicate entries; multi-scene cycling still works.
+		manager.registerScene<ReloadTrackingScene<1>>("solo");
+		manager.registerScene<ReloadTrackingScene<2>>("second");
+		manager.loadNextScene();
+		auto* cycledToSecond = static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+		require(cycledToSecond != nullptr && cycledToSecond->registry->getState<ReloadLocalState>()->sceneTag == 2,
+				"loadNextScene must advance from 'solo' to 'second'.");
+		manager.loadNextScene();
+		auto* wrappedToSolo = static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+		require(wrappedToSolo != nullptr && wrappedToSolo->registry->getState<ReloadLocalState>()->sceneTag == 1,
+				"loadNextScene must wrap from 'second' back to 'solo'.");
+
+		// Unloading must cancel any queued scene transition.
+		manager.loadNextScene();
+		manager.unloadCurrentScene();
+		require(manager.getCurrentScene() == nullptr,
+				"unloadCurrentScene must clear active scene and cancel pending loadNextScene.");
+	}
+
 	void testGlobalStateSnapshots()
 	{
 		// 1. Full round-trip via SerializationService::saveSnapshot / loadSnapshot
@@ -924,6 +1045,7 @@ int main(int argc, char** argv)
 									{"DeterministicSnapshots", testDeterministicSnapshots},
 									{"GlobalStateRegistrationAndAccess", testGlobalStateRegistrationAndAccess},
 									{"GlobalStateCrossSceneLifecycle", testGlobalStateCrossSceneLifecycle},
+									{"SceneManagerLoadNextScene", testSceneManagerLoadNextScene},
 									{"GlobalStateSnapshots", testGlobalStateSnapshots},
 								});
 }

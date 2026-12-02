@@ -5,6 +5,7 @@
 #include "Scene.h"
 #include <concepts>
 #include <json/json.h>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -155,6 +156,10 @@ namespace WeirdEngine
 		// Intended for tests that reuse SceneManager::getInstance().
 		void resetGlobalStates();
 
+		// Unloads any active scene and clears all registered scene factories.
+		// Intended for tests that reuse SceneManager::getInstance().
+		void clearScenes();
+
 	private:
 		template <typename StateType, typename... Args>
 		StateType& registerGlobalStateImpl(SnapshotMode snapshotMode, Args&&... args)
@@ -181,8 +186,8 @@ namespace WeirdEngine
 		StateTable<GlobalStateTag> m_globalStates;
 		std::unique_ptr<Scene> currentScene;
 
-		int currentSceneIdx = 0;
-		int targetSceneIdx = 0;
+		int currentSceneIdx = -1;
+		std::optional<int> pendingSceneIdx;
 		bool m_globalStatesLocked = false;
 		PhysicsSettings m_physicsSettings;
 		std::string m_assetsPath;
@@ -193,7 +198,10 @@ namespace WeirdEngine
 	{
 		static_assert(std::is_base_of<Scene, T>::value, "T must derive from Scene");
 
-		names.push_back(sceneName);
+		if (sceneFactories.find(sceneName) == sceneFactories.end())
+		{
+			names.push_back(sceneName);
+		}
 		sceneFactories[sceneName] = [this, sceneName, sceneFilePath]()
 		{
 			auto scene = std::make_unique<T>();

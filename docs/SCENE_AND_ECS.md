@@ -236,6 +236,61 @@ inline SceneState& getState(Registry& registry)
   Binary snapshots include supported value types.
 - Like the rest of the registry, they are main-thread only.
 
+### Global State (Cross-Scene)
+
+Store data that must survive scene transitions in **global state**: one
+instance per type, registered on `SceneManager` in `main()` before the first
+scene loads. `SceneManager` moves the registered global states into the active
+scene's `Registry` before `onStart` runs, and moves them back after `onDestroy`
+runs (both on scene transitions and on clean application exit):
+
+```cpp
+struct GameProgress
+{
+	int level = 1;
+	int hits = 0;
+};
+
+struct LaunchConfig
+{
+	bool mobileMode = false;
+};
+
+int main(int argc, char* argv[])
+{
+	SceneManager& sceneManager = SceneManager::getInstance();
+
+	// Register global state alongside scenes before calling start().
+	sceneManager.registerGlobalState<GameProgress>({.level = 1, .hits = 0});
+	sceneManager.registerGlobalState<LaunchConfig>({.mobileMode = true}, SnapshotMode::Skip);
+
+	sceneManager.registerScene<MainGameScene>("main-game");
+	start(sceneManager, {}, {}, {}, argc, argv);
+}
+```
+
+Inside any scene system, read and update global state through `Registry`:
+
+```cpp
+void hudSystem(Registry& registry, ServiceProvider& services)
+{
+	auto* progress = registry.getGlobalState<GameProgress>();
+	const auto* config = registry.getGlobalState<const LaunchConfig>();
+}
+```
+
+- Registration locks when the first scene loads. Scenes can read and modify
+  registered global states (`getGlobalState<T>()`, `hasGlobalState<T>()`) but
+  cannot add or remove global state types at runtime.
+- `SceneManager::getGlobalState<T>()` forwards to the active scene's `Registry`
+  while a scene is loaded and reads `SceneManager` directly before `start()` or
+  after `unloadCurrentScene()` / exit.
+- Binary snapshots include registered global states by default
+  (`SnapshotMode::Include`, which requires `is_snapshot_serializable_v<T>`).
+  Pass `SnapshotMode::Skip` for CLI/launch flags or non-POD tooling state that
+  must not block or be overwritten by binary snapshots.
+- Like the rest of the registry, global states are main-thread only.
+
 ### Binary Snapshots
 
 Use `services.serialization().saveSnapshot(path)` and `loadSnapshot(path)` for a binary snapshot.

@@ -326,8 +326,10 @@ namespace WeirdEngine
 				std::string snapshotName = !m_snapshotFilePath.empty()
 											   ? m_snapshotFilePath
 											   : (m_name.empty() ? "quicksave.weirdsnap" : (m_name + ".weirdsnap"));
-				m_services.serialization().saveSnapshot(snapshotName);
-				Logger::log("[Snapshot] Quick-saved snapshot to " + snapshotName + " (F5)");
+				if (m_services.serialization().saveSnapshot(snapshotName))
+				{
+					Logger::log("[Snapshot] Quick-saved snapshot to " + snapshotName + " (F5)");
+				}
 			}
 			if (m_services.input().getKeyDown(Input::KeyCode::F9))
 			{

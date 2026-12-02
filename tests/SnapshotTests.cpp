@@ -21,6 +21,10 @@ namespace First
 	{
 		int number = 0;
 	};
+	struct Global
+	{
+		int number = 0;
+	};
 } // namespace First
 
 namespace Second
@@ -30,6 +34,10 @@ namespace Second
 		int number = 0;
 	};
 	struct State
+	{
+		int number = 0;
+	};
+	struct Global
 	{
 		int number = 0;
 	};
@@ -414,6 +422,495 @@ namespace
 		require(stream1.str().size() == stream2.str().size(), "Snapshot sizes must match.");
 		require(stream1.str() == stream2.str(), "Snapshots of identical state must match byte-for-byte.");
 	}
+
+	struct ScopedGlobalStateReset
+	{
+		ScopedGlobalStateReset()
+		{
+			SceneManager::getInstance().resetGlobalStates();
+		}
+
+		~ScopedGlobalStateReset()
+		{
+			SceneManager::getInstance().resetGlobalStates();
+		}
+	};
+
+	struct TestProgressGlobal
+	{
+		int level = 1;
+		int hits = 0;
+		float energy = 0.0f;
+	};
+
+	struct TestLaunchConfig
+	{
+		bool mobileMode = false;
+		int width = 800;
+		int height = 600;
+	};
+
+	struct TestMultiArgGlobal
+	{
+		int a = 0;
+		int b = 0;
+
+		TestMultiArgGlobal(int first, int second)
+			: a(first)
+			, b(second)
+		{
+		}
+	};
+
+	struct NonCopyableGlobal
+	{
+		int value = 0;
+
+		explicit NonCopyableGlobal(int v)
+			: value(v)
+		{
+		}
+
+		NonCopyableGlobal(const NonCopyableGlobal&) = delete;
+		NonCopyableGlobal& operator=(const NonCopyableGlobal&) = delete;
+		NonCopyableGlobal(NonCopyableGlobal&&) = delete;
+		NonCopyableGlobal& operator=(NonCopyableGlobal&&) = delete;
+	};
+
+	struct LifoFirst
+	{
+		std::vector<int>* log = nullptr;
+		~LifoFirst()
+		{
+			if (log)
+				log->push_back(1);
+		}
+	};
+
+	struct LifoSecond
+	{
+		std::vector<int>* log = nullptr;
+		~LifoSecond()
+		{
+			if (log)
+				log->push_back(2);
+		}
+	};
+
+	struct ExtraSnapshotGlobal
+	{
+		int secret = 0;
+	};
+
+	template <typename Reg, typename T>
+	concept RegistryCanEmplaceGlobal = requires(Reg& r) { r.template emplaceGlobalState<T>(); };
+	template <typename Reg, typename T>
+	concept RegistryCanRegisterGlobal = requires(Reg& r) { r.template registerGlobalState<T>(); };
+	template <typename Reg, typename T>
+	concept RegistryCanRemoveGlobal = requires(Reg& r) { r.template removeGlobalState<T>(); };
+
+	static_assert(!RegistryCanEmplaceGlobal<Registry, TestProgressGlobal>,
+				  "Scenes must not be able to emplace global state.");
+	static_assert(!RegistryCanRegisterGlobal<Registry, TestProgressGlobal>,
+				  "Scenes must not be able to register global state.");
+	static_assert(!RegistryCanRemoveGlobal<Registry, TestProgressGlobal>,
+				  "Scenes must not be able to remove global state.");
+
+	void testGlobalStateRegistrationAndAccess()
+	{
+		std::vector<int> destructionLog;
+		{
+			ScopedGlobalStateReset resetGuard;
+			auto& manager = SceneManager::getInstance();
+			PhysicsSettings settings;
+			settings.runSimulationInThread = false;
+			manager.setPhysicsSettings(settings);
+
+			require(!manager.areGlobalStatesLocked(), "Global state registration must start unlocked.");
+
+			// Default-constructed registration
+			auto& defaultProgress = manager.registerGlobalState<TestProgressGlobal>();
+			require(defaultProgress.level == 1 && defaultProgress.hits == 0,
+					"Default-constructed global state must use default member initializers.");
+
+			// C++20 designated-initializer registration (replaces before lock)
+			manager.registerGlobalState<TestProgressGlobal>({.level = 4, .hits = 9, .energy = 2.5f});
+			require(manager.hasGlobalState<TestProgressGlobal>(), "Registered global state must be present.");
+			require(manager.getGlobalState<const TestProgressGlobal>()->level == 4,
+					"cvref-normalized getGlobalState must resolve to the same state.");
+
+			// Designated-initializer + SnapshotMode::Skip
+			manager.registerGlobalState<TestLaunchConfig>({.mobileMode = true, .width = 640, .height = 480},
+														  SnapshotMode::Skip);
+			require(manager.getGlobalState<TestLaunchConfig>()->mobileMode, "Launch config must retain mobileMode.");
+
+			// Lvalue & rvalue deduced and explicit forms
+			TestLaunchConfig lval{.mobileMode = false, .width = 1024, .height = 768};
+			manager.registerGlobalState(lval, SnapshotMode::Skip);
+			require(manager.getGlobalState<TestLaunchConfig>()->width == 1024,
+					"Deduced lvalue registration must copy state.");
+			manager.registerGlobalState<TestLaunchConfig>(lval, SnapshotMode::Skip);
+			require(manager.getGlobalState<TestLaunchConfig>()->height == 768,
+					"Explicit lvalue registration must copy state.");
+			TestLaunchConfig rval{.mobileMode = true, .width = 1280, .height = 720};
+			manager.registerGlobalState(std::move(rval), SnapshotMode::Skip);
+			require(manager.getGlobalState<TestLaunchConfig>()->width == 1280,
+					"Deduced rvalue registration must move state.");
+
+			// Multi-arg in-place and non-copyable/non-movable in-place construction
+			auto& multi = manager.registerGlobalState<TestMultiArgGlobal>(11, 22);
+			require(multi.a == 11 && multi.b == 22, "Multi-arg in-place global state must construct properly.");
+			auto& nonCopy = manager.registerGlobalState<NonCopyableGlobal>(SnapshotMode::Skip, 99);
+			require(nonCopy.value == 99, "Non-copyable global state must construct in place.");
+
+			// LIFO teardown tracking
+			manager.registerGlobalState<LifoFirst>(SnapshotMode::Skip).log = &destructionLog;
+			manager.registerGlobalState<LifoSecond>(SnapshotMode::Skip).log = &destructionLog;
+
+			// Load a scene and verify transparent forwarding from SceneManager::getGlobalState
+			manager.registerScene<WeirdTests::InspectableScene<Scene2D>>("gs-reg-scene");
+			manager.loadScene("gs-reg-scene");
+			require(manager.areGlobalStatesLocked(), "Loading a scene must lock global state registration.");
+
+			auto& scene = *static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+			require(scene.registry->hasGlobalState<TestProgressGlobal>(),
+					"Active scene registry must receive registered global states.");
+			scene.registry->getGlobalState<TestProgressGlobal>()->hits = 42;
+			require(manager.getGlobalState<TestProgressGlobal>()->hits == 42,
+					"SceneManager::getGlobalState must forward to active scene registry.");
+			require(scene.registry->getGlobalState<NonCopyableGlobal>()->value == 99,
+					"Non-copyable global state must survive move into scene registry.");
+		}
+
+		require(destructionLog.size() == 2 && destructionLog[0] == 2 && destructionLog[1] == 1,
+				"Global states must be destroyed in reverse creation order (LIFO).");
+	}
+
+	class GlobalLifecycleSceneA : public WeirdTests::InspectableScene<Scene2D>
+	{
+	protected:
+		void onStart(Registry& reg, ServiceProvider& svc) override
+		{
+			InspectableScene::onStart(reg, svc);
+			auto* progress = reg.getGlobalState<TestProgressGlobal>();
+			auto* launch = reg.getGlobalState<const TestLaunchConfig>();
+			require(progress != nullptr && launch != nullptr, "SceneA must see registered global states.");
+			require(progress->level == 1 && progress->hits == 0 && launch->mobileMode,
+					"SceneA must see values initialized before start.");
+			progress->level = 3;
+			progress->hits = 7;
+		}
+
+		void onDestroy(Registry& reg, ServiceProvider&) override
+		{
+			auto* progress = reg.getGlobalState<TestProgressGlobal>();
+			require(progress != nullptr, "Global state must remain accessible in onDestroy.");
+			progress->hits += 1;
+		}
+	};
+
+	class GlobalLifecycleSceneB : public WeirdTests::InspectableScene<Scene2D>
+	{
+	protected:
+		void onStart(Registry& reg, ServiceProvider& svc) override
+		{
+			InspectableScene::onStart(reg, svc);
+			auto* progress = reg.getGlobalState<TestProgressGlobal>();
+			auto* launch = reg.getGlobalState<const TestLaunchConfig>();
+			require(progress != nullptr && launch != nullptr, "SceneB must see global states from SceneA.");
+			require(progress->level == 3 && progress->hits == 8 && launch->mobileMode,
+					"SceneB must receive mutations from SceneA onStart and onDestroy.");
+			progress->level = 5;
+		}
+
+		void onDestroy(Registry& reg, ServiceProvider&) override
+		{
+			auto* progress = reg.getGlobalState<TestProgressGlobal>();
+			require(progress != nullptr, "Global state must remain accessible in SceneB onDestroy.");
+			progress->hits = 99;
+		}
+	};
+
+	void testGlobalStateCrossSceneLifecycle()
+	{
+		ScopedGlobalStateReset resetGuard;
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = false;
+		manager.setPhysicsSettings(settings);
+
+		manager.registerGlobalState<TestProgressGlobal>({.level = 1, .hits = 0, .energy = 5.0f});
+		manager.registerGlobalState<TestLaunchConfig>({.mobileMode = true}, SnapshotMode::Skip);
+
+		manager.registerScene<GlobalLifecycleSceneA>("gs-lifecycle-a");
+		manager.registerScene<GlobalLifecycleSceneB>("gs-lifecycle-b");
+
+		manager.loadScene("gs-lifecycle-a");
+		require(manager.getGlobalState<TestProgressGlobal>()->level == 3,
+				"SceneA mutations must be visible via SceneManager.");
+
+		// Invalid scene name must not unload or lose global state
+		manager.loadScene("gs-nonexistent-scene");
+		require(manager.getCurrentScene() != nullptr && manager.getGlobalState<TestProgressGlobal>()->level == 3,
+				"Failed loadScene must preserve active scene and global state.");
+
+		// Transition to SceneB
+		manager.loadScene("gs-lifecycle-b");
+		require(manager.getGlobalState<TestProgressGlobal>()->level == 5,
+				"SceneB mutations must be visible via SceneManager.");
+
+		// Clean unload (mirrors app quit path)
+		manager.unloadCurrentScene();
+		require(manager.getCurrentScene() == nullptr, "unloadCurrentScene must clear active scene.");
+		require(manager.getGlobalState<TestProgressGlobal>()->level == 5 &&
+					manager.getGlobalState<TestProgressGlobal>()->hits == 99,
+				"Global state mutations from SceneB onDestroy must be reclaimed by SceneManager on unload.");
+		require(manager.getGlobalState<TestLaunchConfig>()->mobileMode,
+				"Launch config must survive scene unload cleanly.");
+	}
+
+	void testGlobalStateSnapshots()
+	{
+		// 1. Full round-trip via SerializationService::saveSnapshot / loadSnapshot
+		//    with SnapshotMode::Include and SnapshotMode::Skip
+		{
+			ScopedGlobalStateReset resetGuard;
+			auto& manager = SceneManager::getInstance();
+			PhysicsSettings settings;
+			settings.runSimulationInThread = false;
+			manager.setPhysicsSettings(settings);
+
+			manager.registerGlobalState<TestProgressGlobal>({.level = 2, .hits = 6, .energy = 7.5f});
+			manager.registerGlobalState<TestLaunchConfig>({.mobileMode = true, .width = 640, .height = 480},
+														  SnapshotMode::Skip);
+			manager.registerGlobalState<OwningState>(SnapshotMode::Skip, OwningState{"editor-path", {1, 2, 3}});
+			manager.registerGlobalState<First::Global>({.number = 101});
+			manager.registerGlobalState<Second::Global>({.number = 202});
+
+			manager.registerScene<WeirdTests::InspectableScene<Scene2D>>("gs-snap-scene");
+			manager.loadScene("gs-snap-scene");
+			auto& scene = *static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			auto& svc = *scene.services;
+
+			require(reg.canSerializeSnapshot(),
+					"Non-POD global state with SnapshotMode::Skip must not block snapshots.");
+
+			const Entity e = reg.createEntity();
+			reg.addComponent<First::Value>(e).number = 33;
+			reg.emplaceState<First::State>().number = 44;
+
+			WeirdTests::SnapshotFile snap;
+			svc.serialization().saveSnapshot(snap.path.string());
+			require(std::filesystem::exists(snap.path), "Snapshot with global states must save to disk.");
+
+			// Mutate everything
+			reg.getComponent<First::Value>(e).number = 999;
+			reg.getState<First::State>()->number = 888;
+			reg.getGlobalState<TestProgressGlobal>()->level = 99;
+			reg.getGlobalState<TestProgressGlobal>()->hits = 777;
+			reg.getGlobalState<TestProgressGlobal>()->energy = 0.0f;
+			reg.getGlobalState<First::Global>()->number = 1;
+			reg.getGlobalState<Second::Global>()->number = 2;
+			reg.getGlobalState<TestLaunchConfig>()->mobileMode = false;
+			reg.getGlobalState<OwningState>()->name = "mutated-path";
+
+			require(svc.serialization().loadSnapshot(snap.path.string()),
+					"Snapshot with global states must restore cleanly.");
+			require(reg.getComponent<First::Value>(e).number == 33, "Component must roll back.");
+			require(reg.getState<First::State>()->number == 44, "Scene state must roll back.");
+			require(reg.getGlobalState<TestProgressGlobal>()->level == 2 &&
+						reg.getGlobalState<TestProgressGlobal>()->hits == 6 &&
+						reg.getGlobalState<TestProgressGlobal>()->energy == 7.5f,
+					"Include global state must roll back.");
+			require(reg.getGlobalState<First::Global>()->number == 101 &&
+						reg.getGlobalState<Second::Global>()->number == 202,
+					"Namespaced global states must remain distinct across snapshots.");
+			require(!reg.getGlobalState<TestLaunchConfig>()->mobileMode,
+					"SnapshotMode::Skip launch config must keep its live value across snapshot load.");
+			require(reg.getGlobalState<OwningState>()->name == "mutated-path",
+					"SnapshotMode::Skip non-POD global state must keep its live value.");
+		}
+
+		// 2. Non-POD global state with SnapshotMode::Include rejects snapshots
+		{
+			ScopedGlobalStateReset resetGuard;
+			auto& manager = SceneManager::getInstance();
+			PhysicsSettings settings;
+			settings.runSimulationInThread = false;
+			manager.setPhysicsSettings(settings);
+
+			manager.registerGlobalState<OwningState>(OwningState{"bad", {1}});
+			manager.registerScene<WeirdTests::InspectableScene<Scene2D>>("gs-snap-unsupported");
+			manager.loadScene("gs-snap-unsupported");
+			auto& scene = *static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+
+			require(!scene.registry->canSerializeSnapshot(),
+					"Non-POD global state with SnapshotMode::Include must reject snapshots.");
+			std::stringstream rejected;
+			require(!scene.registry->serializeSnapshot(rejected),
+					"Unsupported global state must not write snapshot bytes.");
+			require(rejected.str().empty(), "Rejected global state snapshot must write zero bytes.");
+		}
+
+		// 3. Skipping unregistered or SnapshotMode::Skip global state blocks from a snapshot stream
+		std::string savedWithExtra;
+		{
+			ScopedGlobalStateReset resetGuard;
+			auto& manager = SceneManager::getInstance();
+			PhysicsSettings settings;
+			settings.runSimulationInThread = false;
+			manager.setPhysicsSettings(settings);
+
+			manager.registerGlobalState<TestProgressGlobal>({.level = 7, .hits = 12, .energy = 3.0f});
+			manager.registerGlobalState<ExtraSnapshotGlobal>({.secret = 555});
+			manager.registerScene<WeirdTests::InspectableScene<Scene2D>>("gs-snap-extra-src");
+			manager.loadScene("gs-snap-extra-src");
+			auto& scene = *static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+
+			std::stringstream ss;
+			require(scene.registry->serializeSnapshot(ss), "Source snapshot with ExtraSnapshotGlobal must save.");
+			savedWithExtra = ss.str();
+		}
+
+		{
+			ScopedGlobalStateReset resetGuard;
+			auto& manager = SceneManager::getInstance();
+			PhysicsSettings settings;
+			settings.runSimulationInThread = false;
+			manager.setPhysicsSettings(settings);
+
+			manager.registerGlobalState<TestProgressGlobal>({.level = 1, .hits = 0, .energy = 0.0f});
+			// ExtraSnapshotGlobal registered as Skip (must not be overwritten even though stream contains it)
+			manager.registerGlobalState<ExtraSnapshotGlobal>({.secret = 999}, SnapshotMode::Skip);
+			manager.registerScene<WeirdTests::InspectableScene<Scene2D>>("gs-snap-extra-skip");
+			manager.loadScene("gs-snap-extra-skip");
+			auto& scene = *static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+
+			std::stringstream in(savedWithExtra);
+			require(scene.registry->deserializeSnapshot(in),
+					"Snapshot containing a block marked Skip locally must still load.");
+			require(scene.registry->getGlobalState<TestProgressGlobal>()->level == 7,
+					"Included global state must restore alongside skipped block.");
+			require(scene.registry->getGlobalState<ExtraSnapshotGlobal>()->secret == 999,
+					"Locally skipped global state must not be overwritten by snapshot.");
+		}
+
+		{
+			ScopedGlobalStateReset resetGuard;
+			auto& manager = SceneManager::getInstance();
+			PhysicsSettings settings;
+			settings.runSimulationInThread = false;
+			manager.setPhysicsSettings(settings);
+
+			manager.registerGlobalState<TestProgressGlobal>({.level = 1, .hits = 0, .energy = 0.0f});
+			// ExtraSnapshotGlobal completely unregistered
+			manager.registerScene<WeirdTests::InspectableScene<Scene2D>>("gs-snap-extra-unreg");
+			manager.loadScene("gs-snap-extra-unreg");
+			auto& scene = *static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+
+			std::stringstream in(savedWithExtra);
+			require(scene.registry->deserializeSnapshot(in),
+					"Snapshot containing an unregistered global state must skip it and succeed.");
+			require(scene.registry->getGlobalState<TestProgressGlobal>()->level == 7,
+					"Registered global state must restore when an unregistered block is skipped.");
+		}
+
+		// 4. Transactional rollback on corrupted/truncated/duplicate/mismatched global state section
+		{
+			ScopedGlobalStateReset resetGuard;
+			auto& manager = SceneManager::getInstance();
+			PhysicsSettings settings;
+			settings.runSimulationInThread = false;
+			manager.setPhysicsSettings(settings);
+
+			manager.registerGlobalState<TestProgressGlobal>({.level = 10, .hits = 20, .energy = 4.0f});
+			manager.registerScene<WeirdTests::InspectableScene<Scene2D>>("gs-snap-corrupt");
+			manager.loadScene("gs-snap-corrupt");
+			auto& scene = *static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+
+			const Entity live = reg.createEntity();
+			reg.addComponent<First::Value>(live).number = 77;
+			reg.emplaceState<First::State>().number = 88;
+
+			// 4a. Truncated right inside the global state section
+			std::stringstream truncated(savedWithExtra.substr(0, savedWithExtra.size() - 3));
+			require(!reg.deserializeSnapshot(truncated), "Truncated global state section must reject load.");
+			require(reg.getComponent<First::Value>(live).number == 77 && reg.getState<First::State>()->number == 88 &&
+						reg.getGlobalState<TestProgressGlobal>()->level == 10,
+					"Failed global state load must leave components, scene state, and global state untouched.");
+
+			// 4b. Size mismatch in global state block
+			{
+				std::stringstream bad;
+				uint32_t magic = Registry::SNAPSHOT_MAGIC;
+				uint32_t version = Registry::SNAPSHOT_VERSION;
+				double simTime = 0.0;
+				uint32_t zero = 0;
+				uint32_t globalCount = 1;
+				std::string gName = WeirdEngine::internal::demangleTypeName<TestProgressGlobal>();
+				uint32_t nameLen = static_cast<uint32_t>(gName.size());
+				uint32_t wrongElemSize = static_cast<uint32_t>(sizeof(TestProgressGlobal) + 8);
+				std::vector<char> dummy(wrongElemSize, 0);
+
+				bad.write(reinterpret_cast<char*>(&magic), 4);
+				bad.write(reinterpret_cast<char*>(&version), 4);
+				bad.write(reinterpret_cast<char*>(&simTime), 8);
+				bad.write(reinterpret_cast<char*>(&zero), 4); // entityCount
+				bad.write(reinterpret_cast<char*>(&zero), 4); // freeCount
+				bad.write(reinterpret_cast<char*>(&zero), 4); // managerCount
+				bad.write(reinterpret_cast<char*>(&zero), 4); // sceneStateCount
+				bad.write(reinterpret_cast<char*>(&globalCount), 4);
+				bad.write(reinterpret_cast<char*>(&nameLen), 4);
+				bad.write(gName.data(), nameLen);
+				bad.write(reinterpret_cast<char*>(&wrongElemSize), 4);
+				bad.write(dummy.data(), dummy.size());
+
+				require(!reg.deserializeSnapshot(bad), "Global state size mismatch must reject load.");
+				require(reg.getComponent<First::Value>(live).number == 77 &&
+							reg.getState<First::State>()->number == 88 &&
+							reg.getGlobalState<TestProgressGlobal>()->level == 10,
+						"Size mismatch in global state must preserve live registry.");
+			}
+
+			// 4c. Duplicate global state block
+			{
+				std::stringstream bad;
+				uint32_t magic = Registry::SNAPSHOT_MAGIC;
+				uint32_t version = Registry::SNAPSHOT_VERSION;
+				double simTime = 0.0;
+				uint32_t zero = 0;
+				uint32_t globalCount = 2;
+				std::string gName = WeirdEngine::internal::demangleTypeName<TestProgressGlobal>();
+				uint32_t nameLen = static_cast<uint32_t>(gName.size());
+				uint32_t elemSize = static_cast<uint32_t>(sizeof(TestProgressGlobal));
+				TestProgressGlobal payload{.level = 1, .hits = 2, .energy = 3.0f};
+
+				bad.write(reinterpret_cast<char*>(&magic), 4);
+				bad.write(reinterpret_cast<char*>(&version), 4);
+				bad.write(reinterpret_cast<char*>(&simTime), 8);
+				bad.write(reinterpret_cast<char*>(&zero), 4); // entityCount
+				bad.write(reinterpret_cast<char*>(&zero), 4); // freeCount
+				bad.write(reinterpret_cast<char*>(&zero), 4); // managerCount
+				bad.write(reinterpret_cast<char*>(&zero), 4); // sceneStateCount
+				bad.write(reinterpret_cast<char*>(&globalCount), 4);
+				for (int rep = 0; rep < 2; ++rep)
+				{
+					bad.write(reinterpret_cast<char*>(&nameLen), 4);
+					bad.write(gName.data(), nameLen);
+					bad.write(reinterpret_cast<char*>(&elemSize), 4);
+					bad.write(reinterpret_cast<char*>(&payload), sizeof(payload));
+				}
+
+				require(!reg.deserializeSnapshot(bad), "Duplicate global state block must reject load.");
+				require(reg.getComponent<First::Value>(live).number == 77 &&
+							reg.getState<First::State>()->number == 88 &&
+							reg.getGlobalState<TestProgressGlobal>()->level == 10,
+						"Duplicate global state block must preserve live registry.");
+			}
+		}
+	}
 } // namespace
 
 int main(int argc, char** argv)
@@ -425,5 +922,8 @@ int main(int argc, char** argv)
 									{"DeferredDestruction", testDeferredDestruction},
 									{"DamagedSnapshots", testDamagedSnapshots},
 									{"DeterministicSnapshots", testDeterministicSnapshots},
+									{"GlobalStateRegistrationAndAccess", testGlobalStateRegistrationAndAccess},
+									{"GlobalStateCrossSceneLifecycle", testGlobalStateCrossSceneLifecycle},
+									{"GlobalStateSnapshots", testGlobalStateSnapshots},
 								});
 }

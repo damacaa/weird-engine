@@ -196,6 +196,12 @@ namespace WeirdEngine
 			}
 
 			auto scene = ctx.sceneManager.getCurrentScene();
+			if (scene == nullptr)
+			{
+				WeirdEngine::Logger::error("No active scene loaded; quitting.");
+				ctx.quit = true;
+				return;
+			}
 
 			// Update scene logic and physics
 			scene->update(ctx.delta, ctx.time);
@@ -250,6 +256,7 @@ namespace WeirdEngine
 			if (g_emscriptenEnv->runtimeContext->quit)
 			{
 				WeirdEngine::Logger::log("Quitting...");
+				g_emscriptenEnv->runtimeContext->sceneManager.unloadCurrentScene();
 				// Clean up heap-allocated resources
 				if (g_emscriptenEnv->runtimeContext != nullptr)
 				{
@@ -333,6 +340,11 @@ namespace WeirdEngine
 		if (!startupScene.empty())
 		{
 			sceneManager.loadScene(startupScene);
+			if (sceneManager.getCurrentScene() == nullptr)
+			{
+				WeirdEngine::Logger::error("Falling back to default scene.");
+				sceneManager.loadScene(0);
+			}
 		}
 		else
 		{
@@ -358,6 +370,11 @@ namespace WeirdEngine
 		if (!startupScene.empty())
 		{
 			sceneManager.loadScene(startupScene);
+			if (sceneManager.getCurrentScene() == nullptr)
+			{
+				WeirdEngine::Logger::error("Falling back to default scene.");
+				sceneManager.loadScene(0);
+			}
 		}
 		else
 		{
@@ -408,6 +425,8 @@ namespace WeirdEngine
 		{
 			Detail::runFrame(runtimeContext);
 		}
+
+		sceneManager.unloadCurrentScene();
 
 #ifdef WEIRD_TEST_HOOKS
 		if (SDL_getenv("WEIRD_RECORD_PROFILER"))

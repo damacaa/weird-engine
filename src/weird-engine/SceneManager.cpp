@@ -9,7 +9,36 @@ namespace WeirdEngine
 		Scene::registerBuiltinSDFs();
 	}
 
-	SceneManager::~SceneManager() {}
+	SceneManager::~SceneManager()
+	{
+		// Reclaim global states and destroy the active scene before clearing
+		// global state storage so scene teardown never runs after global state cleanup.
+		if (currentScene)
+		{
+			m_globalStates = currentScene->m_registry.releaseGlobalStates();
+			currentScene.reset();
+		}
+		m_globalStates.clear();
+	}
+
+	void SceneManager::unloadCurrentScene()
+	{
+		if (!currentScene)
+			return;
+
+		// Main-thread cleanup hook. Global state stays inside currentScene->m_registry
+		// so onDestroy / destroy systems can read or mutate it before reclamation.
+		currentScene->destroy();
+		m_globalStates = currentScene->m_registry.releaseGlobalStates();
+		currentScene = nullptr;
+	}
+
+	void SceneManager::resetGlobalStates()
+	{
+		unloadCurrentScene();
+		m_globalStates.clear();
+		m_globalStatesLocked = false;
+	}
 
 	Scene* SceneManager::getCurrentScene()
 	{
@@ -43,15 +72,11 @@ namespace WeirdEngine
 			targetSceneIdx = currentSceneIdx;
 		}
 
-		if (currentScene)
-		{
-			// Main-thread cleanup hook. The physics thread may still be
-			// stepping, so only touch ECS/sim state from the main thread here.
-			currentScene->destroy();
-		}
+		unloadCurrentScene();
 
-		currentScene = nullptr;
+		m_globalStatesLocked = true;
 		currentScene = sceneFactories[sceneName](); // Instantiate the scene
+		currentScene->m_registry.adoptGlobalStates(std::move(m_globalStates));
 		currentScene->m_services.resources().setAssetsBasePath(m_assetsPath);
 		currentScene->start();
 #if defined(WEIRD_DEBUG)
@@ -61,6 +86,11 @@ namespace WeirdEngine
 
 	void SceneManager::loadScene(int idx)
 	{
+		if (idx < 0 || idx >= static_cast<int>(names.size()))
+		{
+			WeirdEngine::Logger::error("loadScene failed: scene index out of range: " + std::to_string(idx));
+			return;
+		}
 		currentSceneIdx = idx;
 		targetSceneIdx = idx;
 		loadScene(names[idx]);

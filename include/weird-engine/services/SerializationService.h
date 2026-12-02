@@ -37,7 +37,7 @@ namespace WeirdEngine
 		}
 
 		// Save full registry binary snapshot
-		void saveSnapshot(const std::string& filename);
+		bool saveSnapshot(const std::string& filename);
 
 		// Restore full registry binary snapshot
 		bool loadSnapshot(const std::string& filename);

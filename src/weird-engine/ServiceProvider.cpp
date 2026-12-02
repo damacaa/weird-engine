@@ -125,12 +125,13 @@ namespace WeirdEngine
 		m_scene.m_snapshotFilePath = path;
 	}
 
-	void SerializationService::saveSnapshot(const std::string& filename)
+	bool SerializationService::saveSnapshot(const std::string& filename)
 	{
 		if (!m_scene.m_registry.canSerializeSnapshot())
 		{
-			Logger::error("[Snapshot] Scene contains unsupported component or state types.");
-			return;
+			Logger::error("[Snapshot] Scene contains unsupported types: " +
+						  m_scene.m_registry.describeUnsupportedSnapshotTypes());
+			return false;
 		}
 		m_scene.m_registry.freeRemovedComponents();
 		const auto physicsSettings = m_scene.m_simulation2D.captureSnapshotSettings();
@@ -145,21 +146,28 @@ namespace WeirdEngine
 		if (!outFile.is_open())
 		{
 			Logger::error("[Snapshot] Failed to open file for writing: " + filename);
-			return;
+			return false;
 		}
 
 		double simTime = m_scene.m_simulation2D.getSimulationTime();
 		if (!m_scene.m_registry.serializeSnapshot(outFile, simTime))
-			return;
+			return false;
 		outFile.write(reinterpret_cast<const char*>(&physicsSettings), sizeof(physicsSettings));
+		if (!outFile)
+		{
+			Logger::error("[Snapshot] Failed while writing snapshot to " + filename);
+			return false;
+		}
 		Logger::log("[Snapshot] Saved snapshot to " + filename);
+		return true;
 	}
 
 	bool SerializationService::loadSnapshot(const std::string& filename)
 	{
 		if (!m_scene.m_registry.canSerializeSnapshot())
 		{
-			Logger::error("[Snapshot] Scene contains unsupported component or state types.");
+			Logger::error("[Snapshot] Scene contains unsupported types: " +
+						  m_scene.m_registry.describeUnsupportedSnapshotTypes());
 			return false;
 		}
 		std::ifstream inFile(filename, std::ios::binary);

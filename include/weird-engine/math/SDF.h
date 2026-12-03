@@ -1361,6 +1361,59 @@ namespace WeirdEngine
 			return res;
 		}
 
+		inline Expr sdPolygon(const Vec2Expr& p, const std::vector<Vec2Expr>& vertices)
+		{
+			const size_t N = vertices.size();
+			if (N < 3)
+			{
+				return Expr(0.0f);
+			}
+
+			Expr d;
+			Expr s = 1.0f;
+			Vec2Expr minV = vertices[0];
+			Vec2Expr maxV = vertices[0];
+
+			for (size_t i = 0, j = N - 1; i < N; j = i, i++)
+			{
+				minV = {min(minV.x, vertices[i].x), min(minV.y, vertices[i].y)};
+				maxV = {max(maxV.x, vertices[i].x), max(maxV.y, vertices[i].y)};
+
+				const Vec2Expr& vi = vertices[i];
+				const Vec2Expr& vj = vertices[j];
+				Vec2Expr e = vj - vi;
+				Vec2Expr w = p - vi;
+
+				Expr dotEE = max(dot(e, e), Expr(1e-12f));
+				Expr h = clamp(dot(w, e) / dotEE, 0.0f, 1.0f);
+				Vec2Expr b = w - e * h;
+				Expr edgeDistSq = dot(b, b);
+
+				if (i == 0)
+				{
+					d = edgeDistSq;
+				}
+				else
+				{
+					d = min(d, edgeDistSq);
+				}
+
+				Expr cx = step(vi.y, p.y);
+				Expr cy = 1.0f - step(vj.y, p.y);
+				Expr cz = step(0.0f, e.x * w.y - e.y * w.x);
+
+				Expr allC = cx * cy * cz;
+				Expr allNotC = (1.0f - cx) * (1.0f - cy) * (1.0f - cz);
+				Expr flip = allC + allNotC;
+
+				s = s * (1.0f - 2.0f * flip);
+			}
+
+			Expr res = s * sqrt(d);
+			res.bounds = bounds_detail::transformLocalBounds(p.frame, boundsMinMax(minV, maxV));
+			return res;
+		}
+
 		inline Expr sdTerrain(const Vec2Expr& p, const std::vector<glm::vec2>& surfacePoints, float valleyRadius,
 							  float baseY = -2000.0f)
 		{
@@ -1381,6 +1434,34 @@ namespace WeirdEngine
 					pt.x += valleyRadius;
 
 				vertices.push_back(pt);
+			}
+
+			vertices.push_back({surfacePoints.back().x + valleyRadius, baseY});
+			vertices.push_back({surfacePoints.front().x - valleyRadius, baseY});
+
+			return sdfErode(sdPolygon(p, vertices), valleyRadius);
+		}
+
+		inline Expr sdTerrain(const Vec2Expr& p, const std::vector<Vec2Expr>& surfacePoints, const Expr& valleyRadius,
+							  const Expr& baseY = Expr(-2000.0f))
+		{
+			if (surfacePoints.size() < 2)
+				return Expr(0.0f);
+
+			std::vector<Vec2Expr> vertices;
+			vertices.reserve(surfacePoints.size() + 2);
+
+			for (size_t i = 0; i < surfacePoints.size(); ++i)
+			{
+				Vec2Expr pt = surfacePoints[i];
+				pt.y = pt.y + valleyRadius;
+
+				if (i == 0)
+					pt.x = pt.x - valleyRadius;
+				else if (i == surfacePoints.size() - 1)
+					pt.x = pt.x + valleyRadius;
+
+				vertices.push_back(std::move(pt));
 			}
 
 			vertices.push_back({surfacePoints.back().x + valleyRadius, baseY});

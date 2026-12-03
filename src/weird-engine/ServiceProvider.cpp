@@ -63,6 +63,29 @@ namespace WeirdEngine
 		return Scene::registerDefaultSDF(std::move(sdf));
 	}
 
+	bool ShapeService::updateSDF(ShapeId id, std::shared_ptr<IMathExpression> sdf, std::shared_ptr<Bounds2DExpr> bounds)
+	{
+		if (id < DefaultShapes3D::TOTAL_BUILTIN_SHAPES || id >= m_sdfs.size())
+		{
+			return false;
+		}
+		m_sdfs[id] = std::move(sdf);
+		if (m_sdfBounds)
+		{
+			if (m_sdfBounds->size() < m_sdfs.size())
+			{
+				m_sdfBounds->resize(m_sdfs.size());
+			}
+			(*m_sdfBounds)[id] = std::move(bounds);
+		}
+		m_simulation.setSDFs(m_sdfs);
+		if (m_sdfDefinitionsVersion)
+		{
+			++(*m_sdfDefinitionsVersion);
+		}
+		return true;
+	}
+
 	void SerializationService::saveScene(const std::string& filename)
 	{
 		SceneSerializer::save(m_scene, filename);
@@ -149,10 +172,53 @@ namespace WeirdEngine
 			return false;
 		}
 
+		static constexpr uint32_t SNAPSHOT_META_MAGIC = 0x57534D31u; // "WSM1"
+		static constexpr uint32_t SNAPSHOT_META_VERSION = 1u;
+
 		double simTime = m_scene.m_simulation2D.getSimulationTime();
 		if (!m_scene.m_registry.serializeSnapshot(outFile, simTime))
 			return false;
 		outFile.write(reinterpret_cast<const char*>(&physicsSettings), sizeof(physicsSettings));
+
+		// Append scene-level entity metadata (names, tags, serialization blacklist).
+		outFile.write(reinterpret_cast<const char*>(&SNAPSHOT_META_MAGIC), sizeof(SNAPSHOT_META_MAGIC));
+		outFile.write(reinterpret_cast<const char*>(&SNAPSHOT_META_VERSION), sizeof(SNAPSHOT_META_VERSION));
+
+		const uint32_t nameCount = static_cast<uint32_t>(m_scene.m_nameToEntity.size());
+		outFile.write(reinterpret_cast<const char*>(&nameCount), sizeof(nameCount));
+		for (const auto& [name, entity] : m_scene.m_nameToEntity)
+		{
+			const uint32_t entityId = entity.id;
+			const uint32_t nameLen = static_cast<uint32_t>(name.size());
+			outFile.write(reinterpret_cast<const char*>(&entityId), sizeof(entityId));
+			outFile.write(reinterpret_cast<const char*>(&nameLen), sizeof(nameLen));
+			outFile.write(name.data(), nameLen);
+		}
+
+		const uint32_t tagEntityCount = static_cast<uint32_t>(m_scene.m_entityToTags.size());
+		outFile.write(reinterpret_cast<const char*>(&tagEntityCount), sizeof(tagEntityCount));
+		for (const auto& [entity, tags] : m_scene.m_entityToTags)
+		{
+			const uint32_t entityId = entity.id;
+			const uint32_t tagCount = static_cast<uint32_t>(tags.size());
+			outFile.write(reinterpret_cast<const char*>(&entityId), sizeof(entityId));
+			outFile.write(reinterpret_cast<const char*>(&tagCount), sizeof(tagCount));
+			for (const auto& tag : tags)
+			{
+				const uint32_t tagLen = static_cast<uint32_t>(tag.size());
+				outFile.write(reinterpret_cast<const char*>(&tagLen), sizeof(tagLen));
+				outFile.write(tag.data(), tagLen);
+			}
+		}
+
+		const uint32_t blacklistCount = static_cast<uint32_t>(m_scene.m_serializationBlacklist.size());
+		outFile.write(reinterpret_cast<const char*>(&blacklistCount), sizeof(blacklistCount));
+		for (Entity entity : m_scene.m_serializationBlacklist)
+		{
+			const uint32_t entityId = entity.id;
+			outFile.write(reinterpret_cast<const char*>(&entityId), sizeof(entityId));
+		}
+
 		if (!outFile)
 		{
 			Logger::error("[Snapshot] Failed while writing snapshot to " + filename);
@@ -192,6 +258,128 @@ namespace WeirdEngine
 		Simulation2D::SnapshotSettings physicsSettings;
 		inFile.read(reinterpret_cast<char*>(&physicsSettings), sizeof(physicsSettings));
 
+		// Restore optional scene-level entity metadata (names, tags, serialization blacklist).
+		static constexpr uint32_t SNAPSHOT_META_MAGIC = 0x57534D31u; // "WSM1"
+		static constexpr uint32_t SNAPSHOT_META_VERSION = 1u;
+		if (inFile && inFile.peek() != std::char_traits<char>::eof())
+		{
+			uint32_t metaMagic = 0;
+			uint32_t metaVersion = 0;
+			inFile.read(reinterpret_cast<char*>(&metaMagic), sizeof(metaMagic));
+			inFile.read(reinterpret_cast<char*>(&metaVersion), sizeof(metaVersion));
+			if (inFile && metaMagic == SNAPSHOT_META_MAGIC && metaVersion == SNAPSHOT_META_VERSION)
+			{
+				bool metaOk = true;
+				std::vector<std::pair<Entity, std::string>> loadedNames;
+				std::vector<std::pair<Entity, std::vector<std::string>>> loadedTags;
+				std::unordered_set<Entity> loadedBlacklist;
+
+				uint32_t nameCount = 0;
+				if (!inFile.read(reinterpret_cast<char*>(&nameCount), sizeof(nameCount)) || nameCount > MAX_ENTITIES.id)
+				{
+					metaOk = false;
+				}
+				for (uint32_t i = 0; metaOk && i < nameCount; ++i)
+				{
+					uint32_t entityId = 0;
+					uint32_t nameLen = 0;
+					if (!inFile.read(reinterpret_cast<char*>(&entityId), sizeof(entityId)) ||
+						!inFile.read(reinterpret_cast<char*>(&nameLen), sizeof(nameLen)) ||
+						entityId >= MAX_ENTITIES.id || nameLen > 65536u)
+					{
+						metaOk = false;
+						break;
+					}
+					std::string name(nameLen, '\0');
+					if (nameLen > 0 && !inFile.read(name.data(), nameLen))
+					{
+						metaOk = false;
+						break;
+					}
+					loadedNames.emplace_back(Entity{entityId}, std::move(name));
+				}
+
+				uint32_t tagEntityCount = 0;
+				if (metaOk && (!inFile.read(reinterpret_cast<char*>(&tagEntityCount), sizeof(tagEntityCount)) ||
+							   tagEntityCount > MAX_ENTITIES.id))
+				{
+					metaOk = false;
+				}
+				for (uint32_t i = 0; metaOk && i < tagEntityCount; ++i)
+				{
+					uint32_t entityId = 0;
+					uint32_t tagCount = 0;
+					if (!inFile.read(reinterpret_cast<char*>(&entityId), sizeof(entityId)) ||
+						!inFile.read(reinterpret_cast<char*>(&tagCount), sizeof(tagCount)) ||
+						entityId >= MAX_ENTITIES.id || tagCount > 4096u)
+					{
+						metaOk = false;
+						break;
+					}
+					std::vector<std::string> tags;
+					tags.reserve(tagCount);
+					for (uint32_t t = 0; t < tagCount; ++t)
+					{
+						uint32_t tagLen = 0;
+						if (!inFile.read(reinterpret_cast<char*>(&tagLen), sizeof(tagLen)) || tagLen > 65536u)
+						{
+							metaOk = false;
+							break;
+						}
+						std::string tag(tagLen, '\0');
+						if (tagLen > 0 && !inFile.read(tag.data(), tagLen))
+						{
+							metaOk = false;
+							break;
+						}
+						tags.push_back(std::move(tag));
+					}
+					if (metaOk)
+					{
+						loadedTags.emplace_back(Entity{entityId}, std::move(tags));
+					}
+				}
+
+				uint32_t blacklistCount = 0;
+				if (metaOk && (!inFile.read(reinterpret_cast<char*>(&blacklistCount), sizeof(blacklistCount)) ||
+							   blacklistCount > MAX_ENTITIES.id))
+				{
+					metaOk = false;
+				}
+				for (uint32_t i = 0; metaOk && i < blacklistCount; ++i)
+				{
+					uint32_t entityId = 0;
+					if (!inFile.read(reinterpret_cast<char*>(&entityId), sizeof(entityId)) ||
+						entityId >= MAX_ENTITIES.id)
+					{
+						metaOk = false;
+						break;
+					}
+					loadedBlacklist.insert(Entity{entityId});
+				}
+
+				if (metaOk)
+				{
+					m_scene.m_services.names().clear();
+					for (const auto& [entity, name] : loadedNames)
+					{
+						m_scene.m_services.names().setName(entity, name);
+					}
+
+					m_scene.m_services.tags().clear();
+					for (const auto& [entity, tags] : loadedTags)
+					{
+						for (const auto& tag : tags)
+						{
+							m_scene.m_services.tags().addTag(entity, tag);
+						}
+					}
+
+					m_scene.m_serializationBlacklist = std::move(loadedBlacklist);
+				}
+			}
+		}
+
 		m_scene.m_simulation2D.setSimulationTime(simTime);
 		m_scene.m_bodyLastImpactTime.clear();
 
@@ -221,6 +409,7 @@ namespace WeirdEngine
 		m_scene.m_2DWorldRenderContext.shapesNeedUpdate = true;
 		m_scene.m_UIRenderContext.shapesNeedUpdate = true;
 		m_scene.m_3DWorldRenderContext.shapesNeedUpdate = true;
+		m_scene.m_resetCameraReprojection = true;
 
 		Logger::log("[Snapshot] Loaded snapshot from " + filename);
 		return true;

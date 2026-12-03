@@ -1032,6 +1032,128 @@ namespace
 			}
 		}
 	}
+
+	void testSceneMetadataAndUpdateSDF()
+	{
+		ScopedGlobalStateReset resetGuard;
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = false;
+		manager.setPhysicsSettings(settings);
+
+		manager.registerScene<WeirdTests::InspectableScene<Scene2D>>("meta-sdf-snap");
+		manager.loadScene("meta-sdf-snap");
+		auto& scene = *static_cast<WeirdTests::InspectableScene<Scene2D>*>(manager.getCurrentScene());
+		auto& reg = *scene.registry;
+		auto& svc = *scene.services;
+
+		using namespace WeirdEngine::SDF;
+		const ShapeId floorId = svc.shapes().registerSDF(sdCircle(point(), 2.0f));
+		const size_t sdfCountAfterRegister = svc.shapes().getSDFs().size();
+
+		float vars[8] = {0.0f};
+		const Entity floor = svc.shapes().addShape({.shapeId = floorId,
+													.variables = vars,
+													.material = 1,
+													.combination = CombinationType::Addition,
+													.hasCollision = true,
+													.layer = 0});
+		const Entity hud = reg.createEntity();
+		svc.names().setName(floor, "floor");
+		svc.tags().addTag(floor, "terrain");
+		svc.serialization().blacklistEntity(hud);
+
+		WeirdTests::SnapshotFile snap;
+		require(svc.serialization().saveSnapshot(snap.path.string()), "Metadata snapshot must save.");
+
+		// Simulate moving to another level: change names, tags, blacklist, and overwrite floor SDF.
+		svc.names().removeName(floor);
+		svc.names().setName(hud, "floor");
+		svc.tags().removeAllTags(floor);
+		svc.tags().addTag(hud, "other");
+		svc.serialization().unblacklistEntity(hud);
+		svc.serialization().blacklistEntity(floor);
+
+		require(!svc.shapes().updateSDF(DefaultShapes::Circle, sdCircle(point(), 1.0f)),
+				"updateSDF must reject built-in ShapeIds.");
+		require(svc.shapes().updateSDF(floorId, sdCircle(point(), 10.0f)),
+				"updateSDF must replace custom SDF in-place.");
+		require(svc.shapes().getSDFs().size() == sdfCountAfterRegister, "updateSDF must not append a new SDF slot.");
+		require(svc.physics().sampleDistance(vec2(5.0f, 0.0f)) < 0.0f,
+				"Updated floor SDF (radius 10) must enclose (5, 0).");
+
+		require(svc.serialization().loadSnapshot(snap.path.string()), "Metadata snapshot must load.");
+		require(svc.names().getEntityByName("floor") == floor && !svc.names().hasName(hud),
+				"loadSnapshot must restore entity names.");
+		require(svc.tags().hasTag(floor, "terrain") && !svc.tags().hasTag(hud, "other"),
+				"loadSnapshot must restore entity tags.");
+		require(svc.serialization().isBlacklisted(hud) && !svc.serialization().isBlacklisted(floor),
+				"loadSnapshot must restore serialization blacklist.");
+
+		// Rebuild procedural SDF as a snapshot-loaded system would.
+		require(svc.shapes().updateSDF(floorId, sdCircle(point(), 2.0f)),
+				"updateSDF must restore original procedural SDF in-place.");
+		require(svc.physics().sampleDistance(vec2(5.0f, 0.0f)) > 2.5f,
+				"Restored floor SDF (radius 2) must place (5, 0) outside at distance ~3.");
+
+		// Verify parameterized sdTerrain matches constant sdTerrain and restores via Shape::parameters.
+		{
+			std::vector<glm::vec2> constPtsA = {{0.0f, 5.0f}, {10.0f, 5.0f}, {20.0f, 12.0f}, {30.0f, 8.0f}};
+			std::vector<Vec2Expr> paramPts;
+			for (size_t i = 0; i < constPtsA.size(); ++i)
+			{
+				paramPts.push_back({Expr(constPtsA[i].x), Expr(var(static_cast<int>(i)))});
+			}
+
+			Expr constTerrain = sdTerrain(point(), constPtsA, 3.0f);
+			Expr paramTerrain = sdTerrain(point(), paramPts, Expr(3.0f));
+			const ShapeId paramTerrainId = svc.shapes().registerSDF(paramTerrain);
+
+			float varsA[8] = {5.0f, 5.0f, 12.0f, 8.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+			const Entity terrainEnt = svc.shapes().addShape({.shapeId = paramTerrainId,
+															 .variables = varsA,
+															 .material = 1,
+															 .combination = CombinationType::Addition,
+															 .hasCollision = true,
+															 .layer = 1});
+
+			// Compare CPU SDF evaluation at several probe points against constant sdTerrain
+			float evalParams[12] = {0.0f};
+			const auto& terrainShape = reg.getComponent<Shape>(terrainEnt);
+			for (const vec2 probe : {vec2(5.0f, 6.0f), vec2(15.0f, 10.0f), vec2(25.0f, 4.0f), vec2(18.0f, 15.0f)})
+			{
+				packSdfParameters(evalParams, terrainShape.parameters, 0.0f, probe, 0.0f);
+				const float dConst = constTerrain.node->getValue(evalParams);
+				const float dParam = svc.shapes().evaluateShape2D(terrainShape, probe);
+				require(std::abs(dConst - dParam) < 1e-4f,
+						"Parameterized sdTerrain must match constant sdTerrain distance.");
+			}
+
+			// Verify dynamic Bounds2DExpr produces the same tight AABB as constant sdTerrain
+			vec2 constMin, constMax, paramMin, paramMax;
+			constTerrain.bounds->evaluate(evalParams, constMin, constMax);
+			paramTerrain.bounds->evaluate(evalParams, paramMin, paramMax);
+			require(glm::length(constMin - paramMin) < 1e-4f && glm::length(constMax - paramMax) < 1e-4f,
+					"Parameterized sdTerrain bounds must match constant sdTerrain bounds.");
+
+			// Snapshot terrain A, mutate heights to terrain B (much higher), then restore snapshot
+			WeirdTests::SnapshotFile terrainSnap;
+			require(svc.serialization().saveSnapshot(terrainSnap.path.string()), "Terrain snapshot must save.");
+
+			auto& mutableTerrain = reg.getComponent<Shape>(terrainEnt);
+			mutableTerrain.parameters[0] = 25.0f;
+			mutableTerrain.parameters[1] = 25.0f;
+			mutableTerrain.parameters[2] = 25.0f;
+			mutableTerrain.parameters[3] = 25.0f;
+			reg.setComponentDirty(mutableTerrain);
+			require(svc.physics().sampleDistance(vec2(5.0f, 20.0f), false, 1) < 0.0f,
+					"Mutated terrain (height 25) must enclose (5, 20).");
+
+			require(svc.serialization().loadSnapshot(terrainSnap.path.string()), "Terrain snapshot must load.");
+			require(svc.physics().sampleDistance(vec2(5.0f, 20.0f), false, 1) > 10.0f,
+					"Restored terrain snapshot (height 5) must place (5, 20) outside.");
+		}
+	}
 } // namespace
 
 int main(int argc, char** argv)
@@ -1047,5 +1169,6 @@ int main(int argc, char** argv)
 									{"GlobalStateCrossSceneLifecycle", testGlobalStateCrossSceneLifecycle},
 									{"SceneManagerLoadNextScene", testSceneManagerLoadNextScene},
 									{"GlobalStateSnapshots", testGlobalStateSnapshots},
+									{"SceneMetadataAndUpdateSDF", testSceneMetadataAndUpdateSDF},
 								});
 }

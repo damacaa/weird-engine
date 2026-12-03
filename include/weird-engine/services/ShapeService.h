@@ -119,6 +119,28 @@ namespace WeirdEngine
 			return static_cast<ShapeId>(m_sdfs.size() - 1);
 		}
 
+		bool updateSDF(ShapeId id, const Expr& expr)
+		{
+			return updateSDF(id, expr.node, expr.bounds);
+		}
+
+		bool updateSDF(ShapeId id, const Expr& expr, const Bounds2DExpr& bounds)
+		{
+			return updateSDF(id, expr.node, std::make_shared<Bounds2DExpr>(bounds));
+		}
+
+		bool updateSDF(ShapeId id, std::shared_ptr<IMathExpression> sdf)
+		{
+			return updateSDF(id, std::move(sdf), std::shared_ptr<Bounds2DExpr>{});
+		}
+
+		bool updateSDF(ShapeId id, std::shared_ptr<IMathExpression> sdf, const Bounds2DExpr& bounds)
+		{
+			return updateSDF(id, std::move(sdf), std::make_shared<Bounds2DExpr>(bounds));
+		}
+
+		bool updateSDF(ShapeId id, std::shared_ptr<IMathExpression> sdf, std::shared_ptr<Bounds2DExpr> bounds);
+
 		void setSDFBounds(ShapeId id, const Bounds2DExpr& bounds)
 		{
 			if (!m_sdfBounds || id >= m_sdfs.size())

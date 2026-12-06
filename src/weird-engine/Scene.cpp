@@ -813,6 +813,7 @@ namespace WeirdEngine
 
 			if (ImGui::CollapsingHeader("Background"))
 			{
+				ImGui::PushID("Background");
 				ImGui::Indent();
 				const char* bgTypes[] = {"Solid", "Grid", "Checkers", "Sky", "Custom"};
 				int bgTypeIdx = static_cast<int>(m_background.type);
@@ -831,10 +832,12 @@ namespace WeirdEngine
 				}
 
 				ImGui::Unindent();
+				ImGui::PopID();
 			}
 
 			if (ImGui::CollapsingHeader("Materials"))
 			{
+				ImGui::PushID("Materials");
 				ImGui::Indent();
 
 				static int selectedMaterial = 0;
@@ -1014,6 +1017,7 @@ namespace WeirdEngine
 				}
 
 				ImGui::Unindent();
+				ImGui::PopID();
 			}
 
 			ImGui::Separator();

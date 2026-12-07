@@ -723,8 +723,8 @@ namespace WeirdEngine::Tools
 				}
 
 				ToolsSession::renderQuickBackMenuButton(*m_tempSvc, SCENE_CLUSTER_EDITOR, confirmLeave);
-				ToolsSession::renderProjectRunMenuButton(
-					[this](std::function<void()> proceed) { saveBeforeProceed(std::move(proceed)); });
+				ToolsSession::renderProjectRunMenuButton([this](std::function<void()> proceed)
+														 { saveBeforeProceed(std::move(proceed)); });
 
 				std::string statusText = m_currentFilePath.empty()
 											 ? ("Unsaved (" + currentFileName() + ")")

@@ -34,8 +34,7 @@ namespace WeirdEngine::Tools
 
 		/// Saves immediately if `isDirty` (without prompting), opening the async Save As
 		/// dialog if needed and deferring `action` until save completes.
-		template <typename SaveFn>
-		void saveAndThen(bool isDirty, const SaveFn& trySave, std::function<void()> action)
+		template <typename SaveFn> void saveAndThen(bool isDirty, const SaveFn& trySave, std::function<void()> action)
 		{
 			if (isOpenOrPending())
 			{

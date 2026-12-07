@@ -66,7 +66,7 @@ namespace
 		auto builtins = Scene::getBuiltinSDFs();
 		require(builtins.size() >= DefaultShapes::COUNT_2D, "Builtin SDF table must cover all 2D DefaultShapes.");
 
-		auto evalBuiltin = [&](ShapeId id, const float (&shapeVars)[8], vec2 p) -> float
+		auto evalBuiltin = [&](ShapeId id, const float(&shapeVars)[8], vec2 p) -> float
 		{
 			const auto& expr = builtins[id];
 			require(expr != nullptr, "Builtin shape AST must not be null.");

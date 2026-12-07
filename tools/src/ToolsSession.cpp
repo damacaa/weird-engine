@@ -1282,8 +1282,8 @@ namespace WeirdEngine::Tools
 		if (allowHotkey && !runner.isBusy() && !session.getActiveProjectRoot().empty())
 		{
 			const ImGuiIO& io = ImGui::GetIO();
-			const bool blocked = io.WantTextInput || ImGui::IsAnyItemActive() ||
-								 ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+			const bool blocked =
+				io.WantTextInput || ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 			if (!blocked && !io.KeyCtrl && !io.KeyAlt && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F5, false))
 			{
 				triggerProjectRun(saveBeforeRun);

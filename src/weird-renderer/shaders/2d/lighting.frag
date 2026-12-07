@@ -235,14 +235,15 @@ float sampleSafeUnsignedIso(vec2 overscanUV, float rawIso)
 // Isotropic SDF soft shadows & background shading
 // -----------------------------------------------------------------------------
 
-// Returns vec2(closestT, visibility in [0, 1]).
-// Opaque shapes cast solid shadows; translucent glass transmits partial soft light.
-vec2 traceSoftShadowIso(vec2 startOverscanUV, vec2 unitDirIso, float maxDistIso, float k, float aspectRatio,
-						float jfaTexelIso)
+// Returns soft-shadow visibility in [0, 1] with uniform solid occlusion across all shapes.
+// When fadeWithDistance is true (short shadows), distance fade is applied per-step inside min()
+// so overlapping lobes never produce discontinuous shadow notches.
+float traceSoftShadowIso(vec2 startOverscanUV, vec2 unitDirIso, float maxDistIso, float k, float aspectRatio,
+						 float jfaTexelIso, bool fadeWithDistance)
 {
 	if (maxDistIso <= 1e-5)
 	{
-		return vec2(0.0, 1.0);
+		return 1.0;
 	}
 
 	vec2 dirUV = vec2(unitDirIso.x, unitDirIso.y * aspectRatio);
@@ -252,13 +253,11 @@ vec2 traceSoftShadowIso(vec2 startOverscanUV, vec2 unitDirIso, float maxDistIso,
 	float startDist = sampleSafeUnsignedIso(startOverscanUV, startRaw);
 	if (startRaw > 0.0 && startDist >= maxDistIso)
 	{
-		return vec2(maxDistIso, 1.0);
+		return 1.0;
 	}
 
 	float res = 1.0;
-	float trans = 1.0;
 	float t = (startRaw > 0.0) ? max(minStep, startDist * 0.5) : minStep;
-	float closestT = maxDistIso;
 
 	for (int i = 0; i < MAX_SHADOW_STEPS; ++i)
 	{
@@ -273,68 +272,37 @@ vec2 traceSoftShadowIso(vec2 startOverscanUV, vec2 unitDirIso, float maxDistIso,
 			break;
 		}
 
+		float stepFade = fadeWithDistance ? (1.0 - smoothstep(maxDistIso * 0.25, maxDistIso, t)) : 1.0;
 		float rawIso = rawToIso(texture(t_rawDistanceOverscan, uv).x);
-		float uDist = sampleSafeUnsignedIso(uv, rawIso);
-
 		if (rawIso <= 0.0)
 		{
-			vec2 sUV = toScreenUV(uv);
-			float alpha = inUnit(sUV) ? texture(t_colorTexture, sUV).a : 1.0;
-			if (alpha >= 0.96)
-			{
-				return vec2(t, 0.0);
-			}
-			float glassStep = max(minStep * 2.0, uDist * 0.65);
-			trans *= exp(-glassStep * (4.0 + 28.0 * alpha * alpha));
-			if (trans < 0.04)
-			{
-				return vec2(t, 0.0);
-			}
-			closestT = min(closestT, t);
-			t += glassStep;
-			continue;
+			// Since t increases monotonically, no farther hit can darken res more than this one
+			return min(res, 1.0 - stepFade);
 		}
 
-		float penumbra = k * uDist / max(t, minStep);
-		if (penumbra < res)
+		float uDist = sampleSafeUnsignedIso(uv, rawIso);
+		float penumbra = clamp(k * uDist / max(t, minStep), 0.0, 1.0);
+		float faded = mix(1.0, penumbra, stepFade);
+		res = min(res, faded);
+		if (res <= 1.0 - stepFade + 0.005 && penumbra < 0.02)
 		{
-			res = penumbra;
-			closestT = t;
-		}
-		if (res < 0.02)
-		{
-			vec2 nearUV = clamp(uv + dirUV * max(uDist, minStep), 0.0, 1.0);
-			vec2 sUV = toScreenUV(nearUV);
-			float nearAlpha = inUnit(sUV) ? texture(t_colorTexture, sUV).a : 1.0;
-			if (nearAlpha >= 0.96)
-			{
-				return vec2(t, 0.0);
-			}
-			res = mix(1.0, res, clamp(nearAlpha * 1.15, 0.18, 1.0));
+			return res;
 		}
 
 		t += max(uDist * 0.95, minStep);
 	}
 
-	return vec2(closestT, clamp(res * trans, 0.0, 1.0));
+	return clamp(res, 0.0, 1.0);
 }
 
 float evalDirectionalShadow(vec2 oUV, vec2 rd, float zoom, float aspectRatio, float overscanScale, float jfaTexelIso)
 {
 #ifdef LONG_SHADOWS
-	float shadowK = 14.0;
-	float farIso = 1.45;
+	return traceSoftShadowIso(oUV, rd, 1.45, 14.0, aspectRatio, jfaTexelIso, false);
 #else
-	float shadowK = 3.5;
 	float farIso = min(1.45, SHORT_SHADOW_WORLD_DIST / max(zoom * overscanScale, 1e-4));
+	return traceSoftShadowIso(oUV, rd, farIso, 3.5, aspectRatio, jfaTexelIso, true);
 #endif
-	vec2 info = traceSoftShadowIso(oUV, rd, farIso, shadowK, aspectRatio, jfaTexelIso);
-	float vis = info.y;
-#ifndef LONG_SHADOWS
-	float fade = 1.0 - smoothstep(farIso * 0.25, farIso, info.x);
-	vis = mix(1.0, vis, fade);
-#endif
-	return vis;
 }
 
 // Shades a linear background pixel (used directly outside shapes and behind refracting glass)
@@ -407,7 +375,7 @@ vec3 shadeBackgroundLinear(vec2 sampleScreenUV, vec3 bgLinear, float zoom, float
 					float vis = 1.0;
 					if (light.castShadows != 0)
 					{
-						vis = traceSoftShadowIso(oUV, rd, distWorld * worldToIso, 10.0, aspectRatio, jfaTexelIso).y;
+						vis = traceSoftShadowIso(oUV, rd, distWorld * worldToIso, 10.0, aspectRatio, jfaTexelIso, false);
 						minShadow = min(minShadow, mix(1.0, mix(SHADOW_VALUE, 1.0, vis), factor));
 					}
 					if (includeLocalLightGlow)
@@ -767,8 +735,8 @@ void main()
 #ifdef SHADOWS_ENABLED
 				if (light.castShadows != 0 && nearEdge)
 				{
-					vis =
-						traceSoftShadowIso(shadowOriginUV, rd, distWorld * worldToIso, 10.0, aspectRatio, jfaTexelIso).y;
+					vis = traceSoftShadowIso(shadowOriginUV, rd, distWorld * worldToIso, 10.0, aspectRatio, jfaTexelIso,
+											 false);
 				}
 #endif
 				vec3 contrib = lightLin * (factor * vis);

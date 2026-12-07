@@ -70,7 +70,6 @@ namespace WeirdEngine
 			void resetCameraReprojection()
 			{
 				m_resetCameraReprojection = true;
-				m_hasMaterialHistory = false;
 			}
 			void setBallK(float k)
 			{

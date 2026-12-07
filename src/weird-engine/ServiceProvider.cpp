@@ -1961,6 +1961,18 @@ namespace WeirdEngine
 			{
 				mask |= inferLegacyOverrides(oldSnap, newEnt, m_scene.m_registry);
 			}
+			else if ((mask & ClusterOverrideFlag::BodyType) != 0 && oldSnap.hasRigidBody &&
+					 (oldSnap.rigidBody.isFixed || oldSnap.rigidBody.type != BodyType::Dynamic) &&
+					 oldSnap.hasTransform && m_scene.m_registry.hasComponent<Transform>(newEnt))
+			{
+				// Anchored (Fixed/Kinematic) vertices preserve their scene position if the cluster deformed or swung
+				const vec2 oldPos(oldSnap.transform.position);
+				const vec2 newPos(m_scene.m_registry.getComponent<Transform>(newEnt).position);
+				if (glm::distance(oldPos, newPos) > 0.25f)
+				{
+					mask |= ClusterOverrideFlag::Position;
+				}
+			}
 			if (mask != ClusterOverrideFlag::None)
 			{
 				applyEntityOverrides(oldSnap, newEnt, mask, centroid, currentRot, m_scene.m_registry,

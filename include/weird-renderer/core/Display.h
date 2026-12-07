@@ -50,9 +50,9 @@ namespace WeirdEngine
 			float worldAmbientOcclusionStrength = 0.2f;
 			float uiAmbientOcclusionStrength = 0.3f;
 			bool enable2DLigthing = true;
-			float sssStrength = 0.7f;
-			float sssRadius = 0.028f;
-			float liquidBevelWidth = 0.024f;
+			float sssStrength = 1.0f;
+			float sssRadius = 0.03f;
+			float edgeNormalWidth = 0.024f;
 			float glassDispersion = 0.35f;
 			float raymarching3DContrast = 1.2f;
 			bool enable3DPathTracer = true;

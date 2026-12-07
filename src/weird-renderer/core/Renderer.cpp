@@ -58,7 +58,7 @@ namespace WeirdEngine
 			worldConfig.enableSubsurfaceScattering = settings.enable2DLigthing;
 			worldConfig.sssStrength = settings.sssStrength;
 			worldConfig.sssRadius = settings.sssRadius;
-			worldConfig.liquidBevelWidth = settings.liquidBevelWidth;
+			worldConfig.edgeNormalWidth = settings.edgeNormalWidth;
 			worldConfig.glassDispersion = settings.glassDispersion;
 			worldConfig.shadowTint = settings.shadowTint;
 			worldConfig.enableRefraction = true;
@@ -90,7 +90,7 @@ namespace WeirdEngine
 			uiConfig.enableSubsurfaceScattering = true;
 			uiConfig.sssStrength = 0.45f;
 			uiConfig.sssRadius = 0.018f;
-			uiConfig.liquidBevelWidth = 0.012f;
+			uiConfig.edgeNormalWidth = 0.012f;
 			uiConfig.glassDispersion = 0.25f;
 			uiConfig.enableRefraction = true;
 			uiConfig.refractionIntensity = 0.22f;

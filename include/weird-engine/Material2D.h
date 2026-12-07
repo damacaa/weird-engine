@@ -29,7 +29,7 @@ namespace WeirdEngine
 		Pattern2D pattern = Pattern2D::None;
 		float patternScale = 1.0f;
 		float emission = 0.0f;	 // Self-illumination radiance multiplier (>= 0)
-		float subsurface = 0.5f; // Subsurface scattering strength/depth for opaque liquid shading [0..2]
+		float subsurface = 1.0f; // Subsurface scattering strength/depth for opaque liquid shading [0..2]
 		float roughness = 0.12f; // Surface roughness [0..1] (frosted glass blur & glass specular width)
 
 		// Custom GLSL function body evaluated when pattern == Pattern2D::Custom.

@@ -144,7 +144,7 @@ void main()
 
 	// New material color and physical properties
 	vec4 c = vec4(1.0, 1.0, 1.0, 0.0);
-	vec4 props = vec4(0.0, 0.5, 0.12, 0.0);
+	vec4 props = vec4(0.0, 1.0, 0.12, 0.0);
 	if (materialId >= 0 && materialId < 16)
 	{
 		Material2D mat = u_materials[materialId];

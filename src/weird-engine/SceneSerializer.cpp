@@ -1005,7 +1005,7 @@ namespace WeirdEngine
 					mat.pattern = static_cast<Pattern2D>(mj.value("pattern", 0));
 					mat.patternScale = mj.value("patternScale", 1.0f);
 					mat.emission = mj.value("emission", 0.0f);
-					mat.subsurface = mj.value("subsurface", 0.5f);
+					mat.subsurface = mj.value("subsurface", 1.0f);
 					mat.roughness = mj.value("roughness", 0.12f);
 					mat.customPatternCode = mj.value("customPatternCode", "");
 					if (!mat.name.empty())

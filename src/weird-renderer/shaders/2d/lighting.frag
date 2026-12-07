@@ -29,7 +29,7 @@ uniform vec3 u_shadowTint; // sRGB shadow transmittance tint derived from backgr
 uniform float u_refractionIntensity;
 uniform float u_sssStrength;
 uniform float u_sssRadius;		// Screen-height normalized SSS penetration radius
-uniform float u_liquidBevelWidth; // Screen-height normalized curved dome bezel width
+uniform float u_edgeNormalWidth; // Screen-height normalized edge normal transition width
 uniform float u_glassDispersion;  // Prismatic RGB chromatic split strength on curved glass bezels
 
 struct Light2D
@@ -607,7 +607,7 @@ void main()
 	vec2 normalSmooth = rawN;
 	float medialFade = 1.0;
 
-	float bevelH = max(u_liquidBevelWidth, 0.002);
+	float bevelH = max(u_edgeNormalWidth, 0.002);
 	float bevelIso = bevelH / max(isoToScreenH, 1e-5);
 	float sssRadH = max(u_sssRadius * (0.65 + 0.55 * matSSS), 0.002);
 
@@ -828,7 +828,7 @@ void main()
 		vec3 glassMix = mix(transmitted, liquidBody, smoothstep(0.0, 1.0, pow(alpha, 1.12)));
 
 		float fresnelGlass = mix(0.02, 1.0, pow(1.0 - clamp(normal3D.z, 0.0, 1.0), 2.8));
-		float rimBand = 1.0 - smoothstep(0.0, max(bevelH * 0.22, 2.0 * pxH), innerDepthH);
+		float rimBand = 1.0 - smoothstep(0.0, max(bevelH * 0.2, 2.0 * pxH), innerDepthH);
 		float thinHairline = 1.0 - smoothstep(0.0, max(bevelH * 0.08, 1.4 * pxH), innerDepthH);
 		float innerBand = smoothstep(0.0, max(bevelH * 0.10, pxH), innerDepthH) *
 						  (1.0 - smoothstep(bevelH * 0.10, bevelH * 0.48, innerDepthH));
@@ -839,11 +839,20 @@ void main()
 		float glossMod = (1.0 - roughness * 0.52) * glassness;
 
 		// White crisp specular catchlights; keep broad bevel/caustic/hairline faithful to material saturation
-		glassMix += vec3(1.0) * (acc.frontRim * 0.78) * (rimBand * glossMod);
+		
+		// Bright edge
+		const float BORDER_VALUE = 0.5;
+		glassMix += BORDER_VALUE * (acc.frontRim * 0.78) * (rimBand * glossMod);
+		
+		// 2.5D effect!
+		// glassMix += mix(vec3(1.0), albedoLinear, 0.08) * acc.glassSpec * (0.68 * glossMod);
+		
+		// Extra
 		glassMix += satMat * (acc.frontRim * 0.42) * (fresnelGlass * glossMod);
-		glassMix += satMat * (acc.oppRim * 0.55) * ((0.52 * innerBand + 0.34 * rimBand) * glossMod);
+		glassMix += (BORDER_VALUE * 0.75) * satMat * (acc.oppRim * 0.55) * ((0.52 * innerBand + 0.34 * rimBand) * glossMod);
 		glassMix += mix(satMat, vec3(1.0), 0.32) * 0.18 * ((0.78 * thinHairline + 0.08 * fresnelGlass) * glossMod);
-		glassMix += mix(vec3(1.0), albedoLinear, 0.08) * acc.glassSpec * (0.68 * glossMod);
+		
+
 		finalShapeLinear = glassMix;
 	}
 

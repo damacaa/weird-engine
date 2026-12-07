@@ -1164,7 +1164,7 @@ namespace WeirdEngine
 				const float shadowTexels = shadowFarUV * sampleW;
 				const float aoTexels = (m_config.ambienOcclusionRadius * 0.001f / (1.0f + overscan)) * sampleH;
 				const float bevelTexels =
-					(std::max(m_config.liquidBevelWidth * 3.0f, m_config.sssRadius * 2.5f) / (1.0f + overscan)) *
+					(std::max(m_config.edgeNormalWidth * 3.0f, m_config.sssRadius * 2.5f) / (1.0f + overscan)) *
 					sampleH;
 				const float neededReach = std::ceil(std::max({shadowTexels, aoTexels, bevelTexels, 24.0f})) + 6.0f;
 
@@ -1523,7 +1523,7 @@ namespace WeirdEngine
 
 			m_lightingShader.setUniform("u_sssStrength", m_config.sssStrength);
 			m_lightingShader.setUniform("u_sssRadius", m_config.sssRadius);
-			m_lightingShader.setUniform("u_liquidBevelWidth", m_config.liquidBevelWidth);
+			m_lightingShader.setUniform("u_edgeNormalWidth", m_config.edgeNormalWidth);
 			m_lightingShader.setUniform("u_glassDispersion", m_config.glassDispersion);
 
 			int numLights = std::min(static_cast<int>(lights.size()), 8);
@@ -1604,10 +1604,10 @@ namespace WeirdEngine
 			}
 			if (m_config.enableSubsurfaceScattering)
 			{
-				ImGui::SliderFloat("SSS Strength", &m_config.sssStrength, 0.0f, 2.0f, "%.2f");
+				ImGui::SliderFloat("SSS Strength", &m_config.sssStrength, 0.0f, 3.0f, "%.2f");
 				ImGui::SliderFloat("SSS Radius", &m_config.sssRadius, 0.004f, 0.12f, "%.3f");
 			}
-			ImGui::SliderFloat("Liquid Bevel Width", &m_config.liquidBevelWidth, 0.003f, 0.08f, "%.3f");
+			ImGui::SliderFloat("Edge Normal Width", &m_config.edgeNormalWidth, 0.003f, 0.08f, "%.3f");
 			if (ImGui::Checkbox("Refraction", &m_config.enableRefraction))
 			{
 				syncShaderDefines();

@@ -305,6 +305,140 @@ float evalDirectionalShadow(vec2 oUV, vec2 rd, float zoom, float aspectRatio, fl
 #endif
 }
 
+// Integrates solid optical thickness (in overscan-width iso units) starting inside a shape and
+// marching straight along +rd toward a light. Uses exact fractional crossing on raw SDF sign
+// changes (scale-invariant on warped SDFs like sine waves) and unsigned JFA for safe steps.
+// Eliminates concave-corner Voronoi fan wedges and colliding-shape blockiness.
+float traceSubsurfaceDepthIso(vec2 startOverscanUV, vec2 unitDirIso, float maxOptIso, float maxAirDistIso,
+							  float maxTotalDistIso, float aspectRatio, float jfaTexelIso, bool checkExternalShadows,
+							  bool fadeWithDistance)
+{
+	if (maxOptIso <= 1e-5)
+	{
+		return 0.0;
+	}
+
+	vec2 dirUV = vec2(unitDirIso.x, unitDirIso.y * aspectRatio);
+	float minInStep = max(0.85 * jfaTexelIso, 1e-4);
+	float minAirStep = max(0.75 * jfaTexelIso, 1e-4);
+
+	float prevRaw = rawToIso(texture(t_rawDistanceOverscan, startOverscanUV).x);
+	float prevU = sampleSafeUnsignedIso(startOverscanUV, prevRaw);
+	bool everInside = prevRaw <= 0.0;
+	bool hasExited = false;
+	float exitT = 0.0;
+
+	float t = 0.0;
+	float inDist = 0.0;
+
+	for (int i = 0; i < 48; ++i)
+	{
+		if (inDist >= maxOptIso || t >= maxTotalDistIso)
+		{
+			break;
+		}
+		if (hasExited && (!checkExternalShadows || (t - exitT) >= maxAirDistIso))
+		{
+			break;
+		}
+
+		float dt = (prevRaw <= 0.0) ? max(prevU * 0.88, minInStep) : max(prevU * 0.95, minAirStep);
+		float nextT = min(t + dt, maxTotalDistIso);
+		dt = nextT - t;
+		if (dt <= 1e-6)
+		{
+			break;
+		}
+
+		vec2 nextUV = startOverscanUV + dirUV * nextT;
+		if (!inUnit(nextUV))
+		{
+			// If still inside solid at the overscan edge, assume solid continues off-screen
+			if (prevRaw <= 0.0)
+			{
+				inDist = maxOptIso;
+			}
+			break;
+		}
+
+		float nextRaw = rawToIso(texture(t_rawDistanceOverscan, nextUV).x);
+		float nextU = sampleSafeUnsignedIso(nextUV, nextRaw);
+
+		float segIn = 0.0;
+		bool exitedNow = false;
+		float exitFrac = 0.0;
+
+		if (prevRaw <= 0.0 && nextRaw <= 0.0)
+		{
+			segIn = dt;
+			everInside = true;
+		}
+		else if (prevRaw <= 0.0 && nextRaw > 0.0)
+		{
+			exitFrac = clamp(-prevRaw / max(nextRaw - prevRaw, 1e-6), 0.0, 1.0);
+			segIn = dt * exitFrac;
+			everInside = true;
+			exitedNow = true;
+		}
+		else if (prevRaw > 0.0 && nextRaw <= 0.0)
+		{
+			float enterFrac = clamp(-nextRaw / max(prevRaw - nextRaw, 1e-6), 0.0, 1.0);
+			segIn = dt * enterFrac;
+			everInside = true;
+		}
+		else
+		{
+			if (!hasExited && (everInside || nextT > 2.0 * jfaTexelIso))
+			{
+				// Outer AA fringe pixel heading straight away into open air
+				hasExited = true;
+				exitT = t;
+			}
+			else if (hasExited)
+			{
+				// Soft cone coverage when grazing past a wave crest or hole eliminates sharp 1/sqrt(dy) tangent lines
+				float airMid = max(0.5 * (t + nextT) - exitT, 0.0);
+				float coneR = airMid * 0.22;
+				float minU = min(prevU, nextU);
+				if (coneR > jfaTexelIso && minU < coneR)
+				{
+					float graze = smoothstep(coneR, 0.0, minU);
+					segIn = dt * graze * 0.65;
+				}
+			}
+		}
+
+		if (segIn > 0.0)
+		{
+			float weight = 1.0;
+			if (hasExited && fadeWithDistance)
+			{
+				float airT = max(t - exitT, 0.0);
+				weight = 1.0 - smoothstep(maxAirDistIso * 0.25, maxAirDistIso, airT);
+			}
+			inDist += segIn * weight;
+		}
+
+		if (exitedNow && !hasExited)
+		{
+			hasExited = true;
+			exitT = t + dt * exitFrac;
+		}
+
+		t = nextT;
+		prevRaw = nextRaw;
+		prevU = nextU;
+	}
+
+	// Conservative finish if step cap is reached while still deep inside solid
+	if (prevRaw <= 0.0 && t < maxTotalDistIso && inDist < maxOptIso)
+	{
+		inDist += prevU;
+	}
+
+	return min(inDist, maxOptIso);
+}
+
 // Shades a linear background pixel (used directly outside shapes and behind refracting glass)
 vec3 shadeBackgroundLinear(vec2 sampleScreenUV, vec3 bgLinear, float zoom, float aspectRatio, float overscanScale,
 						   float jfaTexelIso, vec3 shadowTintLin, bool includeLocalLightGlow)
@@ -601,40 +735,49 @@ void main()
 	return;
 #endif
 
-	// 7. Continuous nearest-surface shadow origin (using fetched JFA texel's own raw sign)
+	// 7. World position & smooth continuous silhouette point (used only on thin glass/non-SSS rims)
 	vec2 ndc = 2.0 * screenUV - 1.0;
 	ndc.x *= aspectRatio;
 	vec2 worldPos = zoom * ndc - u_camMatrix[3].xy;
 	float worldToIso = 1.0 / max(2.0 * zoom * aspectRatio * overscanScale, 1e-5);
-
-#ifdef JFA_NORMALS
-	vec2 jfaCenterUV = (vec2(jfaCoord) + vec2(0.5)) / max(vec2(u_distResolution), vec2(1.0));
-	vec2 jfaSurfaceUV = jfaValid ? clamp(jfaCenterUV + floodNearest.xy, 0.0, 1.0) : overscanUV;
-	float jfaTexelSign = (texelFetch(t_rawDistanceOverscan, jfaCoord, 0).x <= 0.0) ? 1.0 : -1.0;
-#else
-	vec2 jfaSurfaceUV = overscanUV;
-	float jfaTexelSign = 1.0;
-#endif
-	vec2 nearDeltaIso = vec2(floodNearest.x, floodNearest.y / max(aspectRatio, 1e-5));
-	float nearLen = length(nearDeltaIso);
-	vec2 jfaOutIso = (jfaValid && nearLen > 1e-5) ? (jfaTexelSign * nearDeltaIso / nearLen) : normalSharp;
-
-	float edgeContW = 1.0 - smoothstep(1.2 * jfaTexelIso, 3.2 * jfaTexelIso, uDistIso);
 	vec2 contSurfUV =
-		clamp(overscanUV + vec2(normalSharp.x, normalSharp.y * aspectRatio) * (-blendedSignedIso), 0.0, 1.0);
-	vec2 surfaceUV = mix(jfaSurfaceUV, contSurfUV, edgeContW);
-	vec2 nearOutMix = mix(jfaOutIso, normalSharp, edgeContW);
-	float noLen2 = dot(nearOutMix, nearOutMix);
-	vec2 nearOutIso = (noLen2 > 1e-8) ? (nearOutMix * inversesqrt(noLen2)) : normalSharp;
-	vec2 shadowOriginUV =
-		clamp(surfaceUV + vec2(nearOutIso.x, nearOutIso.y * aspectRatio) * max(2.2 * jfaTexelIso, 1e-3), 0.0, 1.0);
+		clamp(overscanUV + vec2(normalSharp.x, normalSharp.y * aspectRatio) * max(-blendedSignedIso, 0.0), 0.0, 1.0);
 
-	// 8. Direct lighting (skip shadow raymarching deep inside flat opaque centers!)
-	bool nearEdge = innerDepthH < max(sssRadH * 2.2, bevelH * 1.35);
+	// 8. Direct lighting: physical optical-depth SSS along +rd + continuous glass bezel highlights
 	bool isGlass = alpha < 0.995;
+	float sssGain = u_sssStrength * matSSS;
+	float pxH = 1.0 / max(u_resolution.y, 1.0);
+	float edgePxH = clamp(sssRadH * 0.12, 2.0 * pxH, 5.0 * pxH);
+	float softDecayH = max(sssRadH * 0.65, 0.002);
+	float maxOptH = softDecayH * 4.2;
+	float maxOptIso = maxOptH / max(isoToScreenH, 1e-5);
+	float rimOffsetIso = max(2.2 * jfaTexelIso, 1e-3);
+	float rimSmoothW = smoothstep(0.0, edgePxH * 1.6, innerDepthH);
+	vec2 rimNormRaw = mix(normalSharp, normalSmooth, rimSmoothW);
+	float rnLen2 = dot(rimNormRaw, rimNormRaw);
+	vec2 rimNormal = (rnLen2 > 1e-8) ? (rimNormRaw * inversesqrt(rnLen2)) : normalSmooth;
+	float rimMedial = mix(1.0, medialFade, rimSmoothW);
 
+#ifdef SUBSURFACE_SCATTERING
+	bool needSss = (sssGain > 1e-4) && (innerDepthH < maxOptH);
+	bool needFallbackRim = false;
+#else
+	bool needSss = false;
+	bool needFallbackRim = innerDepthH < max(4.0 / max(u_resolution.y, 1.0), 0.005);
+#endif
+	bool needGlassRim = isGlass && (innerDepthH < bevelH * 1.15);
+
+#ifdef LONG_SHADOWS
+	float dirMaxAirIso = 1.45;
+	bool dirFadeShadow = false;
+#else
+	float dirMaxAirIso = min(1.45, SHORT_SHADOW_WORLD_DIST / max(zoom * overscanScale, 1e-4));
+	bool dirFadeShadow = true;
+#endif
+
+	vec3 sssShallowAccum = vec3(0.0);
+	vec3 sssSoftAccum = vec3(0.0);
 	vec3 directFrontRim = vec3(0.0);
-	vec3 directFrontSoft = vec3(0.0);
 	vec3 directOppRim = vec3(0.0);
 	vec3 glassSpecular = vec3(0.0);
 	vec3 directDiffuseColor = vec3(0.0);
@@ -649,27 +792,43 @@ void main()
 	if (u_numLights == 0)
 	{
 		vec2 rd = vec2(0.70710678, 0.70710678);
-		float vis = 1.0;
-#ifdef SHADOWS_ENABLED
-		if (nearEdge)
-		{
-			vis = evalDirectionalShadow(shadowOriginUV, rd, zoom, aspectRatio, overscanScale, jfaTexelIso);
-		}
-#endif
 		vec3 sunCol = vec3(1.0);
 		float ndlSharp = max(dot(normalSharp, rd), 0.0);
-		float ndlSoft = max(dot(normalSmooth, rd), 0.0) * smoothstep(0.0, 0.85, medialFade);
-		directFrontRim = sunCol * (ndlSharp * vis);
-		directFrontSoft = sunCol * (ndlSoft * vis);
 		directDiffuseColor = vec3(1.0);
 
-		if (isGlass && nearEdge)
+		if (needSss)
 		{
-			directOppRim = sunCol * (max(dot(-normalSharp, rd), 0.0) * vis);
-			vec3 H = normalize(normalize(vec3(rd, 0.62)) + V);
-			float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
-			float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.6 * rimSpecMask;
-			glassSpecular = sunCol * ((spec + specRim) * vis);
+#ifdef SHADOWS_ENABLED
+			bool extSh = true;
+#else
+			bool extSh = false;
+#endif
+			float inIso = traceSubsurfaceDepthIso(overscanUV, rd, maxOptIso, dirMaxAirIso, maxOptIso + dirMaxAirIso,
+												  aspectRatio, jfaTexelIso, extSh, dirFadeShadow);
+			float inH = inIso * isoToScreenH;
+			float envFade = smoothstep(maxOptH, maxOptH * 0.72, inH);
+			float ndlSssRim = max(dot(rimNormal, rd), 0.0) * rimMedial;
+			sssShallowAccum = sunCol * (exp(-inH / edgePxH) * envFade * ndlSssRim);
+			sssSoftAccum = sunCol * (exp(-inH / softDecayH) * envFade);
+		}
+
+		if (needGlassRim || needFallbackRim)
+		{
+			float vis = 1.0;
+#ifdef SHADOWS_ENABLED
+			vec2 rimOrigin = clamp(contSurfUV + vec2(rd.x, rd.y * aspectRatio) * rimOffsetIso, 0.0, 1.0);
+			vis = evalDirectionalShadow(rimOrigin, rd, zoom, aspectRatio, overscanScale, jfaTexelIso);
+#endif
+			directFrontRim = sunCol * (ndlSharp * vis);
+			if (needGlassRim)
+			{
+				float oppVis = mix(vis, 1.0, glassness * 0.65);
+				directOppRim = sunCol * (max(dot(-normalSharp, rd), 0.0) * oppVis);
+				vec3 H = normalize(normalize(vec3(rd, 0.62)) + V);
+				float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
+				float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.6 * rimSpecMask;
+				glassSpecular = sunCol * ((spec + specRim) * vis);
+			}
 		}
 	}
 	else
@@ -682,26 +841,46 @@ void main()
 			if (light.type == 0) // Directional
 			{
 				vec2 rd = normalize(light.direction);
-				float vis = 1.0;
-#ifdef SHADOWS_ENABLED
-				if (light.castShadows != 0 && nearEdge)
-				{
-					vis = evalDirectionalShadow(shadowOriginUV, rd, zoom, aspectRatio, overscanScale, jfaTexelIso);
-				}
-#endif
 				float ndlSharp = max(dot(normalSharp, rd), 0.0);
-				float ndlSoft = max(dot(normalSmooth, rd), 0.0) * smoothstep(0.0, 0.85, medialFade);
-				directFrontRim += lightLin * (ndlSharp * vis);
-				directFrontSoft += lightLin * (ndlSoft * vis);
 				directDiffuseColor += lightLin;
 
-				if (isGlass && nearEdge)
+				if (needSss)
 				{
-					directOppRim += lightLin * (max(dot(-normalSharp, rd), 0.0) * vis);
-					vec3 H = normalize(normalize(vec3(rd, 0.62)) + V);
-					float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
-					float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.6 * rimSpecMask;
-					glassSpecular += lightLin * ((spec + specRim) * vis);
+#ifdef SHADOWS_ENABLED
+					bool extSh = (light.castShadows != 0);
+#else
+					bool extSh = false;
+#endif
+					float inIso =
+						traceSubsurfaceDepthIso(overscanUV, rd, maxOptIso, dirMaxAirIso, maxOptIso + dirMaxAirIso,
+												aspectRatio, jfaTexelIso, extSh, dirFadeShadow);
+					float inH = inIso * isoToScreenH;
+					float envFade = smoothstep(maxOptH, maxOptH * 0.72, inH);
+					float ndlSssRim = max(dot(rimNormal, rd), 0.0) * rimMedial;
+					sssShallowAccum += lightLin * (exp(-inH / edgePxH) * envFade * ndlSssRim);
+					sssSoftAccum += lightLin * (exp(-inH / softDecayH) * envFade);
+				}
+
+				if (needGlassRim || needFallbackRim)
+				{
+					float vis = 1.0;
+#ifdef SHADOWS_ENABLED
+					if (light.castShadows != 0)
+					{
+						vec2 rimOrigin = clamp(contSurfUV + vec2(rd.x, rd.y * aspectRatio) * rimOffsetIso, 0.0, 1.0);
+						vis = evalDirectionalShadow(rimOrigin, rd, zoom, aspectRatio, overscanScale, jfaTexelIso);
+					}
+#endif
+					directFrontRim += lightLin * (ndlSharp * vis);
+					if (needGlassRim)
+					{
+						float oppVis = mix(vis, 1.0, glassness * 0.65);
+						directOppRim += lightLin * (max(dot(-normalSharp, rd), 0.0) * oppVis);
+						vec3 H = normalize(normalize(vec3(rd, 0.62)) + V);
+						float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
+						float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.6 * rimSpecMask;
+						glassSpecular += lightLin * ((spec + specRim) * vis);
+					}
 				}
 			}
 			else // Point (1) or Cone (2)
@@ -731,57 +910,70 @@ void main()
 					continue;
 				}
 
-				float vis = 1.0;
-#ifdef SHADOWS_ENABLED
-				if (light.castShadows != 0 && nearEdge)
-				{
-					vis = traceSoftShadowIso(shadowOriginUV, rd, distWorld * worldToIso, 10.0, aspectRatio, jfaTexelIso,
-											 false);
-				}
-#endif
-				vec3 contrib = lightLin * (factor * vis);
+				float distIso = distWorld * worldToIso;
 				float ndlSharp = max(dot(normalSharp, rd), 0.0);
-				float ndlSoft = max(dot(normalSmooth, rd), 0.0) * smoothstep(0.0, 0.85, medialFade);
-				directFrontRim += contrib * ndlSharp;
-				directFrontSoft += contrib * ndlSoft;
-				directDiffuseColor += lightLin * factor;
+				vec3 lightAtt = lightLin * factor;
+				directDiffuseColor += lightAtt;
 
-				if (isGlass && nearEdge)
+				if (needSss)
 				{
-					directOppRim += contrib * max(dot(-normalSharp, rd), 0.0);
-					vec3 H = normalize(normalize(vec3(rd, 0.55)) + V);
-					float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
-					float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.55 * rimSpecMask;
-					glassSpecular += contrib * (spec + specRim);
+#ifdef SHADOWS_ENABLED
+					bool extSh = (light.castShadows != 0);
+#else
+					bool extSh = false;
+#endif
+					float inIso = traceSubsurfaceDepthIso(overscanUV, rd, maxOptIso, distIso, distIso, aspectRatio,
+														  jfaTexelIso, extSh, false);
+					float inH = inIso * isoToScreenH;
+					float envFade = smoothstep(maxOptH, maxOptH * 0.72, inH);
+					float ndlSssRim = max(dot(rimNormal, rd), 0.0) * rimMedial;
+					sssShallowAccum += lightAtt * (exp(-inH / edgePxH) * envFade * ndlSssRim);
+					sssSoftAccum += lightAtt * (exp(-inH / softDecayH) * envFade);
+				}
+
+				if (needGlassRim || needFallbackRim)
+				{
+					float vis = 1.0;
+#ifdef SHADOWS_ENABLED
+					if (light.castShadows != 0)
+					{
+						vec2 rimOrigin = clamp(contSurfUV + vec2(rd.x, rd.y * aspectRatio) * rimOffsetIso, 0.0, 1.0);
+						vis = traceSoftShadowIso(rimOrigin, rd, distIso, 10.0, aspectRatio, jfaTexelIso, false);
+					}
+#endif
+					vec3 contrib = lightAtt * vis;
+					directFrontRim += contrib * ndlSharp;
+					if (needGlassRim)
+					{
+						float oppVis = mix(vis, 1.0, glassness * 0.65);
+						directOppRim += lightAtt * (oppVis * max(dot(-normalSharp, rd), 0.0));
+						vec3 H = normalize(normalize(vec3(rd, 0.55)) + V);
+						float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
+						float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.55 * rimSpecMask;
+						glassSpecular += contrib * (spec + specRim);
+					}
 				}
 			}
 		}
 	}
 
-	// 9. Opaque liquid body: clean, vibrant, non-plastic flat core + soft internal SSS glow on lit edges
+	// 9. Opaque liquid body: clean, vibrant, non-plastic flat core + Beer-Lambert SSS glow
 	vec3 bodyMul = (u_numLights > 0) ? clamp(directDiffuseColor, vec3(0.18), vec3(2.0)) : vec3(1.0);
 	vec3 liquidBody = albedoLinear * bodyMul;
 
 #ifdef SUBSURFACE_SCATTERING
-	float sssGain = u_sssStrength * matSSS;
-	if (sssGain > 1e-4 && nearEdge)
+	if (needSss)
 	{
-		float edgePxH = max(2.0 / max(u_resolution.y, 1.0), sssRadH * 0.14);
-		float sssShallow = exp(-innerDepthH / edgePxH);
-		float sssSoft = exp(-innerDepthH / max(sssRadH * 0.55, 0.002));
-
 		// Chromatic subsurface tint (preserves rich material color without chalky white plastic sheen;
 		// shadowTint floor ensures dark liquids like obsidian still show a clean subtle lit rim).
 		vec3 satScatter = pow(max(albedoLinear, vec3(0.015)), vec3(0.55));
 		vec3 rimTint = mix(max(satScatter, shadowTintLin * 0.35), vec3(1.0), 0.14);
 		vec3 scatterTint = mix(albedoLinear, satScatter, 0.65);
 
-		liquidBody += (rimTint * directFrontRim * (0.48 * sssShallow) +
-					   scatterTint * directFrontSoft * (0.28 * sssSoft)) *
-					  sssGain;
+		liquidBody += (rimTint * sssShallowAccum * 0.48 + scatterTint * sssSoftAccum * 0.28) * sssGain;
 	}
 #else
-	if (nearEdge)
+	if (needFallbackRim)
 	{
 		float rimPx = max(2.0 / max(u_resolution.y, 1.0), 0.0025);
 		float borderMask = 1.0 - smoothstep(0.0, rimPx, innerDepthH);

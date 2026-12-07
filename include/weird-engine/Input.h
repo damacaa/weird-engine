@@ -142,6 +142,7 @@ namespace WeirdEngine
 			Tab = SDL_SCANCODE_TAB,
 			Backspace = SDL_SCANCODE_BACKSPACE,
 			Delete = SDL_SCANCODE_DELETE,
+			Semicolon = SDL_SCANCODE_SEMICOLON,
 			Esc = SDL_SCANCODE_ESCAPE,
 			Up = SDL_SCANCODE_UP,
 			Down = SDL_SCANCODE_DOWN,
@@ -175,6 +176,11 @@ namespace WeirdEngine
 		static void flagUIClick()
 		{
 			getInstance().m_uiFlag = true;
+		}
+
+		static void clearUIClick()
+		{
+			getInstance().m_uiFlag = false;
 		}
 
 		static bool isUIClick()
@@ -410,6 +416,18 @@ namespace WeirdEngine
 		{
 			case SDL_EVENT_GAMEPAD_ADDED:
 			{
+				bool alreadyAdded = false;
+				for (auto* existing : m_gamepads)
+				{
+					if (existing && SDL_GetGamepadID(existing) == event.gdevice.which)
+					{
+						alreadyAdded = true;
+						break;
+					}
+				}
+				if (alreadyAdded)
+					break;
+
 				SDL_Gamepad* pad = SDL_OpenGamepad(event.gdevice.which);
 				if (pad)
 				{

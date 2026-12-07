@@ -51,13 +51,19 @@ namespace WeirdEngine
 
 	// ---- System Signatures ----
 	using CoreSystem = std::function<void(Registry&, ServiceProvider&)>;
+	using CustomRenderSystem = std::function<void(Registry&, ServiceProvider&, WeirdRenderer::RenderTarget&)>;
 	using EntityCollisionSystem = std::function<void(Registry&, ServiceProvider&, EntityCollisionEvent&)>;
 	using EntityShapeCollisionSystem = std::function<void(Registry&, ServiceProvider&, EntityShapeCollisionEvent&)>;
+	using PhysicsStepSystem = std::function<void(Simulation2D&)>;
+	using PhysicsRigidBodyCollisionSystem = std::function<void(Simulation2D&, PhysicsCollisionEvent&)>;
+	using PhysicsShapeCollisionSystem = std::function<void(Simulation2D&, PhysicsShapeCollisionEvent&)>;
 
 	namespace WeirdAudio
 	{
 		class AudioEngine;
-	}
+		class SdfMusicEngine;
+		class SdfSong;
+	} // namespace WeirdAudio
 
 	namespace WeirdRenderer
 	{
@@ -121,9 +127,21 @@ namespace WeirdEngine
 		{
 			m_destroySystems.push_back(std::move(system));
 		}
+		void addSnapshotLoadedSystem(CoreSystem system)
+		{
+			m_snapshotLoadedSystems.push_back(std::move(system));
+		}
 		void addImGuiRenderSystem(CoreSystem system)
 		{
 			m_imguiSystems.push_back(std::move(system));
+		}
+		void addCustomUISystem(CoreSystem system)
+		{
+			m_customUISystems.push_back(std::move(system));
+		}
+		void addRenderSystem(CustomRenderSystem system)
+		{
+			m_renderSystems.push_back(std::move(system));
 		}
 		void addEntityCollisionSystem(EntityCollisionSystem system)
 		{
@@ -132,6 +150,18 @@ namespace WeirdEngine
 		void addEntityShapeCollisionSystem(EntityShapeCollisionSystem system)
 		{
 			m_entityShapeCollisionSystems.push_back(std::move(system));
+		}
+		void addPhysicsStepSystem(PhysicsStepSystem system)
+		{
+			m_physicsStepSystems.push_back(std::move(system));
+		}
+		void addPhysicsRigidBodyCollisionSystem(PhysicsRigidBodyCollisionSystem system)
+		{
+			m_physicsRigidBodyCollisionSystems.push_back(std::move(system));
+		}
+		void addPhysicsShapeCollisionSystem(PhysicsShapeCollisionSystem system)
+		{
+			m_physicsShapeCollisionSystems.push_back(std::move(system));
 		}
 		void setSnapshotHotkeysEnabled(bool enabled)
 		{
@@ -203,13 +233,20 @@ namespace WeirdEngine
 		void update3DWorldShader(WeirdRenderer::Shader& shader);
 		void updateUIShader(WeirdRenderer::Shader& shader);
 		void forceShaderRefresh();
-		void get2DShapesData(vec4*& data, uint32_t& size, uint32_t& shapeCount);
+		void mark2DShaderSyncNeeded();
+		void get2DShapesData(const vec4*& dotData, uint32_t& dotCount, const vec4*& shapeData,
+							 const Shape2DAABB*& shapeBounds, uint32_t& shapeCount);
 		void get3DShapesData(vec4*& data, uint32_t& size, uint32_t& shapeCount);
-		void getUIData(vec4*& uiData, uint32_t& size, uint32_t& shapeCount);
+		void getUIData(const vec4*& dotData, uint32_t& dotCount, const vec4*& shapeData,
+					   const Shape2DAABB*& shapeBounds, uint32_t& shapeCount);
 		void renderSettingsTab();
 		void renderHierarchyTab();
 		void renderPhysicsTab();
 		void renderAudioTab();
+#ifndef WEIRD_DISABLE_IMGUI
+		void cpuRenderSongShapePreview(const WeirdAudio::SdfSong& song, const WeirdAudio::SdfMusicEngine& musicEngine);
+		void drawSongShapePreview();
+#endif
 		void renderCustomUI();
 		void renderPhysicsStatsUI();
 		void renderConstraintsDebug();
@@ -285,6 +322,18 @@ namespace WeirdEngine
 			m_resetCameraReprojection = true;
 		}
 
+		float getWorldSmoothFactorOverride() const
+		{
+			return m_worldSmoothFactorOverride;
+		}
+
+		bool consumeWorldSmoothFactorDirty()
+		{
+			bool dirty = m_worldSmoothFactorDirty;
+			m_worldSmoothFactorDirty = false;
+			return dirty;
+		}
+
 		// Set the path to a .weirdscene file to load when the scene starts
 		void setSceneFilePath(const std::string& path)
 		{
@@ -320,6 +369,8 @@ namespace WeirdEngine
 		Entity m_mainCamera;
 		ResourceManager m_resourceManager;
 		std::vector<std::shared_ptr<IMathExpression>> m_sdfs;
+		std::vector<std::shared_ptr<Bounds2DExpr>> m_sdfBounds;
+		uint64_t m_sdfDefinitionsVersion = 1;
 		bool m_debugFly = false;
 		bool m_debugInput = false;
 
@@ -375,6 +426,33 @@ namespace WeirdEngine
 		bool m_waveformAutoScale{true};
 		float m_waveformAutoScaleRange{0.05f};
 		float m_waveformManualScale{1.0f};
+#ifndef WEIRD_DISABLE_IMGUI
+		struct SongShapePreviewSample
+		{
+			float x = 0.0f;
+			float y = 0.0f;
+			bool inside = false;
+		};
+
+		struct SongShapePreview
+		{
+			static constexpr int RESOLUTION = 100; // 1 unit/px across [-DOMAIN_RADIUS, +DOMAIN_RADIUS]
+
+			uint32_t textureId = 0;
+			bool hasRender = false;
+			std::string songName;
+			float domainRadius = 50.0f;
+			float sampleRadius = 20.0f;
+			double sceneTime = 0.0;
+			int insidePixelCount = 0;
+			int insideDomainSamples = 0;
+			int insideRingSamples = 0;
+			bool centerInside = false;
+			std::vector<SongShapePreviewSample> domainSamples;
+			std::vector<SongShapePreviewSample> ringSamples;
+		};
+		SongShapePreview m_songShapePreview;
+#endif
 		std::vector<WeirdRenderer::DrawCommand> m_drawQueue;
 		std::vector<WeirdRenderer::Light2D> m_lights2D;
 		std::vector<WeirdRenderer::Light3D> m_lights3D;
@@ -416,13 +494,21 @@ namespace WeirdEngine
 		std::vector<CoreSystem> m_startSystems;
 		std::vector<CoreSystem> m_updateSystems;
 		std::vector<CoreSystem> m_destroySystems;
+		std::vector<CoreSystem> m_snapshotLoadedSystems;
 		std::vector<CoreSystem> m_imguiSystems;
+		std::vector<CoreSystem> m_customUISystems;
+		std::vector<CustomRenderSystem> m_renderSystems;
 		std::vector<EntityCollisionSystem> m_entityCollisionSystems;
 		std::vector<EntityShapeCollisionSystem> m_entityShapeCollisionSystems;
+		std::vector<PhysicsStepSystem> m_physicsStepSystems;
+		std::vector<PhysicsRigidBodyCollisionSystem> m_physicsRigidBodyCollisionSystems;
+		std::vector<PhysicsShapeCollisionSystem> m_physicsShapeCollisionSystems;
 
 		float m_lastDelta = 0.0f;
 		uint64_t m_sceneInstanceId = 0;
 		bool m_resetCameraReprojection = true;
+		float m_worldSmoothFactorOverride = -1.0f;
+		bool m_worldSmoothFactorDirty = false;
 
 		ServiceProvider m_services;
 	};

@@ -72,6 +72,11 @@ namespace WeirdEngine
 			return m_audio;
 		}
 
+		WeirdAudio::SdfMusicEngine& music()
+		{
+			return m_audio.music();
+		}
+
 		NameService& names()
 		{
 			return m_names;

@@ -3,6 +3,7 @@
 #include "ComponentManager.h"
 #include "Entity.h"
 #include "SceneState.h"
+#include "StateTable.h"
 #include "weird-engine/Assert.h"
 #include "weird-engine/Logger.h"
 
@@ -21,13 +22,11 @@
 #include <typeinfo>
 #include <unordered_map>
 #include <vector>
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
-#include <cstdlib>
-#include <cxxabi.h>
-#endif
 
 namespace WeirdEngine
 {
+	class SceneManager;
+
 	namespace internal
 	{
 		inline size_t nextComponentTypeId()
@@ -43,18 +42,14 @@ namespace WeirdEngine
 			return id;
 		}
 
-		// Scene states use their own counter so the state store is sized by the
-		// number of state types, independent of how many component types exist.
 		inline size_t nextSceneStateTypeId()
 		{
-			static size_t id = 0;
-			return id++;
+			return nextStateTypeId<SceneStateTag>();
 		}
 
 		template <typename T> size_t getSceneStateTypeId()
 		{
-			static const size_t id = nextSceneStateTypeId();
-			return id;
+			return getStateTypeId<SceneStateTag, T>();
 		}
 	} // namespace internal
 
@@ -63,6 +58,8 @@ namespace WeirdEngine
 	// ServiceProvider&.
 	class Registry
 	{
+		friend class SceneManager;
+
 	public:
 		static constexpr uint32_t SNAPSHOT_MAGIC = 0x504E5357; // 'WSNP'
 		static constexpr uint32_t SNAPSHOT_VERSION = 1;
@@ -384,57 +381,65 @@ namespace WeirdEngine
 		// references to the previous one.
 		template <typename T, typename... Args> std::remove_cvref_t<T>& emplaceState(Args&&... args)
 		{
-			using StateType = std::remove_cvref_t<T>;
-			auto holder = std::make_unique<SceneStateHolder<StateType>>(std::forward<Args>(args)...);
-			StateType& value = holder->value;
-
-			const size_t id = sceneStateIndex<StateType>();
-			if (id >= m_sceneStates.size())
-				m_sceneStates.resize(id + 1);
-			m_sceneStates[id] = std::move(holder);
-			cacheSceneStateName<StateType>(id);
-
-			return value;
+			return m_sceneStates.emplace<T>(std::forward<Args>(args)...);
 		}
 
 		// Returns the scene state of type T, or nullptr when none was created.
 		template <typename T> std::remove_reference_t<T>* getState()
 		{
-			using StateType = std::remove_cvref_t<T>;
-			const size_t id = sceneStateIndex<StateType>();
-			if (id >= m_sceneStates.size() || !m_sceneStates[id])
-				return nullptr;
-			return &static_cast<SceneStateHolder<StateType>*>(m_sceneStates[id].get())->value;
+			return m_sceneStates.get<T>();
 		}
 
 		template <typename T> const std::remove_reference_t<T>* getState() const
 		{
-			using StateType = std::remove_cvref_t<T>;
-			const size_t id = sceneStateIndex<StateType>();
-			if (id >= m_sceneStates.size() || !m_sceneStates[id])
-				return nullptr;
-			return &static_cast<const SceneStateHolder<StateType>*>(m_sceneStates[id].get())->value;
+			return m_sceneStates.get<T>();
 		}
 
 		template <typename T> bool hasState() const
 		{
-			const size_t id = sceneStateIndex<T>();
-			return id < m_sceneStates.size() && m_sceneStates[id] != nullptr;
+			return m_sceneStates.has<T>();
 		}
 
 		template <typename T> void removeState()
 		{
-			const size_t id = sceneStateIndex<T>();
-			if (id < m_sceneStates.size())
-				m_sceneStates[id].reset();
+			m_sceneStates.remove<T>();
 		}
 
 		std::string getSceneStateName(size_t typeId) const
 		{
-			auto it = m_sceneStateNames.find(typeId);
-			if (it != m_sceneStateNames.end())
-				return it->second;
-			return "Unknown";
+			return m_sceneStates.getName(typeId);
+		}
+
+		// =====================================================================
+		// Global state -- registered in SceneManager before starting the game.
+		//
+		// Moved into the active scene's Registry on scene load and returned to
+		// SceneManager when the scene is unloaded so values survive transitions.
+		// Scenes can read and mutate registered global states, but cannot add
+		// or remove global state types at runtime. Main thread only.
+		//
+		//   if (auto* progress = registry.getGlobalState<GolfingProgress>()) { ... }
+		// =====================================================================
+
+		// Returns the registered global state of type T, or nullptr if not registered.
+		template <typename T> std::remove_reference_t<T>* getGlobalState()
+		{
+			return m_globalStates.get<T>();
+		}
+
+		template <typename T> const std::remove_reference_t<T>* getGlobalState() const
+		{
+			return m_globalStates.get<T>();
+		}
+
+		template <typename T> bool hasGlobalState() const
+		{
+			return m_globalStates.has<T>();
+		}
+
+		std::string getGlobalStateName(size_t typeId) const
+		{
+			return m_globalStates.getName(typeId);
 		}
 
 		// =====================================================================
@@ -448,19 +453,44 @@ namespace WeirdEngine
 				if (manager && !manager->isSnapshotSerializable())
 					return false;
 			}
-			for (const auto& state : m_sceneStates)
-			{
-				if (state && !state->isSnapshotSerializable())
-					return false;
-			}
+			if (!m_sceneStates.canSerializeSnapshot())
+				return false;
+			if (!m_globalStates.canSerializeSnapshot())
+				return false;
 			return true;
+		}
+
+		std::string describeUnsupportedSnapshotTypes() const
+		{
+			std::vector<std::string> unsupported;
+			for (size_t i = 0; i < m_componentManagers.size(); ++i)
+			{
+				if (m_componentManagers[i] && !m_componentManagers[i]->isSnapshotSerializable())
+				{
+					auto it = m_componentSnapshotNames.find(i);
+					const std::string& typeName =
+						(it != m_componentSnapshotNames.end()) ? it->second : std::string("Unknown");
+					unsupported.push_back("Component '" + typeName + "'");
+				}
+			}
+			m_sceneStates.collectUnsupportedSnapshotTypes("SceneState", unsupported);
+			m_globalStates.collectUnsupportedSnapshotTypes("GlobalState", unsupported);
+
+			std::string result;
+			for (size_t i = 0; i < unsupported.size(); ++i)
+			{
+				if (i > 0)
+					result += ", ";
+				result += unsupported[i];
+			}
+			return result;
 		}
 
 		bool serializeSnapshot(std::ostream& os, double simulationTime = 0.0)
 		{
 			if (!canSerializeSnapshot())
 			{
-				Logger::error("[Registry] Snapshot contains unsupported component or scene state types.");
+				Logger::error("[Registry] Snapshot contains unsupported types: " + describeUnsupportedSnapshotTypes());
 				return false;
 			}
 			// Finish deferred removals so deleted entities and components cannot return after loading.
@@ -507,25 +537,13 @@ namespace WeirdEngine
 			}
 
 			// Scene states
-			uint32_t validStateCount = 0;
-			for (size_t i = 0; i < m_sceneStates.size(); ++i)
-			{
-				if (m_sceneStates[i])
-					++validStateCount;
-			}
-			os.write(reinterpret_cast<const char*>(&validStateCount), sizeof(validStateCount));
+			if (!m_sceneStates.serializeBinary(os))
+				return false;
 
-			for (size_t i = 0; i < m_sceneStates.size(); ++i)
-			{
-				if (!m_sceneStates[i])
-					continue;
-				const std::string& name = m_sceneStateSnapshotNames.at(i);
-				uint32_t nameLen = static_cast<uint32_t>(name.size());
-				os.write(reinterpret_cast<const char*>(&nameLen), sizeof(nameLen));
-				os.write(name.data(), nameLen);
+			// Global states
+			if (!m_globalStates.serializeBinary(os))
+				return false;
 
-				m_sceneStates[i]->serializeBinary(os);
-			}
 			return static_cast<bool>(os);
 		}
 
@@ -533,7 +551,8 @@ namespace WeirdEngine
 		{
 			if (!canSerializeSnapshot())
 			{
-				Logger::error("[Registry] Cannot restore unsupported component or scene state types.");
+				Logger::error("[Registry] Cannot restore snapshot with unsupported types: " +
+							  describeUnsupportedSnapshotTypes());
 				return false;
 			}
 			uint32_t magic = 0;
@@ -690,75 +709,17 @@ namespace WeirdEngine
 			}
 
 			// Read scene states
-			constexpr uint32_t MAX_STATE_COUNT = 1000;
-			uint32_t stateCount = 0;
-			if (!readOrFail(is, &stateCount, sizeof(stateCount)))
-			{
-				return false;
-			}
-			if (stateCount > MAX_STATE_COUNT)
-			{
-				Logger::error("[Registry] Snapshot stateCount exceeds limit: " + std::to_string(stateCount));
-				return false;
-			}
-
 			std::unordered_map<ISceneState*, std::vector<uint8_t>> loadedSceneStateBuffers;
-			for (uint32_t i = 0; i < stateCount; ++i)
+			if (!m_sceneStates.deserializeToBuffers(is, loadedSceneStateBuffers, "SceneState"))
 			{
-				uint32_t nameLen = 0;
-				if (!readOrFail(is, &nameLen, sizeof(nameLen)))
-				{
-					return false;
-				}
-				if (nameLen > MAX_NAME_LEN)
-				{
-					Logger::error("[Registry] SceneState name length exceeds limit: " + std::to_string(nameLen));
-					return false;
-				}
-				std::string name(nameLen, '\0');
-				if (!readOrFail(is, name.data(), nameLen))
-				{
-					return false;
-				}
+				return false;
+			}
 
-				ISceneState* targetState = nullptr;
-				for (size_t s = 0; s < m_sceneStates.size(); ++s)
-				{
-					if (m_sceneStates[s] && m_sceneStateSnapshotNames.at(s) == name)
-					{
-						targetState = m_sceneStates[s].get();
-						break;
-					}
-				}
-
-				if (targetState)
-				{
-					if (loadedSceneStateBuffers.contains(targetState))
-					{
-						Logger::error("[Registry] Duplicate scene state block for '" + name + "' in snapshot.");
-						return false;
-					}
-					std::vector<uint8_t> tempBuffer;
-					if (!targetState->deserializeToBuffer(is, targetState->getStateSize(), tempBuffer))
-					{
-						Logger::error("[Registry] Failed to deserialize scene state '" + name + "'.");
-						return false;
-					}
-					loadedSceneStateBuffers[targetState] = std::move(tempBuffer);
-				}
-				else
-				{
-					Logger::warning("[Registry] SceneState '" + name + "' not registered in scene. Skipping its data.");
-					uint32_t elemSize = 0;
-					if (!readOrFail(is, &elemSize, sizeof(elemSize)))
-						return false;
-					if (elemSize > 0)
-					{
-						is.seekg(static_cast<std::streamoff>(elemSize), std::ios::cur);
-						if (!is.good())
-							return false;
-					}
-				}
+			// Read global states
+			std::unordered_map<ISceneState*, std::vector<uint8_t>> loadedGlobalStateBuffers;
+			if (!m_globalStates.deserializeToBuffers(is, loadedGlobalStateBuffers, "GlobalState"))
+			{
+				return false;
 			}
 
 			// ATOMIC COMMIT
@@ -790,11 +751,9 @@ namespace WeirdEngine
 				}
 			}
 
-			// Apply scene states
-			for (auto& [state, buf] : loadedSceneStateBuffers)
-			{
-				state->applyBuffer(buf);
-			}
+			// Apply scene and global states
+			m_sceneStates.applyBuffers(loadedSceneStateBuffers);
+			m_globalStates.applyBuffers(loadedGlobalStateBuffers);
 
 			if (outSimulationTime)
 			{
@@ -805,67 +764,30 @@ namespace WeirdEngine
 		}
 
 	private:
-		// Normalizes T and maps it to a slot in m_sceneStates.
-		template <typename T> static size_t sceneStateIndex()
+		void adoptGlobalStates(StateTable<GlobalStateTag>&& states)
 		{
-			return internal::getSceneStateTypeId<std::remove_cvref_t<T>>();
+			m_globalStates = std::move(states);
 		}
 
-		template <typename T> static std::string demangleTypeName()
+		StateTable<GlobalStateTag> releaseGlobalStates()
 		{
-			const char* rawName = typeid(T).name();
-			std::string finalName;
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
-			int status = -4;
-			char* demangled = abi::__cxa_demangle(rawName, nullptr, nullptr, &status);
-			if (status == 0 && demangled)
-			{
-				finalName = demangled;
-				std::free(demangled);
-			}
-			else
-			{
-				finalName = rawName;
-				if (demangled)
-					std::free(demangled);
-			}
-#else
-			finalName = rawName;
-#endif
-
-			if (finalName.starts_with("struct "))
-				finalName.erase(0, 7);
-			else if (finalName.starts_with("class "))
-				finalName.erase(0, 6);
-
-			return finalName;
+			return std::move(m_globalStates);
 		}
 
 		template <typename T> void cacheComponentName(size_t id)
 		{
 			if (m_componentNames.find(id) != m_componentNames.end())
 				return;
-			const std::string fullName = demangleTypeName<T>();
+			const std::string fullName = internal::demangleTypeName<T>();
 			m_componentSnapshotNames[id] = fullName;
 			const size_t colonPos = fullName.rfind("::");
 			m_componentNames[id] = colonPos == std::string::npos ? fullName : fullName.substr(colonPos + 2);
 		}
 
-		template <typename T> void cacheSceneStateName(size_t id)
-		{
-			if (m_sceneStateNames.find(id) != m_sceneStateNames.end())
-				return;
-			const std::string fullName = demangleTypeName<T>();
-			m_sceneStateSnapshotNames[id] = fullName;
-			const size_t colonPos = fullName.rfind("::");
-			m_sceneStateNames[id] = colonPos == std::string::npos ? fullName : fullName.substr(colonPos + 2);
-		}
-
 		std::unordered_map<size_t, std::string> m_componentNames;
-		std::unordered_map<size_t, std::string> m_sceneStateNames;
 		std::unordered_map<size_t, std::string> m_componentSnapshotNames;
-		std::unordered_map<size_t, std::string> m_sceneStateSnapshotNames;
-		std::vector<std::unique_ptr<ISceneState>> m_sceneStates;
+		StateTable<SceneStateTag> m_sceneStates;
+		StateTable<GlobalStateTag> m_globalStates;
 		std::vector<std::shared_ptr<IComponentManager>> m_componentManagers;
 		std::queue<Entity> m_freeEntities;
 		std::queue<Entity> m_entitiesToFree;

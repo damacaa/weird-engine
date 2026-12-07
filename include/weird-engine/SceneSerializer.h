@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <json/json.h>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "weird-engine/ecs/Entity.h"
 #include "weird-engine/services/NameService.h"
@@ -15,6 +18,16 @@ namespace WeirdEngine
 	public:
 		/// Name map type: entity name → entity id.
 		using NameMap = ::WeirdEngine::NameMap;
+
+		// Serialize the full scene state (entities, components, physics constraints,
+		// and entity names) into an in-memory JSON object.
+		static nlohmann::json serializeToJson(Scene& scene, const std::string& referencePath = "");
+
+		// Restore scene state from an in-memory JSON object.
+		static void loadFromJson(Scene& scene, const nlohmann::json& j, const std::string& referencePath = "",
+								 NameMap* outNames = nullptr, bool restoreCamera = true,
+								 std::vector<Entity>* outEntities = nullptr,
+								 std::unordered_map<Entity, Entity>* outSourceEntityIds = nullptr);
 
 		// Serialize the full scene state (entities, components, physics constraints,
 		// and entity names) to a .weird file (JSON internally).
@@ -31,7 +44,10 @@ namespace WeirdEngine
 		// outNames is nullptr the names are inserted into the scene as before.
 		// If restoreCamera is true, camera state from the file is applied to the main camera.
 		// If outEntities is non-null, every newly created Entity ID is appended to it.
+		// If outSourceEntityIds is non-null, maps each newly created Entity ID to the
+		// serialized "id" stored in the source file.
 		static void load(Scene& scene, const std::string& path, NameMap* outNames = nullptr, bool restoreCamera = true,
-						 std::vector<Entity>* outEntities = nullptr);
+						 std::vector<Entity>* outEntities = nullptr,
+						 std::unordered_map<Entity, Entity>* outSourceEntityIds = nullptr);
 	};
 } // namespace WeirdEngine

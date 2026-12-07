@@ -5,6 +5,7 @@
 #include "CollisionScene.h"
 #include "DestroyScene.h"
 #include "ImageScene.h"
+#include "InstrumentScene.h"
 #include "LifeScene.h"
 #include "MenuScene.h"
 #include "MusicScene.h"
@@ -12,6 +13,7 @@
 #include "RopeScene.h"
 #include "ShapesCombinations.h"
 #include "TetrominoScene.h"
+#include "ThrustScene.h"
 #include "UiScene.h"
 
 #include "weird-renderer/core/Display.h"
@@ -26,8 +28,10 @@ int main(int argc, char* argv[])
 	sceneManager.registerScene<ShapeCombinationsScene>("shapes");
 	sceneManager.registerScene<RopeScene>("rope");
 	sceneManager.registerScene<MusicScene>("music");
+	sceneManager.registerScene<InstrumentScene>("instruments");
 	sceneManager.registerScene<LifeScene>("life");
 	sceneManager.registerScene<PlatformerScene>("platformer", ASSETS_PATH "platformer_world.weirdscene");
+	sceneManager.registerScene<ThrustScene>("thrust", ASSETS_PATH "space.weirdscene");
 	// sceneManager.registerScene<UiScene>("ui"); // TODO: fix AI slop
 	sceneManager.registerScene<CollisionScene>("collisions");
 	sceneManager.registerScene<ImageScene>("image");
@@ -35,16 +39,15 @@ int main(int argc, char* argv[])
 	// sceneManager.registerScene<CollisionHandlingScene>("collision-handling");
 
 	// Stress tests / benchmarks (commented out due to runtime shader rebuild overhead)
-	// sceneManager.registerScene<DestroyScene>("destroy-test");
+	sceneManager.registerScene<DestroyScene>("destroy-test");
 
-	// AI slop
-	// sceneManager.registerScene<AquariumScene>("aquarium");
+	sceneManager.registerScene<AquariumScene>("aquarium", ASSETS_PATH "aquarium.weirdscene");
 
 	DisplaySettings displaySettings{};
 	displaySettings.width = 800;
 	displaySettings.height = 800;
 	displaySettings.fullscreen = false;
-	displaySettings.distanceSampleScale = 0.5f;
+	displaySettings.distanceSampleScale = 1.0f;
 	displaySettings.uiSmoothFactor = 10.0f;
 
 	PhysicsSettings physicsSettings{};
@@ -57,9 +60,9 @@ int main(int argc, char* argv[])
 	displaySettings.width = 640;
 	displaySettings.height = 480;
 	displaySettings.fullscreen = true;
-	displaySettings.distanceSampleScale = 1.0f;
+	displaySettings.distanceSampleScale = 0.5f;
 	displaySettings.internalResolutionScale = 0.5f;
-	displaySettings.enableMaterialBlending = false;
+	displaySettings.enableMaterialBlending = true;
 
 #endif
 

@@ -98,12 +98,15 @@ namespace WeirdEngine
 							 NodeCategory::Vector,
 							 {{"vec2", PinType::Vec2}},
 							 {{"x", PinType::Float}, {"y", PinType::Float}},
-							 [](const auto& in, const auto&)
+							 [](const auto& in, const auto&) { return NodeValue(asVec2(in[0]).x); },
+							 [](const auto& in, const auto&) { return in[0] + ".x"; },
+							 [](const auto& in, const auto&, int outPinIdx)
 							 {
 								 Vec2Expr p = asVec2(in[0]);
-								 return NodeValue(p.x);
+								 return NodeValue(outPinIdx == 1 ? p.y : p.x);
 							 },
-							 [](const auto& in, const auto&) { return in[0] + ".x"; }});
+							 [](const auto& in, const auto&, int outPinIdx)
+							 { return outPinIdx == 1 ? (in[0] + ".y") : (in[0] + ".x"); }});
 
 		registerNode(NodeDef{"vec2_add",
 							 "Vec2 Add",
@@ -249,6 +252,20 @@ namespace WeirdEngine
 					{ return NodeValue(SDF::sdTriangle(asVec2(in[0]), asFloat(in[1]), asFloat(in[2]))); },
 					[](const auto& in, const auto&)
 					{ return "SDF::sdTriangle(" + in[0] + ", " + in[1] + ", " + in[2] + ")"; }});
+
+		registerNode(NodeDef{
+			"round_triangle",
+			"Round Triangle",
+			NodeCategory::Primitives2D,
+			{{"p", PinType::Vec2},
+			 {"width", PinType::Float, 30.0f},
+			 {"height", PinType::Float, 30.0f},
+			 {"radius", PinType::Float, 4.0f}},
+			{{"d", PinType::Float}},
+			[](const auto& in, const auto&)
+			{ return NodeValue(SDF::sdRoundTriangle(asVec2(in[0]), asFloat(in[1]), asFloat(in[2]), asFloat(in[3]))); },
+			[](const auto& in, const auto&)
+			{ return "SDF::sdRoundTriangle(" + in[0] + ", " + in[1] + ", " + in[2] + ", " + in[3] + ")"; }});
 
 		registerNode(
 			NodeDef{"ramp",

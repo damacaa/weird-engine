@@ -2,6 +2,7 @@
 #include "weird-engine/Scene.h"
 
 #include "weird-engine/components/Transform.h"
+#include "weird-engine/systems/Shape2DPacking.h"
 #include "weird-physics/components/DistanceConstraint.h"
 
 #include "weird-physics/components/RigidBody.h"
@@ -14,15 +15,16 @@
 #include <iostream>
 #include <json/json.h>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace WeirdEngine
 {
-	void SceneSerializer::save(Scene& scene, const std::string& filename)
+	nlohmann::json SceneSerializer::serializeToJson(Scene& scene, const std::string& referencePath)
 	{
 		using json = nlohmann::json;
 
 		json j;
-		j["version"] = 1;
+		j["version"] = 2;
 
 		// Save camera state
 		{
@@ -81,16 +83,21 @@ namespace WeirdEngine
 					continue;
 				auto& s = shapeArray->getDataAtIdx(i);
 				auto& ej = collectEntity(e);
-				json shapeJson = {{"distanceFieldId", s.distanceFieldId},
-								  {"combination", static_cast<int>(s.combination)},
+				json shapeJson = {{"combination", static_cast<int>(s.combination)},
 								  {"parameters", json(s.parameters)},
 								  {"hasCollisions", s.hasCollisions},
-								  {"groupIdx", s.groupIdx},
+								  {"layer", s.layer},
+								  {"order", s.order},
 								  {"material", s.material},
 								  {"smoothFactor", s.smoothFactor}};
 				if (const auto* customData = scene.m_services.shapes().getCustomShapeData(s.distanceFieldId))
 				{
-					shapeJson["assetPath"] = customData->filePath;
+					shapeJson["assetPath"] =
+						scene.m_services.resources().makePortableAssetPath(customData->filePath, referencePath);
+				}
+				else if (const char* builtinName = BuiltinShapes::toName(s.distanceFieldId))
+				{
+					shapeJson["type"] = builtinName;
 				}
 				ej["shape"] = std::move(shapeJson);
 			}
@@ -103,12 +110,22 @@ namespace WeirdEngine
 					continue;
 				auto& s = uiShapeArray->getDataAtIdx(i);
 				auto& ej = collectEntity(e);
-				ej["uiShape"] = {{"distanceFieldId", s.distanceFieldId},
-								 {"combination", static_cast<int>(s.combination)},
-								 {"parameters", json(s.parameters)},
-								 {"groupIdx", s.groupIdx},
-								 {"material", s.material},
-								 {"smoothFactor", s.smoothFactor}};
+				json uiShapeJson = {{"combination", static_cast<int>(s.combination)},
+									{"parameters", json(s.parameters)},
+									{"layer", s.layer},
+									{"order", s.order},
+									{"material", s.material},
+									{"smoothFactor", s.smoothFactor}};
+				if (const auto* customData = scene.m_services.shapes().getCustomShapeData(s.distanceFieldId))
+				{
+					uiShapeJson["assetPath"] =
+						scene.m_services.resources().makePortableAssetPath(customData->filePath, referencePath);
+				}
+				else if (const char* builtinName = BuiltinShapes::toName(s.distanceFieldId))
+				{
+					uiShapeJson["type"] = builtinName;
+				}
+				ej["uiShape"] = std::move(uiShapeJson);
 			}
 
 			// Dot
@@ -153,10 +170,8 @@ namespace WeirdEngine
 					{"text", tr.text}, {"material", tr.material}, {"width", tr.width}, {"height", tr.height}};
 			}
 
-			// Save entities in order of their ID
-			// Entity order is very important for correct SDF operations
-			// BIG TODO: when entities are added/removed, ensure this order is maintained
-			// (deleted entitiy ids can be reused)
+			// Save entities in deterministic ID order (SDF evaluation order is persisted explicitly via Shape::layer
+			// and Shape::order).
 			for (Entity e = 0; e < scene.m_registry.getEntityCount(); ++e)
 			{
 				if (isBlacklisted(e))
@@ -205,7 +220,7 @@ namespace WeirdEngine
 				cj["id"] = cluster.id;
 				cj["name"] = cluster.name;
 				cj["type"] = cluster.type;
-				cj["assetPath"] = cluster.assetPath;
+				cj["assetPath"] = scene.m_services.resources().makePortableAssetPath(cluster.assetPath, referencePath);
 				cj["position"] = {cluster.position.x, cluster.position.y};
 				cj["rotation"] = cluster.rotation;
 
@@ -229,6 +244,34 @@ namespace WeirdEngine
 				for (const auto& t : cluster.tags)
 					tagsJson.push_back(t);
 				cj["tags"] = tagsJson;
+
+				cj["hasOverrideMetadata"] = cluster.hasOverrideMetadata;
+
+				if (!cluster.sourceEntityIds.empty())
+				{
+					json sourceIdsJson = json::object();
+					for (const auto& [e, srcId] : cluster.sourceEntityIds)
+					{
+						if (!isBlacklisted(e) && srcId != INVALID_ENTITY)
+						{
+							sourceIdsJson[std::to_string(e.id)] = srcId.id;
+						}
+					}
+					cj["sourceEntityIds"] = sourceIdsJson;
+				}
+
+				if (!cluster.entityOverrides.empty())
+				{
+					json overridesJson = json::object();
+					for (const auto& [e, mask] : cluster.entityOverrides)
+					{
+						if (!isBlacklisted(e) && mask != ClusterOverrideFlag::None)
+						{
+							overridesJson[std::to_string(e.id)] = mask;
+						}
+					}
+					cj["overrides"] = overridesJson;
+				}
 
 				clustersJson.push_back(cj);
 			}
@@ -287,11 +330,21 @@ namespace WeirdEngine
 										mat.secondaryColor.a};
 				mj["pattern"] = static_cast<uint32_t>(mat.pattern);
 				mj["patternScale"] = mat.patternScale;
+				if (!mat.customPatternCode.empty())
+				{
+					mj["customPatternCode"] = mat.customPatternCode;
+				}
 				materialsJson.push_back(mj);
 			}
 			j["materials2D"] = materialsJson;
 		}
 
+		return j;
+	}
+
+	void SceneSerializer::save(Scene& scene, const std::string& filename)
+	{
+		const nlohmann::json j = serializeToJson(scene, filename);
 		std::filesystem::path filePath(filename);
 		if (filePath.has_parent_path())
 		{
@@ -309,7 +362,8 @@ namespace WeirdEngine
 	}
 
 	void SceneSerializer::load(Scene& scene, const std::string& path, SceneSerializer::NameMap* outNames,
-							   bool restoreCamera, std::vector<Entity>* outEntities)
+							   bool restoreCamera, std::vector<Entity>* outEntities,
+							   std::unordered_map<Entity, Entity>* outSourceEntityIds)
 	{
 		using json = nlohmann::json;
 
@@ -333,6 +387,17 @@ namespace WeirdEngine
 			WeirdEngine::Logger::error("[SceneSerializer] JSON parse error in " + path + ": " + e.what());
 			return;
 		}
+
+		loadFromJson(scene, j, path, outNames, restoreCamera, outEntities, outSourceEntityIds);
+		WeirdEngine::Logger::log("[SceneSerializer] Scene loaded from " + path);
+	}
+
+	void SceneSerializer::loadFromJson(Scene& scene, const nlohmann::json& j, const std::string& referencePath,
+									   SceneSerializer::NameMap* outNames, bool restoreCamera,
+									   std::vector<Entity>* outEntities,
+									   std::unordered_map<Entity, Entity>* outSourceEntityIds)
+	{
+		using json = nlohmann::json;
 
 		// Restore camera state
 		if (restoreCamera && j.contains("camera"))
@@ -374,7 +439,14 @@ namespace WeirdEngine
 
 				// Track saved-id → new-entity mapping for tag remapping
 				if (ej.contains("id"))
-					entityIdMap[ej["id"].get<Entity>()] = entity;
+				{
+					Entity savedEntityId = ej["id"].get<Entity>();
+					entityIdMap[savedEntityId] = entity;
+					if (outSourceEntityIds)
+					{
+						(*outSourceEntityIds)[entity] = savedEntityId;
+					}
+				}
 
 				if (ej.contains("transform"))
 				{
@@ -389,15 +461,17 @@ namespace WeirdEngine
 					scene.m_registry.getComponentArray<Transform>()->setEntityDirty(entity, true);
 				}
 
-				if (ej.contains("shape") || ej.contains("customShape"))
+				if (ej.contains("shape"))
 				{
+					const auto& sj = ej["shape"];
+					const uint16_t layer = static_cast<uint16_t>(sj.value("layer", 0));
+					const int32_t defaultOrder = ShapeService::computeNextOrder<Shape>(scene.m_registry, layer);
 					auto& s = scene.m_registry.addComponent<Shape>(entity);
-					// "customShape" is the legacy key used by scenes saved before the component rename
-					const auto& sj = ej.contains("shape") ? ej["shape"] : ej["customShape"];
-					s.distanceFieldId = static_cast<uint16_t>(sj.value("distanceFieldId", 0));
 					s.combination = static_cast<CombinationType>(sj.value("combination", 0));
 					s.hasCollisions = sj.value("hasCollisions", true);
-					s.groupIdx = static_cast<uint16_t>(sj.value("groupIdx", 0));
+					s.layer = layer;
+					s.order = sj.contains("order") && sj["order"].is_number_integer() ? sj["order"].get<int32_t>()
+																					  : defaultOrder;
 					s.material = static_cast<uint16_t>(sj.value("material", 0));
 					s.smoothFactor = sj.value("smoothFactor", 1.0f);
 					if (sj.contains("assetPath") && sj["assetPath"].is_string())
@@ -405,7 +479,22 @@ namespace WeirdEngine
 						std::string assetPath = sj["assetPath"].get<std::string>();
 						if (!assetPath.empty())
 						{
-							s.distanceFieldId = scene.m_services.shapes().loadCustomShape(assetPath);
+							std::string resolvedPath =
+								scene.m_services.resources().resolveAssetPath(assetPath, referencePath);
+							s.distanceFieldId = scene.m_services.shapes().loadCustomShape(resolvedPath);
+						}
+					}
+					else if (sj.contains("type") && sj["type"].is_string())
+					{
+						ShapeId builtinId = 0;
+						if (BuiltinShapes::fromName(sj["type"].get<std::string>(), builtinId))
+						{
+							s.distanceFieldId = builtinId;
+						}
+						else
+						{
+							Logger::error("[SceneSerializer] Unknown built-in shape type: " +
+										  sj["type"].get<std::string>());
 						}
 					}
 					if (sj.contains("parameters"))
@@ -425,18 +514,49 @@ namespace WeirdEngine
 
 				if (ej.contains("uiShape"))
 				{
-					auto& s = scene.m_registry.addComponent<UIShape>(entity);
 					const auto& sj = ej["uiShape"];
-					s.distanceFieldId = static_cast<uint16_t>(sj.value("distanceFieldId", 0));
+					const uint16_t layer = static_cast<uint16_t>(sj.value("layer", 0));
+					const int32_t defaultOrder = ShapeService::computeNextOrder<UIShape>(scene.m_registry, layer);
+					auto& s = scene.m_registry.addComponent<UIShape>(entity);
 					s.combination = static_cast<CombinationType>(sj.value("combination", 0));
-					s.groupIdx = static_cast<uint16_t>(sj.value("groupIdx", 0));
+					s.layer = layer;
+					s.order = sj.contains("order") && sj["order"].is_number_integer() ? sj["order"].get<int32_t>()
+																					  : defaultOrder;
 					s.material = static_cast<uint16_t>(sj.value("material", 0));
 					s.smoothFactor = sj.value("smoothFactor", 10.0f);
+					if (sj.contains("assetPath") && sj["assetPath"].is_string())
+					{
+						std::string assetPath = sj["assetPath"].get<std::string>();
+						if (!assetPath.empty())
+						{
+							std::string resolvedPath =
+								scene.m_services.resources().resolveAssetPath(assetPath, referencePath);
+							s.distanceFieldId = scene.m_services.shapes().loadCustomShape(resolvedPath);
+						}
+					}
+					else if (sj.contains("type") && sj["type"].is_string())
+					{
+						ShapeId builtinId = 0;
+						if (BuiltinShapes::fromName(sj["type"].get<std::string>(), builtinId))
+						{
+							s.distanceFieldId = builtinId;
+						}
+						else
+						{
+							Logger::error("[SceneSerializer] Unknown built-in UI shape type: " +
+										  sj["type"].get<std::string>());
+						}
+					}
 					if (sj.contains("parameters"))
 					{
 						for (int pi = 0; pi < (int)std::size(s.parameters) && pi < (int)sj["parameters"].size(); pi++)
 							s.parameters[pi] =
 								(sj["parameters"][pi].is_number() ? sj["parameters"][pi].get<float>() : 0.0f);
+					}
+					else if (const auto* customData = scene.m_services.shapes().getCustomShapeData(s.distanceFieldId))
+					{
+						std::copy(customData->defaultParameters.begin(), customData->defaultParameters.end(),
+								  s.parameters);
 					}
 					scene.m_UIRenderContext.shapesNeedUpdate = true;
 				}
@@ -760,6 +880,54 @@ namespace WeirdEngine
 						cluster.tags.push_back(tj.get<std::string>());
 				}
 
+				cluster.hasOverrideMetadata = cj.value("hasOverrideMetadata", false);
+
+				if (cj.contains("sourceEntityIds") && cj["sourceEntityIds"].is_object())
+				{
+					for (auto it = cj["sourceEntityIds"].begin(); it != cj["sourceEntityIds"].end(); ++it)
+					{
+						if (!it.value().is_number_unsigned())
+							continue;
+						try
+						{
+							Entity savedEnt{static_cast<uint32_t>(std::stoul(it.key()))};
+							auto mapIt = entityIdMap.find(savedEnt);
+							if (mapIt != entityIdMap.end())
+							{
+								cluster.sourceEntityIds[mapIt->second] = Entity{it.value().get<uint32_t>()};
+							}
+						}
+						catch (...)
+						{
+						}
+					}
+				}
+
+				if (cj.contains("overrides") && cj["overrides"].is_object())
+				{
+					for (auto it = cj["overrides"].begin(); it != cj["overrides"].end(); ++it)
+					{
+						if (!it.value().is_number_unsigned())
+							continue;
+						try
+						{
+							Entity savedEnt{static_cast<uint32_t>(std::stoul(it.key()))};
+							auto mapIt = entityIdMap.find(savedEnt);
+							if (mapIt != entityIdMap.end())
+							{
+								uint32_t mask = it.value().get<uint32_t>();
+								if (mask != ClusterOverrideFlag::None)
+								{
+									cluster.entityOverrides[mapIt->second] = mask;
+								}
+							}
+						}
+						catch (...)
+						{
+						}
+					}
+				}
+
 				scene.m_clusters.push_back(std::move(cluster));
 			}
 
@@ -817,6 +985,8 @@ namespace WeirdEngine
 				if (id < 16)
 				{
 					auto& mat = scene.m_materials2D[id];
+					scene.m_material2DCount =
+						std::max<uint16_t>(scene.m_material2DCount, static_cast<uint16_t>(id + 1));
 					mat.id = id;
 					mat.name = mj.value("name", "");
 					if (mj.contains("color") && mj["color"].is_array() && mj["color"].size() >= 4)
@@ -831,6 +1001,7 @@ namespace WeirdEngine
 					}
 					mat.pattern = static_cast<Pattern2D>(mj.value("pattern", 0));
 					mat.patternScale = mj.value("patternScale", 1.0f);
+					mat.customPatternCode = mj.value("customPatternCode", "");
 					if (!mat.name.empty())
 					{
 						scene.m_material2DNameToId[mat.name] = id;
@@ -838,8 +1009,6 @@ namespace WeirdEngine
 				}
 			}
 		}
-
-		WeirdEngine::Logger::log("[SceneSerializer] Scene loaded from " + path);
 	}
 
 } // namespace WeirdEngine

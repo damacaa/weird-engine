@@ -66,6 +66,19 @@ namespace MenuSceneNamespace
 	{
 		auto& state = registry.emplaceState<State>();
 
+		// Load all song shapes from assets/songs
+		auto loadedSongs = MusicShapes::loadSongsFromAssets(services.resources());
+
+		std::vector<MenuItem> musicItems;
+		musicItems.reserve(loadedSongs.size() + 1);
+		for (size_t i = 0; i < loadedSongs.size(); ++i)
+		{
+			char trackLabel[32];
+			std::snprintf(trackLabel, sizeof(trackLabel), "TRACK %02zu", i + 1);
+			musicItems.push_back({trackLabel, loadedSongs[i].description, "play_song", "", static_cast<int>(i)});
+		}
+		musicItems.push_back({"STOP MUSIC", "Silence background audio playback", "stop_song", "", -1});
+
 		// Initialize 3 Categories: SCENES, MUSIC, SETTINGS
 		s_categories = {
 			MenuCategory{
@@ -75,19 +88,16 @@ namespace MenuSceneNamespace
 					{"SHAPES", "2D Signed Distance Field shapes showcase", "launch_scene", "shapes"},
 					{"ROPE", "Verlet physics rope simulation", "launch_scene", "rope"},
 					{"PLATFORMER", "2D character platformer with terrain collision", "launch_scene", "platformer"},
+					{"THRUST", "Classic cave thrust spaceship clone", "launch_scene", "thrust"},
+					{"AQUARIUM", "Living coral reef with schooling boids", "launch_scene", "aquarium"},
 					{"LIFE", "Game of Life cellular automata", "launch_scene", "life"},
 					{"COLLISIONS", "Interactive particle collision dynamics", "launch_scene", "collisions"},
 					{"IMAGE", "Image Signed Distance Field processing", "launch_scene", "image"},
 					{"MUSIC", "Original Music Scene visualizer", "launch_scene", "music"},
+					{"INSTRUMENTS", "Interactive synthesizer & instrument playground", "launch_scene", "instruments"},
+					{"STRESS TEST", "", "launch_scene", "destroy-test"},
 				}},
-			MenuCategory{"MUSIC",
-						 {
-							 {"TRACK 01", "Midnight Pulse (Synthwave Beat)", "play_song", "", 0},
-							 {"TRACK 02", "Silica Dreams (Ambient Chill)", "play_song", "", 1},
-							 {"TRACK 03", "Velocity (Electronic Melody)", "play_song", "", 2},
-							 {"TRACK 04", "Vortex (Hypnotic Rhythm)", "play_song", "", 3},
-							 {"STOP MUSIC", "Silence background audio playback", "stop_song", "", -1},
-						 }},
+			MenuCategory{"MUSIC", std::move(musicItems)},
 			MenuCategory{"SETTINGS",
 						 {
 							 {"THEME", "Cycle background color palette", "cycle_theme", ""},
@@ -120,8 +130,13 @@ namespace MenuSceneNamespace
 
 		glm::vec2 previewCenter = getClockPreviewCenter(registry);
 
-		// Instantiate procedural songs using shared MusicShapes definitions
-		s_songs = MusicShapes::createAllSongs(previewCenter);
+		// Instantiate procedural songs from loaded assets
+		s_songs.clear();
+		s_songs.reserve(loadedSongs.size());
+		for (auto& asset : loadedSongs)
+		{
+			s_songs.push_back(MusicShapes::createSong(asset, previewCenter));
+		}
 		state.currentPlayingSong = -1;
 	}
 
@@ -253,18 +268,20 @@ namespace MenuSceneNamespace
 				.variables = {0.0f, 0.0f, 32.0f, 0.0f},
 				.material = (static_cast<int>(i) == state.selectedCategory ? uiWhite.id : uiDimmed.id),
 			});
+			auto& btn = registry.addComponent<ShapeButton>(state.categoryIcons[i]);
+			btn.clickPadding = 16.0f;
 		}
 		state.lastRenderedCategory = state.selectedCategory;
 
 		// Active Category Focus Indicator (small triangle at the left pointing at the icon)
 		{
 			state.categoryIndicator = services.shapes().addUIShape({
-				.shapeId = DefaultShapes::TriangleRotated,
-				.variables = {{DefaultShapes::TriangleRotated::PosX, 0.0f},
-							  {DefaultShapes::TriangleRotated::PosY, 0.0f},
-							  {DefaultShapes::TriangleRotated::Width, 14.0f},
-							  {DefaultShapes::TriangleRotated::Height, 14.0f},
-							  {DefaultShapes::TriangleRotated::Angle, 1.5707963f}},
+				.shapeId = DefaultShapes::Triangle,
+				.variables = {{DefaultShapes::Triangle::PosX, 0.0f},
+							  {DefaultShapes::Triangle::PosY, 0.0f},
+							  {DefaultShapes::Triangle::Width, 14.0f},
+							  {DefaultShapes::Triangle::Height, 14.0f},
+							  {DefaultShapes::Triangle::Angle, 1.5707963f}},
 				.material = uiAccent,
 			});
 		}
@@ -289,6 +306,7 @@ namespace MenuSceneNamespace
 
 		auto& uiWhite = services.materials2D().get("ui_white");
 		auto& uiDimmed = services.materials2D().get("ui_dimmed");
+		auto& uiAccent = services.materials2D().get("ui_accent");
 		auto& uiToast = services.materials2D().get("ui_toast");
 
 		// Pool of vertical item slots (-4 to +4 relative to active slot)
@@ -299,11 +317,18 @@ namespace MenuSceneNamespace
 			auto& t = registry.addComponent<Transform>(state.itemLabels[i]);
 			t.position = vec3(-1000.0f, -1000.0f, 0.0f);
 
+			const uint16_t restMat = (i == 4) ? uiWhite.id : uiDimmed.id;
 			auto& tr = registry.addComponent<UITextRenderer>(state.itemLabels[i]);
 			tr.text = "";
-			tr.material = (i == 4) ? uiWhite.id : uiDimmed.id;
+			tr.material = restMat;
 			tr.horizontalAlignment = TextRenderer::HorizontalAlignment::Left;
 			tr.verticalAlignment = TextRenderer::VerticalAlignment::Center;
+
+			auto& txtBtn = registry.addComponent<TextButton>(state.itemLabels[i]);
+			txtBtn.clickPadding = 6.0f;
+			txtBtn.baseMaterial = restMat;
+			txtBtn.hoverMaterial = uiAccent.id;
+			txtBtn.pressedMaterial = uiAccent.id;
 		}
 
 		// Notification Toast
@@ -366,6 +391,9 @@ namespace MenuSceneNamespace
 					SongVisualizationOptions{.mode = SongVisualizationMode::UI, .material = uiAccent.id}, false);
 			}
 		}
+
+		// Sync category icons and item slots immediately so frame 1 UI hit-testing and snapshots start aligned
+		menuAnimationSystem(registry, services);
 	}
 
 	void setupBackgroundSystem(Registry& registry, ServiceProvider& services)
@@ -379,7 +407,7 @@ namespace MenuSceneNamespace
 									.material = mat.id,
 									.combination = CombinationType::Addition,
 									.hasCollision = true,
-									.group = 0});
+									.layer = 0});
 	}
 
 	void updateBackgroundSystem(Registry& registry, ServiceProvider& services) {}
@@ -523,7 +551,6 @@ namespace MenuSceneNamespace
 		auto& uiDimmed = services.materials2D().get("ui_dimmed");
 		auto& uiWhite = services.materials2D().get("ui_white");
 
-		bool changed = false;
 		for (size_t i = 0; i < State::CATEGORY_COUNT; ++i)
 		{
 			if (registry.isEntityValid(state.categoryIcons[i]))
@@ -534,15 +561,10 @@ namespace MenuSceneNamespace
 				{
 					ui.material = targetMat;
 					registry.setComponentDirty(ui);
-					changed = true;
 				}
 			}
 		}
 
-		if (changed)
-		{
-			services.render().forceShaderRefreshUI();
-		}
 		state.lastRenderedCategory = state.selectedCategory;
 	}
 
@@ -633,9 +655,11 @@ namespace MenuSceneNamespace
 		bool rightDown = input.getKeyDown(Input::Right) || input.getKeyDown(Input::D) ||
 						 input.getGamepadButtonDown(Input::GamepadButton::DpadRight);
 		bool upDown = input.getKeyDown(Input::Up) || input.getKeyDown(Input::W) ||
-					  input.getGamepadButtonDown(Input::GamepadButton::DpadUp);
+					  input.getGamepadButtonDown(Input::GamepadButton::DpadUp) ||
+					  input.getMouseButtonDown(Input::MouseButton::WheelUp);
 		bool downDown = input.getKeyDown(Input::Down) || input.getKeyDown(Input::S) ||
-						input.getGamepadButtonDown(Input::GamepadButton::DpadDown);
+						input.getGamepadButtonDown(Input::GamepadButton::DpadDown) ||
+						input.getMouseButtonDown(Input::MouseButton::WheelDown);
 
 		bool leftHeld = input.getKey(Input::Left) || input.getKey(Input::A) ||
 						input.getGamepadButton(Input::GamepadButton::DpadLeft);
@@ -654,10 +678,9 @@ namespace MenuSceneNamespace
 		int curCatMax = static_cast<int>(s_categories.size()) - 1;
 		int curItemsMax = static_cast<int>(s_categories[state.selectedCategory].items.size()) - 1;
 
-		auto moveCategory = [&](int dir)
+		auto selectCategory = [&](int nextCat)
 		{
-			int nextCat = std::clamp(state.selectedCategory + dir, 0, curCatMax);
-			if (nextCat != state.selectedCategory)
+			if (nextCat >= 0 && nextCat <= curCatMax && nextCat != state.selectedCategory)
 			{
 				s_categories[state.selectedCategory].selectedItem = state.selectedItem;
 				state.selectedCategory = nextCat;
@@ -667,8 +690,15 @@ namespace MenuSceneNamespace
 				state.smoothItem = static_cast<float>(state.selectedItem);
 				state.categoryTitleTimer = (state.selectedItem != 0) ? 1.0f : 0.0f;
 				playNavigationSound(services, 1340.0f, 0.38f);
+				return true;
 			}
-			else
+			return false;
+		};
+
+		auto moveCategory = [&](int dir)
+		{
+			int nextCat = std::clamp(state.selectedCategory + dir, 0, curCatMax);
+			if (!selectCategory(nextCat))
 			{
 				playNavigationSound(services, 420.0f, 0.20f);
 			}
@@ -676,7 +706,14 @@ namespace MenuSceneNamespace
 
 		auto moveItem = [&](int dir)
 		{
-			int nextItem = std::clamp(state.selectedItem + dir, 0, curItemsMax);
+			if (curItemsMax < 0)
+			{
+				return;
+			}
+
+			const int itemCount = curItemsMax + 1;
+			// Wrap around when moving past the first or last item.
+			int nextItem = ((state.selectedItem + dir) % itemCount + itemCount) % itemCount;
 			if (nextItem != state.selectedItem)
 			{
 				state.selectedItem = nextItem;
@@ -689,6 +726,8 @@ namespace MenuSceneNamespace
 				playNavigationSound(services, 420.0f, 0.20f);
 			}
 		};
+
+		const int preKeySelectedItem = state.selectedItem;
 
 		// Instant press triggers
 		if (leftDown)
@@ -716,67 +755,65 @@ namespace MenuSceneNamespace
 			state.keyHoldTimer = 0.0f;
 		}
 
-		// Mouse Navigation Support (Click on categories or items)
-		if (input.getMouseButtonDown(Input::LeftClick))
+		// Mouse Navigation Support via ShapeButton (category icons) and TextButton (visible item labels)
+		int clickedCat = -1;
+		for (size_t i = 0; i < State::CATEGORY_COUNT; ++i)
 		{
-			float mx = input.getMouseX();
-			float my = input.getMouseY();
-
-			float screenW = static_cast<float>(Display::width);
-			float screenH = static_cast<float>(Display::height);
-			float focusX = screenW * 0.28f;
-			float categoryY = screenH * 0.62f;
-			float categorySpacing = 92.0f;
-			float itemSpacingY = 56.0f;
-			float iconGapY = 68.0f;
-			float focusItemY = categoryY - iconGapY;
-
-			// Check category row click
-			if (std::abs(my - categoryY) < 28.0f)
+			if (registry.isEntityValid(state.categoryIcons[i]) &&
+				registry.hasComponent<ShapeButton>(state.categoryIcons[i]) &&
+				registry.getComponent<ShapeButton>(state.categoryIcons[i]).state == ButtonState::Down)
 			{
-				int clickedCat = static_cast<int>(std::round((mx - focusX) / categorySpacing + state.smoothCategory));
-				if (clickedCat >= 0 && clickedCat <= curCatMax && clickedCat != state.selectedCategory)
+				clickedCat = static_cast<int>(i);
+				break;
+			}
+		}
+
+		auto resetItemLabelButtons = [&]()
+		{
+			for (int slot = 0; slot < State::VISIBLE_ITEM_SLOTS; ++slot)
+			{
+				if (registry.isEntityValid(state.itemLabels[slot]) &&
+					registry.hasComponent<TextButton>(state.itemLabels[slot]))
 				{
-					s_categories[state.selectedCategory].selectedItem = state.selectedItem;
-					state.selectedCategory = clickedCat;
-					updateCategoryIconMaterials(registry, services);
-					int newItemsMax = static_cast<int>(s_categories[state.selectedCategory].items.size()) - 1;
-					state.selectedItem = std::clamp(s_categories[state.selectedCategory].selectedItem, 0, newItemsMax);
-					state.smoothItem = static_cast<float>(state.selectedItem);
-					state.categoryTitleTimer = (state.selectedItem != 0) ? 1.0f : 0.0f;
-					playNavigationSound(services, 1340.0f, 0.38f);
+					auto& txtBtn = registry.getComponent<TextButton>(state.itemLabels[slot]);
+					txtBtn.hovered = false;
+					txtBtn.state = ButtonState::Off;
 				}
 			}
-			// Check vertical item list click (both under and over the menu icon)
-			else if (mx >= focusX - 25.0f && mx <= focusX + 320.0f)
-			{
-				int clickedItem = -1;
-				if (my <= categoryY - 35.0f && my >= 150.0f)
-				{
-					// Clicked below the category icon
-					float offset = (focusItemY - my) / itemSpacingY;
-					clickedItem = static_cast<int>(std::round(state.smoothItem + offset));
-				}
-				else if (my >= categoryY + 35.0f && my <= screenH - 50.0f)
-				{
-					// Clicked above the category icon
-					float offset = -1.0f - (my - (categoryY + iconGapY)) / itemSpacingY;
-					clickedItem = static_cast<int>(std::round(state.smoothItem + offset));
-				}
+		};
 
-				if (clickedItem >= 0 && clickedItem <= curItemsMax)
+		if (clickedCat >= 0)
+		{
+			if (selectCategory(clickedCat))
+			{
+				resetItemLabelButtons();
+			}
+		}
+		else
+		{
+			for (int slot = 0; slot < State::VISIBLE_ITEM_SLOTS; ++slot)
+			{
+				if (registry.isEntityValid(state.itemLabels[slot]) &&
+					registry.hasComponent<TextButton>(state.itemLabels[slot]) &&
+					registry.getComponent<TextButton>(state.itemLabels[slot]).state == ButtonState::Down)
 				{
-					if (clickedItem == state.selectedItem)
+					const int clickedItem = preKeySelectedItem + (slot - 4);
+					if (clickedItem >= 0 && clickedItem <= curItemsMax)
 					{
-						confirm = true;
+						if (clickedItem == preKeySelectedItem)
+						{
+							confirm = true;
+						}
+						else
+						{
+							state.selectedItem = clickedItem;
+							s_categories[state.selectedCategory].selectedItem = clickedItem;
+							state.categoryTitleTimer = 0.0f;
+							playNavigationSound(services, 1120.0f, 0.32f);
+							resetItemLabelButtons();
+						}
 					}
-					else
-					{
-						state.selectedItem = clickedItem;
-						s_categories[state.selectedCategory].selectedItem = clickedItem;
-						state.categoryTitleTimer = 0.0f;
-						playNavigationSound(services, 1120.0f, 0.32f);
-					}
+					break;
 				}
 			}
 		}
@@ -914,8 +951,11 @@ namespace MenuSceneNamespace
 			float distToFocus = std::abs(catOffset);
 			float focusWeight = std::clamp(1.0f - distToFocus, 0.0f, 1.0f);
 
-			// Scale icon smoothly: 32px unfocused, 42px focused
-			float iconScale = 32.0f + 10.0f * focusWeight;
+			// Scale icon smoothly: 32px unfocused, 42px focused, +4px hover pulse
+			const bool catHovered = registry.isEntityValid(state.categoryIcons[i]) &&
+									registry.hasComponent<ShapeButton>(state.categoryIcons[i]) &&
+									registry.getComponent<ShapeButton>(state.categoryIcons[i]).hovered;
+			float iconScale = 32.0f + 10.0f * focusWeight + (catHovered ? 4.0f : 0.0f);
 
 			if (registry.isEntityValid(state.categoryIcons[i]))
 			{
@@ -945,12 +985,11 @@ namespace MenuSceneNamespace
 		if (registry.isEntityValid(state.categoryIndicator))
 		{
 			auto& ui = registry.getComponent<UIShape>(state.categoryIndicator);
-			ui.parameters[DefaultShapes::TriangleRotated::PosX] = focusX - 58.0f;
-			ui.parameters[DefaultShapes::TriangleRotated::PosY] = categoryY;
-			ui.parameters[DefaultShapes::TriangleRotated::Width] = 14.0f;
-			ui.parameters[DefaultShapes::TriangleRotated::Height] = 14.0f;
-			ui.parameters[DefaultShapes::TriangleRotated::Angle] =
-				1.5707963f; // 90 degrees, pointing right towards icon
+			ui.parameters[DefaultShapes::Triangle::PosX] = focusX - 58.0f;
+			ui.parameters[DefaultShapes::Triangle::PosY] = categoryY;
+			ui.parameters[DefaultShapes::Triangle::Width] = 14.0f;
+			ui.parameters[DefaultShapes::Triangle::Height] = 14.0f;
+			ui.parameters[DefaultShapes::Triangle::Angle] = 1.5707963f; // 90 degrees, pointing right towards icon
 			registry.setComponentDirty(ui);
 		}
 
@@ -974,6 +1013,8 @@ namespace MenuSceneNamespace
 
 		const float maxVisibleY = screenH - 50.0f; // Screen top bounds
 		const float minVisibleY = 150.0f;		   // Screen bottom bounds
+		const uint16_t uiWhiteId = services.materials2D().get("ui_white").id;
+		const uint16_t uiDimmedId = services.materials2D().get("ui_dimmed").id;
 
 		for (int slot = 0; slot < State::VISIBLE_ITEM_SLOTS; ++slot)
 		{
@@ -1025,8 +1066,20 @@ namespace MenuSceneNamespace
 
 					auto& tr = registry.getComponent<UITextRenderer>(state.itemLabels[slot]);
 					tr.text = items[itemIndex].title;
-					tr.material = (relIndex == 0) ? services.materials2D().get("ui_white").id
-												  : services.materials2D().get("ui_dimmed").id;
+					const uint16_t restMat = (relIndex == 0) ? uiWhiteId : uiDimmedId;
+					if (registry.hasComponent<TextButton>(state.itemLabels[slot]))
+					{
+						auto& txtBtn = registry.getComponent<TextButton>(state.itemLabels[slot]);
+						txtBtn.baseMaterial = restMat;
+						if (!txtBtn.hovered && txtBtn.state != ButtonState::Down && txtBtn.state != ButtonState::Hold)
+						{
+							tr.material = restMat;
+						}
+					}
+					else
+					{
+						tr.material = restMat;
+					}
 					registry.setComponentDirty(tr);
 				}
 			}
@@ -1043,6 +1096,13 @@ namespace MenuSceneNamespace
 					auto& tr = registry.getComponent<UITextRenderer>(state.itemLabels[slot]);
 					tr.text = "";
 					registry.setComponentDirty(tr);
+
+					if (registry.hasComponent<TextButton>(state.itemLabels[slot]))
+					{
+						auto& txtBtn = registry.getComponent<TextButton>(state.itemLabels[slot]);
+						txtBtn.hovered = false;
+						txtBtn.state = ButtonState::Off;
+					}
 				}
 			}
 		}

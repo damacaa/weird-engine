@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -12,11 +13,17 @@ namespace WeirdEngine
 	{
 	public:
 		static Expr evaluate(NodeGraph& graph);
+		static Expr evaluate(NodeGraph& graph, const Vec2Expr& samplePoint);
 		static std::string generateCppCode(const NodeGraph& graph);
 
 	private:
-		static NodeValue evaluateNode(NodeGraph& graph, int nodeId, std::unordered_set<int>& visited);
-		static std::string generateNodeCpp(const NodeGraph& graph, int nodeId, std::unordered_set<int>& visited,
+		static NodeValue evaluateNode(const NodeGraph& graph, int nodeId, int outputPinIdx,
+									  std::unordered_set<int>& activeNodes, std::unordered_map<int, NodeValue>& cache,
+									  const Vec2Expr* customPoint = nullptr);
+		static std::string generateNodeCpp(const NodeGraph& graph, int nodeId, int outputPinIdx,
+										   std::unordered_set<int>& activeNodes,
+										   std::unordered_map<int, std::string>& cache,
+										   const std::unordered_map<int, int>& pinUseCounts,
 										   std::vector<std::string>& lines);
 	};
 } // namespace WeirdEngine

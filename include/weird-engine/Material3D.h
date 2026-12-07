@@ -11,7 +11,8 @@ namespace WeirdEngine
 		None = 0,
 		Checkers = 1,
 		PerlinNoise = 2,
-		Waves = 3
+		Waves = 3,
+		Custom = 4
 	};
 
 	struct Material3D
@@ -26,6 +27,18 @@ namespace WeirdEngine
 		MaterialPattern pattern = MaterialPattern::None;
 		float patternScale = 1.0f;
 		float emission = 0.0f;
+
+		// Custom GLSL function body evaluated when pattern == MaterialPattern::Custom.
+		// Available: mat (color, secondaryColor, patternScale, metallic, roughness, emission),
+		// worldPos (vec3), normal (vec3), u_time, u_resolution, perlin3D(vec3).
+		// Must return a vec3 RGB color.
+		std::string customPatternCode = "";
+
+		void setCustomPattern(std::string glslCode)
+		{
+			pattern = MaterialPattern::Custom;
+			customPatternCode = std::move(glslCode);
+		}
 	};
 
 	struct Material3DHandle

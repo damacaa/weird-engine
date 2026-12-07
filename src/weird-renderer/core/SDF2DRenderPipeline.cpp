@@ -31,6 +31,17 @@ namespace WeirdEngine
 			return p;
 		}
 
+		// Hints TBDR GPUs (e.g. ARM Mali) not to load stale color attachment contents from DRAM
+		// before a fullscreen pass that overwrites every pixel.
+		static inline void invalidateColorAttachment0()
+		{
+			if (glInvalidateFramebuffer)
+			{
+				static constexpr GLenum kColor0 = GL_COLOR_ATTACHMENT0;
+				glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &kColor0);
+			}
+		}
+
 		int SDF2DRenderPipeline::largestPowerOfTwoBelow(int n)
 		{
 			return ::WeirdEngine::WeirdRenderer::largestPowerOfTwoBelow(n);
@@ -182,11 +193,12 @@ namespace WeirdEngine
 			m_colorRender.bindColorTextureToFrameBuffer(m_colorTexture);
 
 			m_postProcessTextureFront =
-				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Data);
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
 			m_postProcessRenderFront = RenderTarget(false);
 			m_postProcessRenderFront.bindColorTextureToFrameBuffer(m_postProcessTextureFront);
 
-			m_postProcessTextureBack = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Data);
+			m_postProcessTextureBack =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
 			m_postProcessRenderBack = RenderTarget(false);
 			m_postProcessRenderBack.bindColorTextureToFrameBuffer(m_postProcessTextureBack);
 
@@ -327,10 +339,11 @@ namespace WeirdEngine
 			m_colorRender.bindColorTextureToFrameBuffer(m_colorTexture);
 
 			m_postProcessTextureFront =
-				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Data);
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
 			m_postProcessRenderFront.bindColorTextureToFrameBuffer(m_postProcessTextureFront);
 
-			m_postProcessTextureBack = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Data);
+			m_postProcessTextureBack =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
 			m_postProcessRenderBack.bindColorTextureToFrameBuffer(m_postProcessTextureBack);
 
 			m_backgroundTextureFront =
@@ -343,9 +356,12 @@ namespace WeirdEngine
 				Texture(m_config.renderWidth, m_config.renderHeight,
 						m_config.renderScale <= 0.5f ? Texture::TextureType::RetroColor : Texture::TextureType::Data);
 			m_litSceneRender.bindColorTextureToFrameBuffer(m_litSceneTexture);
+
+			m_resetCameraReprojection = true;
 		}
 
-		Texture& SDF2DRenderPipeline::render(vec4* shapeData, uint32_t dataSize, uint32_t shapeCount,
+		Texture& SDF2DRenderPipeline::render(const vec4* dotData, uint32_t dotCount, const vec4* shapeData,
+											 const Shape2DAABB* shapeBounds, uint32_t shapeCount,
 											 const std::vector<Light2D>& lights, const Material2D* materials,
 											 const Camera& camera, double time, double delta,
 											 const BackgroundParams& bgParams, Texture* backgroundTexture)
@@ -353,11 +369,11 @@ namespace WeirdEngine
 			// PROFILE_SCOPE(m_config.isUI ? "SDF2DRenderPipeline (UI)" : "SDF2DRenderPipeline (World)");
 
 			// Execute all pipeline stages
-			renderDistanceField(shapeData, dataSize, shapeCount, camera, time, delta);
+			renderDistanceField(dotData, dotCount, shapeData, shapeBounds, shapeCount, camera, time, delta);
 
-			if (m_config.enableShadows)
+			if (m_config.enableShadows && m_config.enableLongShadows)
 			{
-				applyJumpFloodCorrection(); // Produces the flood texture consumed by lighting for shadows/AO
+				applyJumpFloodCorrection(camera); // Produces the flood texture consumed by lighting for long shadows/AO
 			}
 
 			upscaleDistance();
@@ -402,8 +418,7 @@ namespace WeirdEngine
 			return m_litSceneTexture;
 		}
 
-		SDF2DRenderPipeline::GridInfo SDF2DRenderPipeline::buildAccelerationGrid(vec4* shapeData, uint32_t dataSize,
-																				 uint32_t shapeCount,
+		SDF2DRenderPipeline::GridInfo SDF2DRenderPipeline::buildAccelerationGrid(const vec4* dotData, uint32_t dotCount,
 																				 const Camera& camera)
 		{
 			// Build acceleration grid using CPU padding spatial partitioning.
@@ -412,15 +427,13 @@ namespace WeirdEngine
 			//   zoom  = -view[3].z   (positive distance from origin)
 			//   camXY = view[3].xy   (camera translation in world space)
 			// If the camera representation changes, update the frustum derivation below accordingly.
-			constexpr int indexTexWidth = 1024;
+			constexpr int indexTexWidth = 64;
 
-			int objectCount = static_cast<int>(dataSize) - (2 * static_cast<int>(shapeCount));
-
-			float objectRadius = m_config.isUI ? 5.0f : 1.0f;
-			float cellPad = m_config.ballK + objectRadius;
+			int objectCount = static_cast<int>(dotCount);
 
 			// Derive the visible world-space rectangle from the camera matrix
 			float zoom = -camera.view[3].z;
+			float absZoom = std::abs(zoom);
 			float camX = camera.view[3].x;
 			float camY = camera.view[3].y;
 			float aspectRatio = static_cast<float>(m_distanceSampleWidth) / static_cast<float>(m_distanceSampleHeight);
@@ -451,15 +464,61 @@ namespace WeirdEngine
 			if (viewMinY > viewMaxY)
 				std::swap(viewMinY, viewMaxY);
 
+			// Compute world-space texel, AA smoothing, AO, and zoom distance bonus bounds so grid
+			// cell boundaries never clip dots and the distance field saturates C2-smoothly before cell edges.
+			float worldTexelX = (viewMaxX - viewMinX) / static_cast<float>(std::max(1u, m_distanceSampleWidth));
+			float worldTexelY = (viewMaxY - viewMinY) / static_cast<float>(std::max(1u, m_distanceSampleHeight));
+			float worldTexel = std::max(worldTexelX, worldTexelY);
+
+			float distanceBonus = 0.0f;
+			float worldSmoothing = 0.0f;
+			if (!m_config.isUI)
+			{
+				if (m_distanceSampleHeight > 0)
+				{
+					distanceBonus =
+						std::min(0.00002f * zoom * zoom, 1.0f * absZoom / static_cast<float>(m_distanceSampleHeight));
+				}
+				if (m_config.renderHeight > 0)
+				{
+					float maxSmoothingNorm = 2.0f * (1.0f + overscan) / static_cast<float>(m_config.renderHeight);
+					float aoWorld = (!m_config.enableShadows || !m_config.enableLongShadows)
+										? (absZoom * m_config.ambienOcclusionRadius * 0.001f)
+										: 0.0f;
+					worldSmoothing = std::max(maxSmoothingNorm * 2.0f * absZoom * aspectRatio, aoWorld);
+				}
+			}
+
+			float dotRadius = m_config.isUI ? 5.0f : 0.5f;
+			float safetyMargin = m_config.isUI ? 1.0f : 0.5f;
+			float fadeStart = 0.0f;
+			float fadeReach = 0.0f;
+			if (m_config.isUI)
+			{
+				fadeStart = std::min(6.0f, std::max(2.0f, worldTexel * 2.0f + safetyMargin));
+				fadeReach = 10.0f;
+			}
+			else
+			{
+				fadeStart = worldSmoothing + 2.0f * worldTexel + safetyMargin;
+				float minSpan = std::max(1.5f, 4.0f * worldTexel);
+				fadeReach = std::max({2.5f, fadeStart + 0.5f * minSpan, 0.06f * absZoom});
+			}
+			// Integral of 1 - smoothstep(0, 1, t) reaches plateau at t = 1 with height 0.5 * fadeSpan.
+			float fadeSpan = 2.0f * (fadeReach - fadeStart);
+			float smoothReach = std::max(0.0f, m_config.ballK);
+			float cellPad = dotRadius + fadeStart + fadeSpan + distanceBonus + smoothReach + safetyMargin;
+
 			// Expand frustum by cellPad so circles that straddle the view edge are included
 			float minX = viewMinX - cellPad;
 			float minY = viewMinY - cellPad;
 			float maxX = viewMaxX + cellPad;
 			float maxY = viewMaxY + cellPad;
 
-			// Cell size is the object diameter so a circle fits in ~1 cell (2x2 worst-case).
-			// ballK only affects the insertion radius, not the cell size.
-			float idealCellSize = 2.0f * objectRadius;
+			// Base cell size keeps a dot in ~2x2 cells at close zoom while scaling with world texel
+			// size and cellPad when zoomed far out so header memory and per-dot cell counts stay bounded.
+			float baseCellSize = m_config.isUI ? 10.0f : 2.0f;
+			float idealCellSize = std::max({baseCellSize, worldTexel, cellPad * 0.5f});
 			if (idealCellSize < 0.5f)
 				idealCellSize = 0.5f;
 			int gridCols = static_cast<int>(std::ceil((maxX - minX) / idealCellSize));
@@ -489,12 +548,12 @@ namespace WeirdEngine
 			int visibleObjects = 0;
 			for (int i = 0; i < objectCount; ++i)
 			{
-				float cx = shapeData[i].x;
-				float cy = shapeData[i].y;
-				int minCellX = static_cast<int>((cx - cellPad - minX) / stepX);
-				int minCellY = static_cast<int>((cy - cellPad - minY) / stepY);
-				int maxCellX = static_cast<int>((cx + cellPad - minX) / stepX);
-				int maxCellY = static_cast<int>((cy + cellPad - minY) / stepY);
+				float cx = dotData[i].x;
+				float cy = dotData[i].y;
+				int minCellX = static_cast<int>(std::floor((cx - cellPad - minX) / stepX));
+				int minCellY = static_cast<int>(std::floor((cy - cellPad - minY) / stepY));
+				int maxCellX = static_cast<int>(std::floor((cx + cellPad - minX) / stepX));
+				int maxCellY = static_cast<int>(std::floor((cy + cellPad - minY) / stepY));
 
 				// Cull objects entirely outside the frustum-aligned grid
 				if (maxCellX < 0 || maxCellY < 0 || minCellX >= gridCols || minCellY >= gridRows)
@@ -525,8 +584,8 @@ namespace WeirdEngine
 				totalIndices += m_gridCellCounts[i];
 			}
 
-			// Pre-allocate index buffer at final padded size to avoid realloc during fill
-			int indexTexHeight = std::max(1, (totalIndices + indexTexWidth - 1) / indexTexWidth);
+			// Keep height >= 2 so Mali Bifrost drivers never hit degenerate 1-row 2D texture paths.
+			int indexTexHeight = std::max(2, (totalIndices + indexTexWidth - 1) / indexTexWidth);
 			int paddedSize = indexTexWidth * indexTexHeight;
 
 			m_gridHeader.resize(numCells);
@@ -558,26 +617,365 @@ namespace WeirdEngine
 				writePos += m_gridCellCounts[i];
 			}
 
-			return {minX, minY, stepX, stepY, gridCols, gridRows, indexTexWidth, indexTexHeight};
+			return {minX,	  minY,		stepX,		   stepY,		   fadeStart,	  fadeSpan,
+					gridCols, gridRows, indexTexWidth, indexTexHeight, visibleObjects};
 		}
 
-		void SDF2DRenderPipeline::renderDistanceField(vec4* shapeData, uint32_t dataSize, uint32_t shapeCount,
+		SDF2DRenderPipeline::ShapeTileGridInfo SDF2DRenderPipeline::buildShapeTileGrid(const Shape2DAABB* shapeBounds,
+																					   uint32_t shapeCount,
+																					   const Camera& camera)
+		{
+			constexpr int TILE_SIZE = 16;
+			constexpr int INDEX_TEX_WIDTH = 64;
+			constexpr float kNegInf = -std::numeric_limits<float>::infinity();
+			constexpr float kPosInf = std::numeric_limits<float>::infinity();
+
+			const int sampleW = static_cast<int>(std::max(1u, m_distanceSampleWidth));
+			const int sampleH = static_cast<int>(std::max(1u, m_distanceSampleHeight));
+			const int tileCols = std::max(1, (sampleW + TILE_SIZE - 1) / TILE_SIZE);
+			const int tileRows = std::max(1, (sampleH + TILE_SIZE - 1) / TILE_SIZE);
+			const int numTiles = tileCols * tileRows;
+
+			// Derive visible world rectangle matching sdf_shapes.frag coordinate mapping
+			const float zoom = -camera.view[3].z;
+			const float absZoom = std::abs(zoom);
+			const float camX = camera.view[3].x;
+			const float camY = camera.view[3].y;
+			const float aspectRatio = static_cast<float>(sampleW) / static_cast<float>(sampleH);
+			const float overscan = std::clamp(m_config.distanceOverscan, 0.0f, 0.5f);
+
+			float uvX0, uvY0, uvX1, uvY1;
+			if (m_config.isUI)
+			{
+				uvX0 = 0.0f;
+				uvY0 = 0.0f;
+				uvX1 = aspectRatio;
+				uvY1 = 1.0f;
+			}
+			else
+			{
+				uvX0 = (-1.0f - overscan) * aspectRatio;
+				uvY0 = (-1.0f - overscan);
+				uvX1 = (1.0f + overscan) * aspectRatio;
+				uvY1 = (1.0f + overscan);
+			}
+
+			const float worldX0 = zoom * uvX0 - camX;
+			const float worldY0 = zoom * uvY0 - camY;
+			const float worldX1 = zoom * uvX1 - camX;
+			const float worldY1 = zoom * uvY1 - camY;
+			const float worldPerPxX = (worldX1 - worldX0) / static_cast<float>(sampleW);
+			const float worldPerPxY = (worldY1 - worldY0) / static_cast<float>(sampleH);
+			const float worldTexel = std::max(std::abs(worldPerPxX), std::abs(worldPerPxY));
+
+			// Compute C2 saturation range & conservative exterior padding so tile boundaries are invisible
+			float worldSmoothing = 0.0f;
+			if (!m_config.isUI && m_config.renderHeight > 0)
+			{
+				const float maxSmoothingNorm = 2.0f * (1.0f + overscan) / static_cast<float>(m_config.renderHeight);
+				const float aoWorld = (!m_config.enableShadows || !m_config.enableLongShadows)
+										  ? (absZoom * m_config.ambienOcclusionRadius * 0.001f)
+										  : 0.0f;
+				worldSmoothing = std::max(maxSmoothingNorm * 2.0f * absZoom * aspectRatio, aoWorld);
+			}
+
+			float fadeStart = 0.0f;
+			float fadeReach = 10.0f;
+			if (m_config.isUI)
+			{
+				fadeStart = std::min(6.0f, std::max(2.0f, worldTexel * 2.0f + 1.0f));
+				fadeReach = 10.0f;
+			}
+			else
+			{
+				fadeStart = worldSmoothing + 2.0f * worldTexel + 0.5f;
+				const float minSpan = std::max(1.5f, 4.0f * worldTexel);
+				fadeReach = std::max({2.5f, fadeStart + 0.5f * minSpan, 0.06f * absZoom});
+			}
+			const float fadeSpan = 2.0f * (fadeReach - fadeStart);
+			const float basePad = fadeStart + fadeSpan + worldTexel + 0.5f;
+
+			// Clamp shapeCount to uint16_t index capacity
+			const uint32_t count = std::min<uint32_t>(shapeCount, 65535u);
+
+			m_shapePaddedMin.resize(count);
+			m_shapePaddedMax.resize(count);
+			m_shapeTileObjBounds.resize(count);
+			m_shapeTileCounts.assign(numTiles, 0u);
+
+			// 1. Compute global smooth radius from GLOBAL_LAYER (if present at tail of sorted shape list)
+			float globalMaxSmooth = 0.0f;
+			uint32_t globalStart = count;
+			if (shapeBounds)
+			{
+				for (uint32_t i = count; i > 0; --i)
+				{
+					const Shape2DAABB& b = shapeBounds[i - 1];
+					if (b.layer != Shape::GLOBAL_LAYER)
+					{
+						break;
+					}
+					globalStart = i - 1;
+					if (b.combination == CombinationType::SmoothAddition ||
+						b.combination == CombinationType::SmoothSubtraction)
+					{
+						globalMaxSmooth = std::max(globalMaxSmooth, std::max(b.smoothFactor, 0.0f));
+					}
+				}
+			}
+
+			auto expandAxisMin = [](float v, float pad) -> float { return std::isfinite(v) ? (v - pad) : v; };
+			auto expandAxisMax = [](float v, float pad) -> float { return std::isfinite(v) ? (v + pad) : v; };
+
+			// 2. Per-layer padding + backward Intersection AABB clamping (preserves exact CSG semantics!)
+			vec2 globalClipMin(kNegInf, kNegInf);
+			vec2 globalClipMax(kPosInf, kPosInf);
+			bool hasGlobalClip = false;
+
+			if (shapeBounds)
+			{
+				uint32_t lStart = 0;
+				while (lStart < count)
+				{
+					const uint16_t layerId = shapeBounds[lStart].layer;
+					uint32_t lEnd = lStart + 1;
+					float layerMaxSmooth = 0.0f;
+					while (lEnd < count && shapeBounds[lEnd].layer == layerId)
+					{
+						++lEnd;
+					}
+
+					for (uint32_t i = lStart; i < lEnd; ++i)
+					{
+						const auto comb = shapeBounds[i].combination;
+						if (comb == CombinationType::SmoothAddition || comb == CombinationType::SmoothSubtraction)
+						{
+							layerMaxSmooth = std::max(layerMaxSmooth, std::max(shapeBounds[i].smoothFactor, 0.0f));
+						}
+					}
+
+					const float layerPad = basePad + layerMaxSmooth + globalMaxSmooth;
+					for (uint32_t i = lStart; i < lEnd; ++i)
+					{
+						m_shapePaddedMin[i] = vec2(expandAxisMin(shapeBounds[i].min.x, layerPad),
+												   expandAxisMin(shapeBounds[i].min.y, layerPad));
+						m_shapePaddedMax[i] = vec2(expandAxisMax(shapeBounds[i].max.x, layerPad),
+												   expandAxisMax(shapeBounds[i].max.y, layerPad));
+					}
+
+					// Backward pass: an Intersection clamps all preceding shapes in the same layer
+					vec2 clipMin(kNegInf, kNegInf);
+					vec2 clipMax(kPosInf, kPosInf);
+					bool hasClip = false;
+					for (uint32_t i = lEnd; i > lStart; --i)
+					{
+						const uint32_t idx = i - 1;
+						if (hasClip)
+						{
+							m_shapePaddedMin[idx] = glm::max(m_shapePaddedMin[idx], clipMin);
+							m_shapePaddedMax[idx] = glm::min(m_shapePaddedMax[idx], clipMax);
+						}
+						if (shapeBounds[idx].combination == CombinationType::Intersection)
+						{
+							clipMin = glm::max(clipMin, m_shapePaddedMin[idx]);
+							clipMax = glm::min(clipMax, m_shapePaddedMax[idx]);
+							hasClip = true;
+						}
+					}
+
+					if (layerId == Shape::GLOBAL_LAYER && hasClip)
+					{
+						globalClipMin = clipMin;
+						globalClipMax = clipMax;
+						hasGlobalClip = true;
+					}
+
+					lStart = lEnd;
+				}
+
+				if (hasGlobalClip)
+				{
+					for (uint32_t i = 0; i < globalStart; ++i)
+					{
+						m_shapePaddedMin[i] = glm::max(m_shapePaddedMin[i], globalClipMin);
+						m_shapePaddedMax[i] = glm::min(m_shapePaddedMax[i], globalClipMax);
+					}
+				}
+			}
+			else
+			{
+				for (uint32_t i = 0; i < count; ++i)
+				{
+					m_shapePaddedMin[i] = vec2(kNegInf, kNegInf);
+					m_shapePaddedMax[i] = vec2(kPosInf, kPosInf);
+				}
+			}
+
+			// 3. Project padded AABBs onto 16x16 screen tiles and tally counts
+			const float tileWorldW = worldPerPxX * static_cast<float>(TILE_SIZE);
+			const float tileWorldH = worldPerPxY * static_cast<float>(TILE_SIZE);
+			const bool validProjection = (tileWorldW > 1e-9f && tileWorldH > 1e-9f);
+
+			auto worldToTileClamped = [](float worldCoord, float origin, float tileSpan, int maxTile) -> int
+			{
+				if (std::isnan(worldCoord))
+					return 0;
+				if (std::isinf(worldCoord))
+					return worldCoord < 0.0f ? -1 : maxTile;
+				const float t = std::floor((worldCoord - origin) / tileSpan);
+				if (t < -1.0f)
+					return -1;
+				if (t > static_cast<float>(maxTile))
+					return maxTile;
+				return static_cast<int>(t);
+			};
+
+			int visibleShapes = 0;
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				const vec2& mn = m_shapePaddedMin[i];
+				const vec2& mx = m_shapePaddedMax[i];
+
+				if (mn.x > mx.x || mn.y > mx.y)
+				{
+					m_shapeTileObjBounds[i] = {-1, -1, -1, -1};
+					continue;
+				}
+
+				int minTX = 0;
+				int maxTX = tileCols - 1;
+				int minTY = 0;
+				int maxTY = tileRows - 1;
+
+				if (validProjection)
+				{
+					minTX = worldToTileClamped(mn.x, worldX0, tileWorldW, tileCols);
+					maxTX = worldToTileClamped(mx.x, worldX0, tileWorldW, tileCols);
+					minTY = worldToTileClamped(mn.y, worldY0, tileWorldH, tileRows);
+					maxTY = worldToTileClamped(mx.y, worldY0, tileWorldH, tileRows);
+
+					if (maxTX < 0 || maxTY < 0 || minTX >= tileCols || minTY >= tileRows)
+					{
+						m_shapeTileObjBounds[i] = {-1, -1, -1, -1};
+						continue;
+					}
+
+					minTX = std::max(0, minTX);
+					minTY = std::max(0, minTY);
+					maxTX = std::min(tileCols - 1, maxTX);
+					maxTY = std::min(tileRows - 1, maxTY);
+				}
+
+				m_shapeTileObjBounds[i] = {minTX, minTY, maxTX, maxTY};
+				++visibleShapes;
+
+				for (int ty = minTY; ty <= maxTY; ++ty)
+				{
+					const int rowBase = ty * tileCols;
+					for (int tx = minTX; tx <= maxTX; ++tx)
+					{
+						m_shapeTileCounts[rowBase + tx]++;
+					}
+				}
+			}
+
+			// 4. Prefix sum offsets & fill compact uint16_t tile index table (preserves sorted layer/CSG order)
+			m_shapeTileOffsets.resize(numTiles);
+			m_shapeTileHeader.resize(static_cast<size_t>(numTiles) * 2);
+			uint32_t totalIndices = 0;
+			for (int t = 0; t < numTiles; ++t)
+			{
+				const uint32_t c = m_shapeTileCounts[t];
+				m_shapeTileOffsets[t] = totalIndices;
+				m_shapeTileHeader[static_cast<size_t>(t) * 2] = totalIndices;
+				m_shapeTileHeader[static_cast<size_t>(t) * 2 + 1] = c;
+				totalIndices += c;
+			}
+
+			const int indexTexHeight =
+				std::max(2, static_cast<int>((totalIndices + INDEX_TEX_WIDTH - 1) / INDEX_TEX_WIDTH));
+			const size_t paddedIndices = static_cast<size_t>(INDEX_TEX_WIDTH) * static_cast<size_t>(indexTexHeight);
+			m_shapeTileIndices.assign(paddedIndices, 0u);
+
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				const ObjBounds& b = m_shapeTileObjBounds[i];
+				if (b.minX < 0)
+					continue;
+				const uint16_t shapeIdx16 = static_cast<uint16_t>(i);
+				for (int ty = b.minY; ty <= b.maxY; ++ty)
+				{
+					const int rowBase = ty * tileCols;
+					for (int tx = b.minX; tx <= b.maxX; ++tx)
+					{
+						m_shapeTileIndices[m_shapeTileOffsets[rowBase + tx]++] = shapeIdx16;
+					}
+				}
+			}
+
+			return {tileCols, tileRows, INDEX_TEX_WIDTH, indexTexHeight, visibleShapes, fadeStart, fadeSpan, fadeReach};
+		}
+
+		void SDF2DRenderPipeline::renderDistanceField(const vec4* dotData, uint32_t dotCount, const vec4* shapeData,
+													  const Shape2DAABB* shapeBounds, uint32_t shapeCount,
 													  const Camera& camera, double time, double delta)
 		{
 			PROFILE_SCOPE(m_config.isUI ? "renderDistanceField (UI)" : "renderDistanceField (World)");
 
-			// Upload shape data buffer used by both passes
-			m_shapeDataBuffer.uploadData<vec4>(shapeData, dataSize);
+			// Build and upload all CPU acceleration buffers BEFORE binding FBOs so no texture upload
+			// occurs while Pass 1's framebuffer is open/unflushed (avoids Mali TBDR driver stalls).
+			ShapeTileGridInfo tileGrid{};
+			const bool hasShapesToDraw = (shapeCount > 0 || m_config.debugShapeTiles);
+			bool drawShapesPass = false;
+			if (hasShapesToDraw)
+			{
+				tileGrid = buildShapeTileGrid(shapeBounds, shapeCount, camera);
+				drawShapesPass = (tileGrid.visibleShapes > 0 || m_config.debugShapeTiles);
+				if (drawShapesPass)
+				{
+					// Each 2D shape instance occupies 3 vec4 slots: meta, p0, p1
+					if (shapeCount > 0)
+					{
+						m_shapeDataBuffer.uploadData<vec4>(shapeData, static_cast<size_t>(shapeCount) * 3);
+					}
+					m_shapeTileHeaderBuffer.uploadRG32UI(m_shapeTileHeader.data(), tileGrid.tileCols,
+														 tileGrid.tileRows);
+					m_shapeTileIndicesBuffer.uploadR16UI(m_shapeTileIndices.data(), tileGrid.indexTexWidth,
+														 tileGrid.indexTexHeight);
+				}
+			}
+
+			const bool needGrid = (dotCount > 0) || m_config.debugGrid;
+			GridInfo grid{};
+			if (needGrid)
+			{
+				grid = buildAccelerationGrid(dotData, dotCount, camera);
+				if (dotCount > 0)
+				{
+					m_dotDataBuffer.uploadData<vec4>(dotData, dotCount);
+				}
+				m_gridHeaderBuffer.uploadData2D<glm::vec4>(m_gridHeader.data(), grid.gridCols, grid.gridRows);
+				m_gridIndicesBuffer.uploadData2D<glm::vec4>(m_gridIndices.data(), grid.indexTexWidth,
+															grid.indexTexHeight);
+			}
 
 			// -----------------------------------------------------------------
-			// Pass 1: Render Shape Distance Field
+			// Pass 1: Render Shape Distance Field (16x16 screen-space tile grid)
 			// -----------------------------------------------------------------
 			{
+				PROFILE_SCOPE(m_config.isUI ? "renderDistanceField Shapes (UI)" : "renderDistanceField Shapes (World)");
 				m_shapeRender.bind();
+				invalidateColorAttachment0();
 
-				if (shapeCount == 0)
+				if (!hasShapesToDraw)
 				{
-					glClearColor(100000.0f, 0.0f, 0.0f, 1.0f);
+					// Stay within GL_RGBA16F finite range (max 65504.0) to avoid +Inf during linear sampling
+					glClearColor(50000.0f, 0.0f, 0.0f, 1.0f);
+					glClear(GL_COLOR_BUFFER_BIT);
+				}
+				else if (!drawShapesPass)
+				{
+					glClearColor(std::min(tileGrid.fadeReach, 50000.0f), 0.0f, 0.0f, 1.0f);
 					glClear(GL_COLOR_BUFFER_BIT);
 				}
 				else
@@ -588,29 +986,43 @@ namespace WeirdEngine
 					m_shapeShader.setUniform("u_overscan", std::clamp(m_config.distanceOverscan, 0.0f, 0.5f));
 					m_shapeShader.setUniform("u_time", static_cast<float>(time));
 					m_shapeShader.setUniform("u_audioVolume", WeirdAudio::AudioEngine::getInstance().getAudioVolume());
-					m_shapeShader.setUniform("u_loadedObjects", static_cast<int>(dataSize));
 					m_shapeShader.setUniform("u_shapeCount", static_cast<int>(shapeCount));
+					m_shapeShader.setUniform("u_shapeTileCols", tileGrid.tileCols);
+					m_shapeShader.setUniform("u_shapeTileRows", tileGrid.tileRows);
+					m_shapeShader.setUniform("u_shapeFadeRange", glm::vec2(tileGrid.fadeStart, tileGrid.fadeSpan));
+					m_shapeShader.setUniform("u_shapeFadeReach", tileGrid.fadeReach);
 
+					// Keep Pass 1 usampler2D textures on dedicated units 5 & 6 (never aliased with Pass 2 sampler2D).
 					m_shapeShader.setUniform("t_shapeBuffer", 0);
 					m_shapeDataBuffer.bind(0);
+					m_shapeShader.setUniform("t_shapeTileHeader", 5);
+					m_shapeTileHeaderBuffer.bind(5);
+					m_shapeShader.setUniform("t_shapeTileIndices", 6);
+					m_shapeTileIndicesBuffer.bind(6);
 
 					m_renderPlane.draw(m_shapeShader);
 				}
+#ifdef WEIRD_USE_FBDEV_EGL
+				// Workaround for ARM Mali-G31 Bifrost (r20p0 fbdev EGL): chaining Pass 1 (sdf_shapes.frag reading
+				// GL_RG32UI/GL_R16UI usampler2D tile buffers and writing m_shapeTexture) directly into Pass 2
+				// (sdf_dots.frag sampling m_shapeTexture + dot buffers) without a hard barrier triggers a ~300 ms/frame
+				// driver stall. Moving buffer uploads upfront and calling glFlush() do not clear it; glFinish() drops
+				// renderDistanceField (UI) from ~300 ms down to ~8 ms.
+				glFinish();
+#endif
+				Profiler::get().gpuSync();
 			}
 
 			// -----------------------------------------------------------------
 			// Pass 2: Render Dots Distance Field & Composite (Motion Blur)
 			// -----------------------------------------------------------------
 			{
+				PROFILE_SCOPE(m_config.isUI ? "renderDistanceField Dots (UI)" : "renderDistanceField Dots (World)");
 				int previousDistanceIndex = m_distanceTextureDoubleBufferIdx;
 				m_distanceTextureDoubleBufferIdx = (m_distanceTextureDoubleBufferIdx + 1) % 2;
 
-				GridInfo grid = buildAccelerationGrid(shapeData, dataSize, shapeCount, camera);
-				m_gridHeaderBuffer.uploadData2D<glm::vec4>(m_gridHeader.data(), grid.gridCols, grid.gridRows);
-				m_gridIndicesBuffer.uploadData2D<glm::vec4>(m_gridIndices.data(), grid.indexTexWidth,
-															grid.indexTexHeight);
-
 				m_distanceTextureDoubleBuffer[m_distanceTextureDoubleBufferIdx]->bind();
+				invalidateColorAttachment0();
 				m_distanceShader.use();
 
 				// Set uniforms
@@ -650,49 +1062,91 @@ namespace WeirdEngine
 				m_distanceShader.setUniform("t_shapeDistanceTexture", 1);
 				m_shapeTexture.bind(1);
 
-				// Slot 2: Shape data buffer (for dot positions & materials)
-				m_distanceShader.setUniform("u_loadedObjects", static_cast<int>(dataSize));
-				m_distanceShader.setUniform("t_shapeBuffer", 2);
-				m_shapeDataBuffer.bind(2);
+				// Slot 2: Dot data buffer (positions & materials)
+				m_distanceShader.setUniform("u_dotCount", static_cast<int>(dotCount));
+				if (needGrid)
+				{
+					m_distanceShader.setUniform("t_dotBuffer", 2);
+					m_dotDataBuffer.bind(2);
 
-				// Slot 3 & 4: Acceleration grid
-				m_distanceShader.setUniform("u_gridBoundsMin", glm::vec2(grid.minX, grid.minY));
-				m_distanceShader.setUniform("u_gridStep", glm::vec2(grid.stepX, grid.stepY));
-				m_distanceShader.setUniform("u_gridCols", grid.gridCols);
-				m_distanceShader.setUniform("u_gridRows", grid.gridRows);
+					// Slot 3 & 4: Acceleration grid
+					m_distanceShader.setUniform("u_gridBoundsMin", glm::vec2(grid.minX, grid.minY));
+					m_distanceShader.setUniform("u_gridStep", glm::vec2(grid.stepX, grid.stepY));
+					m_distanceShader.setUniform("u_dotFadeRange", glm::vec2(grid.fadeStart, grid.fadeSpan));
+					m_distanceShader.setUniform("u_gridCols", grid.gridCols);
+					m_distanceShader.setUniform("u_gridRows", grid.gridRows);
 
-				m_distanceShader.setUniform("t_gridHeader", 3);
-				m_gridHeaderBuffer.bind(3);
-				m_distanceShader.setUniform("t_gridIndices", 4);
-				m_gridIndicesBuffer.bind(4);
+					m_distanceShader.setUniform("t_gridHeader", 3);
+					m_gridHeaderBuffer.bind(3);
+					m_distanceShader.setUniform("t_gridIndices", 4);
+					m_gridIndicesBuffer.bind(4);
+				}
 
 				m_renderPlane.draw(m_distanceShader);
 				Profiler::get().gpuSync();
+
+#ifdef WEIRD_TEST_HOOKS
+				if (Profiler::get().isRecordingReport())
+				{
+					static bool s_loggedWorld = false;
+					static bool s_loggedUI = false;
+					bool& logged = m_config.isUI ? s_loggedUI : s_loggedWorld;
+					if (!logged)
+					{
+						logged = true;
+						std::cout << "[SDF2D Stats " << (m_config.isUI ? "UI" : "World")
+								  << "] sampleRes=" << m_distanceSampleWidth << "x" << m_distanceSampleHeight
+								  << " shapeCount=" << shapeCount << " visibleShapes=" << tileGrid.visibleShapes
+								  << " shapeTiles=" << tileGrid.tileCols << "x" << tileGrid.tileRows
+								  << " shapeIdxH=" << tileGrid.indexTexHeight << " dotCount=" << dotCount
+								  << " visDots=" << grid.visibleObjects << " dotGrid=" << grid.gridCols << "x"
+								  << grid.gridRows << " dotIdxH=" << grid.indexTexHeight << " ballK=" << m_config.ballK
+								  << std::endl;
+					}
+				}
+#endif
 			}
 		}
 
-		void SDF2DRenderPipeline::applyJumpFloodCorrection()
+		void SDF2DRenderPipeline::applyJumpFloodCorrection(const Camera& camera)
 		{
 			PROFILE_SCOPE(m_config.isUI ? "applyJumpFloodCorrection (UI)" : "applyJumpFloodCorrection (World)");
 
-			float maxDim =
-				std::max(static_cast<float>(m_distanceSampleWidth), static_cast<float>(m_distanceSampleHeight));
+			const float sampleW = static_cast<float>(std::max(1u, m_distanceSampleWidth));
+			const float sampleH = static_cast<float>(std::max(1u, m_distanceSampleHeight));
+			const float maxDim = std::max(sampleW, sampleH);
 			int startJump = largestPowerOfTwoBelow(static_cast<int>(maxDim));
 
-			// Regular shadows only march up to SHADOW_WORLD_DISTANCE / zoom in UV space, far below the screen
-			// diagonal, so jumps larger than that can never contribute to a visible shadow. Long shadows use the
-			// full screen extent (FAR), so they keep the uncapped start jump.
-			if (!m_config.enableLongShadows)
-				startJump = std::min(startJump, 256);
+			// Regular shadows only march up to SHADOW_WORLD_DISTANCE / zoom in UV space (0.4 / zoom) and AO
+			// saturates within ambienOcclusionRadius * 0.001, so cap startJump to the actual reach needed.
+			// Long shadows and lighting-distance debug views keep the full-screen startJump.
+			if (!m_config.enableLongShadows && !m_config.debugLightingDistanceField)
+			{
+				constexpr float SHADOW_WORLD_DISTANCE = 0.4f;
+				const float absZoom = std::max(std::abs(camera.view[3].z), 1e-4f);
+				const float overscan = std::clamp(m_config.distanceOverscan, 0.0f, 0.5f);
+				const float shadowFarUV = std::min(1.4f, SHADOW_WORLD_DISTANCE / absZoom);
+				const float shadowTexels = shadowFarUV * sampleW;
+				const float aoTexels = (m_config.ambienOcclusionRadius * 0.001f / (1.0f + overscan)) * sampleH;
+				const float neededReach = std::ceil(std::max(shadowTexels, aoTexels)) + 4.0f;
+
+				// Jump sequence S, S/2, ..., 1 + JFA+1 covers Chebyshev radius 2*S texels.
+				int targetJump = 4;
+				while (targetJump * 2 < static_cast<int>(neededReach) && targetJump < startJump)
+				{
+					targetJump *= 2;
+				}
+				startJump = std::min(startJump, targetJump);
+			}
 
 			bool pingpong = true;
 
 			// Initialize
 			m_jumpFloodInitRender.bind();
+			invalidateColorAttachment0();
 			m_jumpFloodInitShader.use();
 
-			m_jumpFloodInitShader.setUniform("u_texelSize",
-											 glm::vec2(1.0f / m_distanceSampleWidth, 1.0f / m_distanceSampleHeight));
+			m_jumpFloodInitShader.setUniform("u_texelSize", glm::vec2(1.0f / sampleW, 1.0f / sampleH));
 			m_jumpFloodInitShader.setUniform("u_overscan", std::clamp(m_config.distanceOverscan, 0.0f, 0.5f));
 			m_jumpFloodInitShader.setUniform("t_distanceTexture", 0);
 			m_distanceTextureDoubleBuffer[m_distanceTextureDoubleBufferIdx]->getColorAttachment()->bind(0);
@@ -702,8 +1156,7 @@ namespace WeirdEngine
 			// Jump flood passes
 			m_jumpFloodStepShader.use();
 			m_jumpFloodStepShader.setUniform("t_prevSeeds", 0);
-			m_jumpFloodStepShader.setUniform("u_texelSize",
-											 glm::vec2(1.0f / m_distanceSampleWidth, 1.0f / m_distanceSampleHeight));
+			m_jumpFloodStepShader.setUniform("u_aspectScale", sampleH / sampleW);
 			m_jumpFloodStepShader.setUniform("u_resolution", glm::ivec2(m_distanceSampleWidth, m_distanceSampleHeight));
 
 			int jump = startJump;
@@ -712,6 +1165,7 @@ namespace WeirdEngine
 			while (jump >= 1)
 			{
 				m_jumpFloodDoubleBuffer[pingpong]->bind();
+				invalidateColorAttachment0();
 
 				m_jumpFloodStepShader.setUniform("u_jump", jump);
 
@@ -733,6 +1187,7 @@ namespace WeirdEngine
 
 			// JFA+1: one final jump=1 pass tightens the Voronoi assignment near boundaries
 			m_jumpFloodDoubleBuffer[pingpong]->bind();
+			invalidateColorAttachment0();
 			m_jumpFloodStepShader.setUniform("u_jump", 1);
 			m_jumpFloodDoubleBuffer[!pingpong]->getColorAttachment()->bind(0);
 			m_renderPlane.draw(m_jumpFloodStepShader);
@@ -748,6 +1203,7 @@ namespace WeirdEngine
 			PROFILE_SCOPE(m_config.isUI ? "upscaleDistance (UI)" : "upscaleDistance (World)");
 
 			m_distanceUpscaler.bind();
+			invalidateColorAttachment0();
 
 			m_distanceUpscalerShader.use();
 			m_distanceUpscalerShader.setUniform("u_originalResolution",
@@ -768,7 +1224,66 @@ namespace WeirdEngine
 		{
 			PROFILE_SCOPE(m_config.isUI ? "renderMaterialColors (UI)" : "renderMaterialColors (World)");
 
+			// Inject custom 2D material patterns if any changed
+			bool customPatternsDirty = false;
+			bool hasAnyCustomPattern = false;
+			for (int i = 0; i < 16; ++i)
+			{
+				const bool wasCustom = m_materialPatternsInitialized &&
+									   (m_lastMaterialPatterns[i] == Pattern2D::Custom) &&
+									   !m_lastMaterialCustomCodes[i].empty();
+				const bool isCustom =
+					(materials[i].pattern == Pattern2D::Custom) && !materials[i].customPatternCode.empty();
+				if (isCustom)
+				{
+					hasAnyCustomPattern = true;
+				}
+				if (wasCustom != isCustom ||
+					(isCustom && m_lastMaterialCustomCodes[i] != materials[i].customPatternCode))
+				{
+					customPatternsDirty = true;
+				}
+			}
+
+			if (!m_materialPatternsInitialized || customPatternsDirty)
+			{
+				m_materialPatternsInitialized = true;
+				for (int i = 0; i < 16; ++i)
+				{
+					m_lastMaterialPatterns[i] = materials[i].pattern;
+					m_lastMaterialCustomCodes[i] = materials[i].customPatternCode;
+				}
+
+				if (customPatternsDirty)
+				{
+					std::string injectedCode;
+					if (hasAnyCustomPattern)
+					{
+						injectedCode = "#define HAS_CUSTOM_PATTERNS\n";
+						std::string dispatch =
+							"vec4 evaluateCustomPattern(int materialId, Material2D mat, vec2 worldPos, float dist, "
+							"vec2 normal)\n{\n";
+						for (int i = 0; i < 16; ++i)
+						{
+							if (materials[i].pattern == Pattern2D::Custom && !materials[i].customPatternCode.empty())
+							{
+								std::string fnName = "evaluateCustomPattern_" + std::to_string(i);
+								injectedCode += "vec4 " + fnName +
+												"(Material2D mat, vec2 worldPos, float dist, vec2 normal)\n{\n" +
+												materials[i].customPatternCode + "\n}\n";
+								dispatch += "\tif (materialId == " + std::to_string(i) + ") return " + fnName +
+											"(mat, worldPos, dist, normal);\n";
+							}
+						}
+						dispatch += "\treturn mat.color;\n}\n";
+						injectedCode += dispatch;
+					}
+					m_materialColorShader.setFragmentIncludeCode(1, injectedCode);
+				}
+			}
+
 			m_colorRender.bind();
+			invalidateColorAttachment0();
 
 			m_materialColorShader.use();
 			m_materialColorShader.setUniform("u_camMatrix", camera.view);
@@ -799,6 +1314,11 @@ namespace WeirdEngine
 
 		void SDF2DRenderPipeline::blendMaterials(double time)
 		{
+			if (m_materialBlendIterations == 0)
+			{
+				return;
+			}
+
 			PROFILE_SCOPE(m_config.isUI ? "blendMaterials (UI)" : "blendMaterials (World)");
 
 			m_materialBlendShader.use();
@@ -808,6 +1328,7 @@ namespace WeirdEngine
 			for (unsigned int i = 0; i < m_materialBlendIterations * 2; i++)
 			{
 				m_postProcessDoubleBuffer[horizontal]->bind();
+				invalidateColorAttachment0();
 
 				m_materialBlendShader.setUniform("u_horizontal", horizontal);
 				if (i == 0)
@@ -884,6 +1405,7 @@ namespace WeirdEngine
 
 			int writeIdx = (m_backgroundDoubleBufferIdx + 1) % 2;
 			m_backgroundDoubleBuffer[writeIdx]->bind();
+			invalidateColorAttachment0();
 
 			m_defaultBackgroundShader.use();
 			m_defaultBackgroundShader.setUniform("t_prevBackground", 0);
@@ -919,6 +1441,7 @@ namespace WeirdEngine
 			PROFILE_SCOPE(m_config.isUI ? "applyLighting (UI)" : "applyLighting (World)");
 
 			m_litSceneRender.bind();
+			invalidateColorAttachment0();
 
 			m_lightingShader.use();
 			m_lightingShader.setUniform("u_camMatrix", camera.view);
@@ -988,11 +1511,18 @@ namespace WeirdEngine
 				}
 			}
 
-			// Flood field (seed + squared distance) for shadows and AO
+			// Flood field (seed + squared distance) for long shadows, or uncorrected SDF for short shadows/AO
 			if (m_config.enableShadows)
 			{
 				m_lightingShader.setUniform("t_floodTexture", 3);
-				m_jumpFloodDoubleBuffer[m_lastFloodTextureIdx]->getColorAttachment()->bind(3);
+				if (m_config.enableLongShadows)
+				{
+					m_jumpFloodDoubleBuffer[m_lastFloodTextureIdx]->getColorAttachment()->bind(3);
+				}
+				else
+				{
+					m_distanceTextureDoubleBuffer[m_distanceTextureDoubleBufferIdx]->getColorAttachment()->bind(3);
+				}
 			}
 
 			m_renderPlane.draw(m_lightingShader);
@@ -1100,6 +1630,14 @@ namespace WeirdEngine
 					m_distanceShader.addDefine("DEBUG_SHOW_GRID");
 				else
 					m_distanceShader.removeDefine("DEBUG_SHOW_GRID");
+			}
+
+			if (ImGui::Checkbox("Show shape tiles", &m_config.debugShapeTiles))
+			{
+				if (m_config.debugShapeTiles)
+					m_shapeShader.addDefine("DEBUG_SHOW_SHAPE_TILES");
+				else
+					m_shapeShader.removeDefine("DEBUG_SHOW_SHAPE_TILES");
 			}
 
 			ImGui::SeparatorText("Ambient Occlusion");

@@ -9,7 +9,10 @@
 #include <filesystem>
 
 #ifndef WEIRD_DISABLE_IMGUI
+#include "weird-renderer/core/WeirdFBDevEGL.h"
+#include <glad/glad.h>
 #include <imgui.h>
+#include <SDL3/SDL.h>
 #endif
 
 #include "weird-engine/Assert.h"
@@ -38,6 +41,7 @@
 #include "weird-engine/systems/RenderSystem.h"
 #include "weird-engine/systems/SDFRenderSystem.h"
 #include "weird-engine/systems/SDFShaderGenerationSystem.h"
+#include "weird-engine/systems/Shape2DPacking.h"
 
 namespace WeirdEngine
 {
@@ -167,6 +171,16 @@ namespace WeirdEngine
 	{
 		m_simulation2D.stopSimulationThread();
 
+#ifndef WEIRD_DISABLE_IMGUI
+		if (m_songShapePreview.textureId != 0 && glDeleteTextures != nullptr &&
+			(SDL_GL_GetCurrentContext() != nullptr || WeirdRenderer::IsFBDevEGLActive()))
+		{
+			GLuint tex = static_cast<GLuint>(m_songShapePreview.textureId);
+			glDeleteTextures(1, &tex);
+			m_songShapePreview.textureId = 0;
+		}
+#endif
+
 		// TODO: Free resources from all entities
 		m_resourceManager.freeResources(0);
 	}
@@ -204,6 +218,7 @@ namespace WeirdEngine
 		registerBuiltinSDFs();
 		auto builtins = Scene::getBuiltinSDFs();
 		m_sdfs.assign(builtins.begin(), builtins.end());
+		m_sdfBounds.assign(builtins.size(), nullptr);
 		m_simulation2D.setSDFs(m_sdfs);
 
 		// Initialize simulation
@@ -232,6 +247,8 @@ namespace WeirdEngine
 		m_registry.registerComponent<UITextRenderer>();
 		m_registry.registerComponent<ShapeButton>();
 		m_registry.registerComponent<ShapeToggle>();
+		m_registry.registerComponent<TextButton>();
+		m_registry.registerComponent<TextToggle>();
 		m_registry.registerComponent<FlyMovement>();
 		m_registry.registerComponent<FlyMovement2D>();
 
@@ -295,6 +312,8 @@ namespace WeirdEngine
 
 		if (Input::GetKey(Input::LeftCtrl) && Input::GetKeyDown((Input::R)))
 		{
+			m_2DWorldRenderContext.forceShaderReload = true;
+			m_UIRenderContext.forceShaderReload = true;
 			forceShaderRefresh();
 		}
 
@@ -307,8 +326,10 @@ namespace WeirdEngine
 				std::string snapshotName = !m_snapshotFilePath.empty()
 											   ? m_snapshotFilePath
 											   : (m_name.empty() ? "quicksave.weirdsnap" : (m_name + ".weirdsnap"));
-				m_services.serialization().saveSnapshot(snapshotName);
-				Logger::log("[Snapshot] Quick-saved snapshot to " + snapshotName + " (F5)");
+				if (m_services.serialization().saveSnapshot(snapshotName))
+				{
+					Logger::log("[Snapshot] Quick-saved snapshot to " + snapshotName + " (F5)");
+				}
 			}
 			if (m_services.input().getKeyDown(Input::KeyCode::F9))
 			{
@@ -333,7 +354,7 @@ namespace WeirdEngine
 			CameraSystem::update(m_registry);
 		}
 
-		ButtonSystem::update(m_registry, m_sdfs, getTime());
+		ButtonSystem::update(m_registry, m_sdfs, m_UIRenderContext, getTime());
 
 		{
 			PROFILE_SCOPE("Physics synchronization");
@@ -451,7 +472,7 @@ namespace WeirdEngine
 
 				float relSpeed = glm::length(ev.relativeVelocity);
 				float impactIntensity = std::clamp(relSpeed * 0.08f + ev.impulse * 0.04f, 0.0f, 1.0f);
-				if (impactIntensity > 0.025f)
+				if (impactIntensity > 0.1f)
 				{
 					if (canTriggerImpact(ev.bodyA) || canTriggerImpact(ev.bodyB))
 					{
@@ -516,7 +537,7 @@ namespace WeirdEngine
 						float penetrationFactor = std::sqrt((std::min)(2.0f * ev.penetration, 1.0f));
 						float impactIntensity = std::clamp(normalSpeed * 0.12f + penetrationFactor * 0.3f, 0.0f, 1.0f);
 
-						if (impactIntensity > 0.02f && canTriggerImpact(ev.body))
+						if (impactIntensity > 0.1f && canTriggerImpact(ev.body))
 						{
 							markImpactTriggered(ev.body);
 
@@ -602,12 +623,20 @@ namespace WeirdEngine
 	{
 		Scene* self = static_cast<Scene*>(userData);
 		self->onPhysicsStep(self->m_simulation2D);
+		for (auto& sys : self->m_physicsStepSystems)
+		{
+			sys(self->m_simulation2D);
+		}
 	}
 
 	void Scene::handleCollision(PhysicsCollisionEvent& event, void* userData)
 	{
 		Scene* self = static_cast<Scene*>(userData);
 		self->onPhysicsRigidBodyCollision(self->m_simulation2D, event);
+		for (auto& sys : self->m_physicsRigidBodyCollisionSystems)
+		{
+			sys(self->m_simulation2D, event);
+		}
 
 		if (event.ignoreCollision)
 			return;
@@ -620,6 +649,10 @@ namespace WeirdEngine
 	{
 		Scene* self = static_cast<Scene*>(userData);
 		self->onPhysicsShapeCollision(self->m_simulation2D, event);
+		for (auto& sys : self->m_physicsShapeCollisionSystems)
+		{
+			sys(self->m_simulation2D, event);
+		}
 
 		{
 			std::lock_guard<std::mutex> lock(self->m_collisionQueueMutex);
@@ -639,11 +672,20 @@ namespace WeirdEngine
 		return m_registry.getComponent<Camera>(m_mainCamera).camera;
 	}
 
-	void Scene::get2DShapesData(vec4*& data, uint32_t& size, uint32_t& shapeCount)
+	void Scene::get2DShapesData(const vec4*& dotData, uint32_t& dotCount, const vec4*& shapeData,
+								const Shape2DAABB*& shapeBounds, uint32_t& shapeCount)
 	{
 		// PROFILE_SCOPE("Fetch World Data");
-		shapeCount = m_registry.getComponentArray<Shape>()->getSize();
-		SDFRenderSystem::update<Dot, Shape, TextRenderer>(m_registry, m_2DWorldRenderContext, data, size);
+		SDFRenderSystem::updateDots<Dot, TextRenderer>(m_registry, m_2DWorldRenderContext,
+													   m_2DWorldRenderContext.dotBuffer);
+		const float audioVol = WeirdAudio::AudioEngine::getInstance().getAudioVolume();
+		Shape2D::packShapes<Shape>(m_registry, m_2DWorldRenderContext.shapeBuffer,
+								   m_2DWorldRenderContext.shapeOrderScratch, shapeCount,
+								   &m_2DWorldRenderContext.shapeBoundsBuffer, &m_sdfBounds, getTime(), audioVol);
+		dotCount = static_cast<uint32_t>(m_2DWorldRenderContext.dotBuffer.size());
+		dotData = dotCount > 0 ? m_2DWorldRenderContext.dotBuffer.data() : nullptr;
+		shapeData = shapeCount > 0 ? m_2DWorldRenderContext.shapeBuffer.data() : nullptr;
+		shapeBounds = shapeCount > 0 ? m_2DWorldRenderContext.shapeBoundsBuffer.data() : nullptr;
 	}
 
 	void Scene::get3DShapesData(vec4*& data, uint32_t& size, uint32_t& shapeCount)
@@ -653,18 +695,27 @@ namespace WeirdEngine
 		SDFRenderSystem::update<Dot, Shape, TextRenderer>(m_registry, m_3DWorldRenderContext, data, size);
 	}
 
-	void Scene::getUIData(vec4*& uiData, uint32_t& size, uint32_t& shapeCount)
+	void Scene::getUIData(const vec4*& dotData, uint32_t& dotCount, const vec4*& shapeData,
+						  const Shape2DAABB*& shapeBounds, uint32_t& shapeCount)
 	{
 		// PROFILE_SCOPE("Fetch UI Data");
-		shapeCount = m_registry.getComponentArray<UIShape>()->getSize();
-		SDFRenderSystem::update<UIDot, UIShape, UITextRenderer>(m_registry, m_UIRenderContext, uiData, size);
+		SDFRenderSystem::updateDots<UIDot, UITextRenderer>(m_registry, m_UIRenderContext, m_UIRenderContext.dotBuffer);
+		const float audioVol = WeirdAudio::AudioEngine::getInstance().getAudioVolume();
+		Shape2D::packShapes<UIShape>(m_registry, m_UIRenderContext.shapeBuffer, m_UIRenderContext.shapeOrderScratch,
+									 shapeCount, &m_UIRenderContext.shapeBoundsBuffer, &m_sdfBounds, getTime(),
+									 audioVol);
+		dotCount = static_cast<uint32_t>(m_UIRenderContext.dotBuffer.size());
+		dotData = dotCount > 0 ? m_UIRenderContext.dotBuffer.data() : nullptr;
+		shapeData = shapeCount > 0 ? m_UIRenderContext.shapeBuffer.data() : nullptr;
+		shapeBounds = shapeCount > 0 ? m_UIRenderContext.shapeBoundsBuffer.data() : nullptr;
 	}
 
 	void Scene::update2DWorldShader(WeirdRenderer::Shader& shader)
 	{
-		m_simulation2D.setSDFs(m_sdfs);
-		SDFShaderGenerationSystem::update<Shape, SDFRenderSystemContext, false>(m_registry, m_2DWorldRenderContext,
-																				shader, m_sdfs);
+		const bool onlyActiveCustom = (m_renderMode != RenderMode::RayMarching2D);
+		SDFShaderGenerationSystem::update2D<Shape, SDFRenderSystemContext>(
+			m_registry, m_2DWorldRenderContext, shader, m_sdfs, m_sdfDefinitionsVersion,
+			static_cast<ShapeId>(DefaultShapes3D::TOTAL_BUILTIN_SHAPES), onlyActiveCustom);
 	}
 
 	void Scene::update3DWorldShader(WeirdRenderer::Shader& shader)
@@ -676,9 +727,10 @@ namespace WeirdEngine
 
 	void Scene::updateUIShader(WeirdRenderer::Shader& shader)
 	{
-		m_simulation2D.setSDFs(m_sdfs);
-		SDFShaderGenerationSystem::update<UIShape, SDFRenderSystemContext, false>(m_registry, m_UIRenderContext, shader,
-																				  m_sdfs);
+		const bool onlyActiveCustom = (m_renderMode != RenderMode::RayMarching2D);
+		SDFShaderGenerationSystem::update2D<UIShape, SDFRenderSystemContext>(
+			m_registry, m_UIRenderContext, shader, m_sdfs, m_sdfDefinitionsVersion,
+			static_cast<ShapeId>(DefaultShapes3D::TOTAL_BUILTIN_SHAPES), onlyActiveCustom);
 	}
 
 	void Scene::forceShaderRefresh()
@@ -686,6 +738,12 @@ namespace WeirdEngine
 		m_2DWorldRenderContext.shapesNeedUpdate = true;
 		m_3DWorldRenderContext.shapesNeedUpdate = true;
 		m_UIRenderContext.shapesNeedUpdate = true;
+	}
+
+	void Scene::mark2DShaderSyncNeeded()
+	{
+		m_2DWorldRenderContext.compiledSdfVersion = 0;
+		m_UIRenderContext.compiledSdfVersion = 0;
 	}
 
 	const std::vector<WeirdRenderer::DrawCommand>& Scene::getDrawQueue() const
@@ -708,6 +766,10 @@ namespace WeirdEngine
 		if (m_renderMode == RenderMode::RayMarching3D || m_renderMode == RenderMode::RayMarchingBoth)
 		{
 			onRender(m_registry, m_services, renderTarget);
+			for (auto& sys : m_renderSystems)
+			{
+				sys(m_registry, m_services, renderTarget);
+			}
 		}
 	}
 
@@ -751,6 +813,7 @@ namespace WeirdEngine
 
 			if (ImGui::CollapsingHeader("Background"))
 			{
+				ImGui::PushID("Background");
 				ImGui::Indent();
 				const char* bgTypes[] = {"Solid", "Grid", "Checkers", "Sky", "Custom"};
 				int bgTypeIdx = static_cast<int>(m_background.type);
@@ -769,10 +832,12 @@ namespace WeirdEngine
 				}
 
 				ImGui::Unindent();
+				ImGui::PopID();
 			}
 
 			if (ImGui::CollapsingHeader("Materials"))
 			{
+				ImGui::PushID("Materials");
 				ImGui::Indent();
 
 				static int selectedMaterial = 0;
@@ -895,9 +960,8 @@ namespace WeirdEngine
 				ImGui::Separator();
 
 				// Material properties
-				if (is3D)
+				auto renderCommonHeader = [&](auto& mat, const char* pickerId)
 				{
-					auto& mat = m_materials3D[selectedMaterial];
 					if (!mat.name.empty())
 					{
 						ImGui::TextDisabled("Slot %d: %s", selectedMaterial, mat.name.c_str());
@@ -908,45 +972,52 @@ namespace WeirdEngine
 					ImGui::Checkbox("Picker Wheel", &showColorWheel);
 					if (showColorWheel)
 					{
-						ImGui::ColorPicker4("##Picker3D", &mat.color[0], ImGuiColorEditFlags_AlphaBar);
+						ImGui::ColorPicker4(pickerId, &mat.color[0], ImGuiColorEditFlags_AlphaBar);
 					}
+				};
 
-					ImGui::SliderFloat("Metallic", &mat.metallic, 0.0f, 1.0f);
-					ImGui::SliderFloat("Roughness", &mat.roughness, 0.0f, 1.0f);
-
-					const char* pattern3DNames[] = {"None", "Checkers", "Perlin Noise", "Waves"};
-					int currentPattern = static_cast<int>(mat.pattern);
-					if (ImGui::Combo("Pattern", &currentPattern, pattern3DNames, 4))
+				auto renderPatternControls = [](auto& mat, const char* const* patternNames, int patternCount)
+				{
+					using PatternEnum = std::decay_t<decltype(mat.pattern)>;
+					int currentPattern = std::clamp(static_cast<int>(mat.pattern), 0, patternCount - 1);
+					if (ImGui::Combo("Pattern", &currentPattern, patternNames, patternCount))
 					{
-						mat.pattern = static_cast<MaterialPattern>(currentPattern);
+						mat.pattern = static_cast<PatternEnum>(currentPattern);
 					}
 
-					if (mat.pattern != MaterialPattern::None)
+					if (currentPattern != 0)
 					{
 						ImGui::ColorEdit4("Secondary Color", &mat.secondaryColor[0], ImGuiColorEditFlags_AlphaBar);
 						ImGui::DragFloat("Pattern Scale", &mat.patternScale, 0.05f, 0.01f, 100.0f);
 					}
+				};
+
+				if (is3D)
+				{
+					auto& mat = m_materials3D[selectedMaterial];
+					renderCommonHeader(mat, "##Picker3D");
+
+					ImGui::SliderFloat("Metallic", &mat.metallic, 0.0f, 1.0f);
+					ImGui::SliderFloat("Roughness", &mat.roughness, 0.0f, 1.0f);
+
+					static constexpr const char* pattern3DNames[] = {"None", "Checkers", "Perlin Noise", "Waves",
+																	 "Custom"};
+					renderPatternControls(mat, pattern3DNames, static_cast<int>(std::size(pattern3DNames)));
 
 					ImGui::DragFloat("Emission", &mat.emission, 0.05f, 0.0f, 10.0f);
 				}
 				else
 				{
 					auto& mat = m_materials2D[selectedMaterial];
-					if (!mat.name.empty())
-					{
-						ImGui::TextDisabled("Slot %d: %s", selectedMaterial, mat.name.c_str());
-					}
+					renderCommonHeader(mat, "##Picker2D");
 
-					ImGui::ColorEdit4("Color", &mat.color[0], ImGuiColorEditFlags_AlphaBar);
-					ImGui::SameLine();
-					ImGui::Checkbox("Picker Wheel", &showColorWheel);
-					if (showColorWheel)
-					{
-						ImGui::ColorPicker4("##Picker2D", &mat.color[0], ImGuiColorEditFlags_AlphaBar);
-					}
+					static constexpr const char* pattern2DNames[] = {"None",	 "Checkers", "Perlin Noise", "Waves",
+																	 "Gradient", "Top Edge", "Custom"};
+					renderPatternControls(mat, pattern2DNames, static_cast<int>(std::size(pattern2DNames)));
 				}
 
 				ImGui::Unindent();
+				ImGui::PopID();
 			}
 
 			ImGui::Separator();
@@ -1127,40 +1198,137 @@ namespace WeirdEngine
 				if (currentSong)
 				{
 					ImGui::Text("Active Song: %s", currentSong->getName().c_str());
-					if (ImGui::Button("Resample Shape"))
+					ImGui::SameLine();
+					if (ImGui::SmallButton("Resample Shape"))
 					{
 						m_services.audio().resampleShape();
 					}
+					ImGui::SameLine();
+					if (ImGui::SmallButton("Recalculate from Shape"))
+					{
+						musicEngine.setShapeParamsOverridden(false);
+						currentSong->calculateMusicalPropertiesFromShape();
+						musicEngine.resetInstrumentRackToShape();
+						m_services.audio().resampleShape();
+					}
+
+					const bool hasShapeExpr = (currentSong->getRawShapeExpression() != nullptr);
+					if (!hasShapeExpr)
+					{
+						ImGui::BeginDisabled();
+					}
+					if (ImGui::SmallButton("CPU Render Shape"))
+					{
+						cpuRenderSongShapePreview(*currentSong, musicEngine);
+					}
+					if (!hasShapeExpr)
+					{
+						ImGui::EndDisabled();
+					}
+					if (m_songShapePreview.hasRender)
+					{
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Clear Render"))
+						{
+							m_songShapePreview.hasRender = false;
+						}
+						drawSongShapePreview();
+					}
 
 					ImGui::Spacing();
-					if (ImGui::TreeNodeEx("Musical Properties", ImGuiTreeNodeFlags_DefaultOpen))
+					if (ImGui::TreeNodeEx("Musical Properties & Shape Mapping", ImGuiTreeNodeFlags_DefaultOpen))
 					{
-						ImGui::Text("Scale:  %s", WeirdAudio::SdfSong::getScaleName(currentSong->getScale()));
-						ImGui::Text("Tempo:  %.1f BPM", currentSong->getTempo());
-						ImGui::Text("Root:   %s (MIDI %d)",
-									WeirdAudio::SdfSong::midiToNoteString(currentSong->getRootMidi()).c_str(),
-									currentSong->getRootMidi());
+						const char* scaleNames[] = {
+							"Pentatonic Major (Happy/Open)", "Pentatonic Minor (Cool/Synthwave)",
+							"Major (Bright/Do-Re-Mi)",		 "Natural Minor (Sad/Serious)",
+							"Dorian (Jazzy/Groovy)",		 "Lydian (Dreamy/Sci-Fi)",
+							"Chromatic (All 12 Notes)"};
+						int scaleIdx = static_cast<int>(currentSong->getScale());
+						if (ImGui::Combo("Scale", &scaleIdx, scaleNames, IM_ARRAYSIZE(scaleNames)))
+						{
+							currentSong->setScale(static_cast<WeirdAudio::MusicalScale>(scaleIdx));
+						}
 
-						const auto& p = musicEngine.getShapeParameters();
-						ImGui::Spacing();
-						ImGui::Text("Melody Density:  %.2f", p.melodyDensity);
-						ImGui::Text("Harmony Richness:%.2f", p.harmonyRichness);
-						ImGui::Text("Bass Weight:     %.2f", p.bassWeight);
-						ImGui::Text("Brightness:      %.2f", p.brightness);
-						ImGui::Text("Syncopation:     %.2f", p.syncopation);
+						float baseTempo = currentSong->getTempo();
+						if (ImGui::SliderFloat("Base Tempo", &baseTempo, 40.0f, 180.0f, "%.1f BPM"))
+						{
+							currentSong->setTempo(baseTempo);
+						}
+						ImGui::TextDisabled("Effective Dynamic Tempo: %.1f BPM (Motion x%.2f)", musicEngine.getTempo(),
+											musicEngine.getTempoFromMotion());
+
+						int rootMidi = currentSong->getRootMidi();
+						std::string rootLabel = WeirdAudio::SdfSong::midiToNoteString(rootMidi) + " (MIDI " +
+												std::to_string(rootMidi) + ")";
+						if (ImGui::SliderInt("Root Key", &rootMidi, 48, 72, rootLabel.c_str()))
+						{
+							currentSong->setRootMidi(rootMidi);
+						}
 
 						ImGui::Spacing();
-						ImGui::ProgressBar(musicEngine.getMotionNorm(), ImVec2(-1.0f, 0.0f), "Motion Level");
-						ImGui::ProgressBar(musicEngine.getFillRatio(), ImVec2(-1.0f, 0.0f), "Domain Fill Ratio");
-						ImGui::ProgressBar(musicEngine.getComplexityNorm(), ImVec2(-1.0f, 0.0f), "Surface Complexity");
+						bool overrideParams = musicEngine.isShapeParamsOverridden();
+						if (ImGui::Checkbox("Manual Override Shape Parameters (Tune by Ear)", &overrideParams))
+						{
+							musicEngine.setShapeParamsOverridden(overrideParams);
+						}
+
+						auto p = musicEngine.getShapeParameters();
+						if (!overrideParams)
+						{
+							ImGui::BeginDisabled();
+						}
+						bool paramsEdited = false;
+						paramsEdited |=
+							ImGui::SliderFloat("Tempo Factor (Motion)", &p.tempoFactor, 0.70f, 1.40f, "%.2fx");
+						paramsEdited |= ImGui::SliderFloat("Melody Density (Spikiness+Motion)", &p.melodyDensity, 0.0f,
+														   1.0f, "%.2f");
+						paramsEdited |=
+							ImGui::SliderFloat("Harmony Richness (Mass)", &p.harmonyRichness, 0.0f, 1.0f, "%.2f");
+						paramsEdited |=
+							ImGui::SliderFloat("Bass Weight (Mass+Solid Core)", &p.bassWeight, 0.0f, 1.0f, "%.2f");
+						paramsEdited |=
+							ImGui::SliderFloat("Percussion Energy (Motion+Spikes)", &p.percEnergy, 0.0f, 1.0f, "%.2f");
+						paramsEdited |= ImGui::SliderFloat("Brightness (Spikiness)", &p.brightness, 0.0f, 1.0f, "%.2f");
+						paramsEdited |=
+							ImGui::SliderFloat("Syncopation (Asymmetry+Hollow)", &p.syncopation, 0.0f, 1.0f, "%.2f");
+						paramsEdited |=
+							ImGui::SliderFloat("Variation (Spikiness+Hollow)", &p.variation, 0.0f, 1.0f, "%.2f");
+						if (paramsEdited && overrideParams)
+						{
+							musicEngine.setShapeParameters(p);
+						}
+						if (!overrideParams)
+						{
+							ImGui::EndDisabled();
+						}
+
+						ImGui::Spacing();
+						const auto traits = musicEngine.getVisualTraits();
+						ImGui::TextColored(ImVec4(0.4f, 0.85f, 0.75f, 1.0f),
+										   "Measured Visual Shape Traits (Rotation-Invariant):");
+						ImGui::ProgressBar(traits.mass, ImVec2(-1.0f, 0.0f), "1. Size / Mass (Fill & Reach)");
+						ImGui::ProgressBar(traits.motion, ImVec2(-1.0f, 0.0f), "2. Motion Speed");
+						ImGui::ProgressBar(traits.spikiness, ImVec2(-1.0f, 0.0f), "3. Spikiness / Sharpness");
+						ImGui::ProgressBar(std::clamp(0.5f * traits.hollowness + 0.5f * traits.asymmetry, 0.0f, 1.0f),
+										   ImVec2(-1.0f, 0.0f), "4. Hollowness & Asymmetry");
 						ImGui::TreePop();
 					}
 
 					ImGui::Spacing();
-					if (ImGui::TreeNodeEx("Instrument Rack (AST Driven)", ImGuiTreeNodeFlags_DefaultOpen))
+					if (ImGui::TreeNodeEx("Instrument Rack & Track Mixer (AST Driven)", ImGuiTreeNodeFlags_DefaultOpen))
 					{
-						const auto& rack = musicEngine.getInstrumentRack();
-						ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "Assigned Waveforms & Kit:");
+						auto rack = musicEngine.getInstrumentRack();
+						auto vols = musicEngine.getTrackVolumes();
+						bool rackChanged = false;
+						bool volsChanged = false;
+
+						ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "Assigned Waveforms, Kit & Mix:");
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Reset Rack to AST"))
+						{
+							musicEngine.resetInstrumentRackToShape();
+							rack = musicEngine.getInstrumentRack();
+						}
 
 						auto renderTrackStatusBadge = [&](WeirdAudio::MusicTrack track)
 						{
@@ -1201,11 +1369,16 @@ namespace WeirdEngine
 							ImGui::SameLine(startX + badgeColWidth);
 						};
 
-						float trackNameColWidth =
-							(std::max)({ImGui::CalcTextSize("Lead Wave:").x, ImGui::CalcTextSize("Bass Wave:").x,
-										ImGui::CalcTextSize("Pad Wave:").x, ImGui::CalcTextSize("Drum Kit:").x}) +
-							8.0f;
+						const char* waveNames[] = {"Soft Sine (Warm)", "Bandlimited Saw (Bright)",
+												   "Pulse Square (Reedy)", "FM Pluck (Bell)", "Wavefolder (Buchla)"};
+						const char* kitNames[] = {"Deep 808 Electronic", "Acoustic Punch", "Industrial / 909"};
 
+						float trackNameColWidth =
+							(std::max)({ImGui::CalcTextSize("Lead:").x, ImGui::CalcTextSize("Bass:").x,
+										ImGui::CalcTextSize("Pad:").x, ImGui::CalcTextSize("Drums:").x}) +
+							6.0f;
+
+						// Lead Row
 						bool leadEnabled = musicEngine.isTrackEnabled(WeirdAudio::MusicTrack::Lead);
 						if (ImGui::Checkbox("##lead_toggle", &leadEnabled))
 						{
@@ -1213,11 +1386,37 @@ namespace WeirdEngine
 						}
 						ImGui::SameLine();
 						float startXLead = ImGui::GetCursorPosX();
-						ImGui::Text("Lead Wave:");
+						ImGui::Text("Lead:");
 						ImGui::SameLine(startXLead + trackNameColWidth);
 						renderTrackStatusBadge(WeirdAudio::MusicTrack::Lead);
-						ImGui::Text("%s", WeirdAudio::SdfMusicEngine::getWaveTypeName(rack.lead));
+						ImGui::SetNextItemWidth(165.0f);
+						int leadW = static_cast<int>(rack.lead);
+						if (ImGui::Combo("##lead_wave", &leadW, waveNames, IM_ARRAYSIZE(waveNames)))
+						{
+							rack.lead = static_cast<WeirdAudio::WaveType>(leadW);
+							rackChanged = true;
+						}
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(80.0f);
+						volsChanged |= ImGui::SliderFloat("Vol##lead_vol", &vols.lead, 0.0f, 1.5f, "%.2f");
 
+						// Lead Style Row
+						const char* leadStyleNames[] = {"Auto (From Shape)", "Repeating Hook (Call & Response)",
+														"Chord Arpeggio (Synthwave)", "Lyrical Singing (Slow/Ambient)"};
+						int leadStyleIdx = static_cast<int>(musicEngine.getLeadStyle());
+						ImGui::SetNextItemWidth(235.0f);
+						if (ImGui::Combo("Lead Style", &leadStyleIdx, leadStyleNames, IM_ARRAYSIZE(leadStyleNames)))
+						{
+							musicEngine.setLeadStyle(static_cast<WeirdAudio::LeadStyle>(leadStyleIdx));
+						}
+						if (musicEngine.getLeadStyle() == WeirdAudio::LeadStyle::Auto)
+						{
+							ImGui::SameLine();
+							ImGui::TextDisabled("-> %s", WeirdAudio::SdfMusicEngine::getLeadStyleName(
+															 musicEngine.getEffectiveLeadStyle()));
+						}
+
+						// Bass Row
 						bool bassEnabled = musicEngine.isTrackEnabled(WeirdAudio::MusicTrack::Bass);
 						if (ImGui::Checkbox("##bass_toggle", &bassEnabled))
 						{
@@ -1225,11 +1424,21 @@ namespace WeirdEngine
 						}
 						ImGui::SameLine();
 						float startXBass = ImGui::GetCursorPosX();
-						ImGui::Text("Bass Wave:");
+						ImGui::Text("Bass:");
 						ImGui::SameLine(startXBass + trackNameColWidth);
 						renderTrackStatusBadge(WeirdAudio::MusicTrack::Bass);
-						ImGui::Text("%s", WeirdAudio::SdfMusicEngine::getWaveTypeName(rack.bass));
+						ImGui::SetNextItemWidth(165.0f);
+						int bassW = static_cast<int>(rack.bass);
+						if (ImGui::Combo("##bass_wave", &bassW, waveNames, IM_ARRAYSIZE(waveNames)))
+						{
+							rack.bass = static_cast<WeirdAudio::WaveType>(bassW);
+							rackChanged = true;
+						}
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(80.0f);
+						volsChanged |= ImGui::SliderFloat("Vol##bass_vol", &vols.bass, 0.0f, 1.5f, "%.2f");
 
+						// Pad Row
 						bool padEnabled = musicEngine.isTrackEnabled(WeirdAudio::MusicTrack::Pad);
 						if (ImGui::Checkbox("##pad_toggle", &padEnabled))
 						{
@@ -1237,11 +1446,21 @@ namespace WeirdEngine
 						}
 						ImGui::SameLine();
 						float startXPad = ImGui::GetCursorPosX();
-						ImGui::Text("Pad Wave:");
+						ImGui::Text("Pad:");
 						ImGui::SameLine(startXPad + trackNameColWidth);
 						renderTrackStatusBadge(WeirdAudio::MusicTrack::Pad);
-						ImGui::Text("%s", WeirdAudio::SdfMusicEngine::getWaveTypeName(rack.pad));
+						ImGui::SetNextItemWidth(165.0f);
+						int padW = static_cast<int>(rack.pad);
+						if (ImGui::Combo("##pad_wave", &padW, waveNames, IM_ARRAYSIZE(waveNames)))
+						{
+							rack.pad = static_cast<WeirdAudio::WaveType>(padW);
+							rackChanged = true;
+						}
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(80.0f);
+						volsChanged |= ImGui::SliderFloat("Vol##pad_vol", &vols.pad, 0.0f, 1.5f, "%.2f");
 
+						// Drums Row
 						bool drumsEnabled = musicEngine.isTrackEnabled(WeirdAudio::MusicTrack::Drums);
 						if (ImGui::Checkbox("##drums_toggle", &drumsEnabled))
 						{
@@ -1249,21 +1468,70 @@ namespace WeirdEngine
 						}
 						ImGui::SameLine();
 						float startXDrums = ImGui::GetCursorPosX();
-						ImGui::Text("Drum Kit:");
+						ImGui::Text("Drums:");
 						ImGui::SameLine(startXDrums + trackNameColWidth);
 						renderTrackStatusBadge(WeirdAudio::MusicTrack::Drums);
-						ImGui::Text("%s", WeirdAudio::SdfMusicEngine::getDrumKitName(rack.drumKit));
+						ImGui::SetNextItemWidth(165.0f);
+						if (ImGui::Combo("##drum_kit", &rack.drumKit, kitNames, IM_ARRAYSIZE(kitNames)))
+						{
+							rackChanged = true;
+						}
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(80.0f);
+						volsChanged |= ImGui::SliderFloat("Vol##drums_vol", &vols.drums, 0.0f, 1.5f, "%.2f");
 
 						ImGui::Spacing();
-						ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "Synthesis Parameters:");
-						ImGui::Text("Pulse Width: %.2f", rack.pulseWidth);
-						ImGui::Text("FM Mod Index:%.2f", rack.fmModIndex);
-						ImGui::Text("Fold Drive:  %.2f", rack.foldDrive);
+						ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), "Synthesis Modulation:");
+						rackChanged |= ImGui::SliderFloat("Pulse Width", &rack.pulseWidth, 0.05f, 0.50f, "%.2f");
+						rackChanged |= ImGui::SliderFloat("FM Mod Index", &rack.fmModIndex, 0.0f, 8.0f, "%.2f");
+						rackChanged |= ImGui::SliderFloat("Fold Drive", &rack.foldDrive, 0.0f, 6.0f, "%.2f");
+
+						if (rackChanged)
+						{
+							musicEngine.setInstrumentRack(rack);
+						}
+						if (volsChanged)
+						{
+							musicEngine.setTrackVolumes(vols);
+						}
 						ImGui::TreePop();
 					}
 
 					ImGui::Spacing();
-					if (ImGui::TreeNodeEx("AST Topology Fingerprint", ImGuiTreeNodeFlags_DefaultOpen))
+					if (ImGui::TreeNodeEx("Arrangement & Dynamic Events", ImGuiTreeNodeFlags_DefaultOpen))
+					{
+						float playheadBeat = musicEngine.getPlayheadBeat();
+						int currentStep = static_cast<int>(playheadBeat * 4.0f) % 256;
+						int stepInBar = currentStep % 16;
+						int barInSong = (currentStep / 16) % 16;
+						int phraseInSong = barInSong / 4;
+						uint32_t arch = currentSong->getFingerprint().structuralHash % 3;
+						const char* phraseNames[3][4] = {
+							{"Intro (No Lead)", "Full Hook", "Breakdown (Chords+Lead)", "Full Drop"},
+							{"Atmosphere (No Drums/Bass)", "Rhythm Build", "Full Climax", "Breather"},
+							{"Intro Groove", "Full Groove", "Minimal (No Pad)", "Full Groove"}};
+						ImGui::Text("Section: %s | Bar %d/16 | Step %d/16", phraseNames[arch][phraseInSong],
+									barInSong + 1, stepInBar + 1);
+
+						if (ImGui::SmallButton("Surge (+Climax)"))
+						{
+							m_services.audio().surge(0.6f);
+						}
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Duck (+Stealth/Danger)"))
+						{
+							m_services.audio().duck(0.6f);
+						}
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Reset Dynamics"))
+						{
+							m_services.audio().resetDynamicEffects();
+						}
+						ImGui::TreePop();
+					}
+
+					ImGui::Spacing();
+					if (ImGui::TreeNode("AST Topology Fingerprint"))
 					{
 						const auto& fp = currentSong->getFingerprint();
 						ImGui::Text("Structural Seed: 0x%08X", fp.structuralHash);
@@ -1350,6 +1618,212 @@ namespace WeirdEngine
 #endif
 	}
 
+#ifndef WEIRD_DISABLE_IMGUI
+	void Scene::cpuRenderSongShapePreview(const WeirdAudio::SdfSong& song,
+										  const WeirdAudio::SdfMusicEngine& musicEngine)
+	{
+		const auto shape = song.getRawShapeExpression();
+		if (!shape)
+		{
+			m_songShapePreview.hasRender = false;
+			return;
+		}
+
+		constexpr int kRes = SongShapePreview::RESOLUTION;
+		constexpr float kDomainRadius = WeirdAudio::SdfSong::DOMAIN_RADIUS;
+		float sampleRadius = song.getSampleRadius();
+		if (sampleRadius <= 0.01f)
+		{
+			sampleRadius = WeirdAudio::SdfSong::SAMPLE_RADIUS;
+		}
+		const double sceneTime = musicEngine.getSceneTime();
+
+		float evalParams[12]{};
+		packSdfParameterPrefix(evalParams, song.getParameters(), static_cast<float>(sceneTime));
+
+		auto evalAt = [&](float px, float py) -> float
+		{
+			evalParams[9] = px;
+			evalParams[10] = py;
+			return shape->getValue(evalParams);
+		};
+
+		std::vector<uint8_t> pixels(static_cast<size_t>(kRes) * static_cast<size_t>(kRes) * 4u, 255u);
+		const float cellSize = (2.0f * kDomainRadius) / static_cast<float>(kRes);
+		int insidePixels = 0;
+
+		for (int iy = 0; iy < kRes; ++iy)
+		{
+			const float py = kDomainRadius - (static_cast<float>(iy) + 0.5f) * cellSize;
+			for (int ix = 0; ix < kRes; ++ix)
+			{
+				const float px = -kDomainRadius + (static_cast<float>(ix) + 0.5f) * cellSize;
+				const float d = evalAt(px, py);
+				const bool inside = std::isfinite(d) && (d <= 0.0f);
+				if (inside)
+				{
+					++insidePixels;
+				}
+
+				const size_t idx = (static_cast<size_t>(iy) * static_cast<size_t>(kRes) + static_cast<size_t>(ix)) * 4u;
+				if (inside)
+				{
+					pixels[idx + 0] = 215u;
+					pixels[idx + 1] = 240u;
+					pixels[idx + 2] = 250u;
+					pixels[idx + 3] = 255u;
+				}
+				else
+				{
+					pixels[idx + 0] = 20u;
+					pixels[idx + 1] = 24u;
+					pixels[idx + 2] = 32u;
+					pixels[idx + 3] = 255u;
+				}
+			}
+		}
+
+		const float dCenter = evalAt(0.0f, 0.0f);
+		m_songShapePreview.centerInside = std::isfinite(dCenter) && (dCenter <= 0.0f);
+
+		auto evaluateSamples = [&](const auto& offsets, std::vector<SongShapePreviewSample>& out) -> int
+		{
+			out.clear();
+			out.reserve(offsets.size());
+			int insideCount = 0;
+			for (const glm::vec2& pt : offsets)
+			{
+				const float d = evalAt(pt.x, pt.y);
+				const bool inside = std::isfinite(d) && (d <= 0.0f);
+				if (inside)
+				{
+					++insideCount;
+				}
+				out.push_back({pt.x, pt.y, inside});
+			}
+			return insideCount;
+		};
+
+		m_songShapePreview.insideDomainSamples =
+			evaluateSamples(WeirdAudio::SdfMusicEngine::getDomainSampleOffsets(), m_songShapePreview.domainSamples);
+		m_songShapePreview.insideRingSamples = evaluateSamples(
+			WeirdAudio::SdfMusicEngine::getRingSampleOffsets(sampleRadius), m_songShapePreview.ringSamples);
+
+		GLuint tex = static_cast<GLuint>(m_songShapePreview.textureId);
+		glActiveTexture(GL_TEXTURE0);
+		if (tex == 0)
+		{
+			glGenTextures(1, &tex);
+			glBindTexture(GL_TEXTURE_2D, tex);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kRes, kRes, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+			m_songShapePreview.textureId = static_cast<uint32_t>(tex);
+		}
+		else
+		{
+			glBindTexture(GL_TEXTURE_2D, tex);
+			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kRes, kRes, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+		}
+		glBindTexture(GL_TEXTURE_2D, 0);
+
+		m_songShapePreview.songName = song.getName();
+		m_songShapePreview.domainRadius = kDomainRadius;
+		m_songShapePreview.sampleRadius = sampleRadius;
+		m_songShapePreview.sceneTime = sceneTime;
+		m_songShapePreview.insidePixelCount = insidePixels;
+		m_songShapePreview.hasRender = true;
+	}
+
+	void Scene::drawSongShapePreview()
+	{
+		if (!m_songShapePreview.hasRender || m_songShapePreview.textureId == 0)
+		{
+			return;
+		}
+
+		constexpr int kRes = SongShapePreview::RESOLUTION;
+		const float availWidth = ImGui::GetContentRegionAvail().x;
+		const float zoom = (availWidth >= static_cast<float>(kRes) * 2.0f) ? 2.0f : 1.0f;
+		const float displaySize = static_cast<float>(kRes) * zoom;
+
+		ImGui::Image(ImTextureRef(static_cast<ImTextureID>(m_songShapePreview.textureId)),
+					 ImVec2(displaySize, displaySize), ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
+
+		const ImVec2 imgMin = ImGui::GetItemRectMin();
+		const ImVec2 imgMax = ImGui::GetItemRectMax();
+		const float domainRadius = m_songShapePreview.domainRadius;
+		const float invDiameter = (domainRadius > 0.0f) ? (1.0f / (2.0f * domainRadius)) : 0.01f;
+		const float pxPerUnit = displaySize * invDiameter;
+
+		auto toImgPos = [&](float sx, float sy) -> ImVec2
+		{
+			const float u = (sx + domainRadius) * invDiameter;
+			const float v = (domainRadius - sy) * invDiameter;
+			return ImVec2(imgMin.x + u * displaySize, imgMin.y + v * displaySize);
+		};
+
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		drawList->AddRect(imgMin, imgMax, IM_COL32(110, 120, 140, 180));
+		drawList->AddLine(toImgPos(-domainRadius, 0.0f), toImgPos(domainRadius, 0.0f), IM_COL32(140, 150, 170, 55));
+		drawList->AddLine(toImgPos(0.0f, -domainRadius), toImgPos(0.0f, domainRadius), IM_COL32(140, 150, 170, 55));
+
+		const ImVec2 centerPos = toImgPos(0.0f, 0.0f);
+		drawList->AddCircle(centerPos, domainRadius * pxPerUnit, IM_COL32(170, 185, 210, 110), 64, 1.0f);
+		drawList->AddCircle(centerPos, m_songShapePreview.sampleRadius * pxPerUnit, IM_COL32(255, 205, 70, 110), 48,
+							1.0f);
+
+		const float dotRadius = (zoom > 1.0f) ? 3.0f : 2.0f;
+		for (const auto& sample : m_songShapePreview.domainSamples)
+		{
+			const ImVec2 pos = toImgPos(sample.x, sample.y);
+			const ImU32 fill = sample.inside ? IM_COL32(60, 235, 115, 235) : IM_COL32(235, 75, 75, 220);
+			drawList->AddCircleFilled(pos, dotRadius, fill);
+			drawList->AddCircle(pos, dotRadius, IM_COL32(10, 12, 16, 220));
+		}
+
+		auto drawRingMarker = [&](float sx, float sy, bool inside, float halfSize)
+		{
+			const ImVec2 pos = toImgPos(sx, sy);
+			const ImVec2 a(pos.x - halfSize, pos.y - halfSize);
+			const ImVec2 b(pos.x + halfSize, pos.y + halfSize);
+			const ImU32 fill = inside ? IM_COL32(255, 215, 50, 240) : IM_COL32(90, 165, 255, 220);
+			drawList->AddRectFilled(a, b, fill);
+			drawList->AddRect(a, b, IM_COL32(10, 12, 16, 220));
+		};
+
+		const float ringHalf = (zoom > 1.0f) ? 2.2f : 1.6f;
+		for (const auto& sample : m_songShapePreview.ringSamples)
+		{
+			drawRingMarker(sample.x, sample.y, sample.inside, ringHalf);
+		}
+		drawRingMarker(0.0f, 0.0f, m_songShapePreview.centerInside, (zoom > 1.0f) ? 3.0f : 2.0f);
+
+		if (availWidth >= displaySize + 190.0f)
+		{
+			ImGui::SameLine();
+		}
+		ImGui::BeginGroup();
+		const int totalPixels = kRes * kRes;
+		const float fillPct =
+			100.0f * static_cast<float>(m_songShapePreview.insidePixelCount) / static_cast<float>(totalPixels);
+		ImGui::Text("%s (t=%.2fs)", m_songShapePreview.songName.c_str(), m_songShapePreview.sceneTime);
+		ImGui::TextDisabled("Grid: %dx%d ([-%.0f, %.0f], 1 u/px)", kRes, kRes, domainRadius, domainRadius);
+		ImGui::Text("Inside (d <= 0): %d / %d (%.1f%%)", m_songShapePreview.insidePixelCount, totalPixels, fillPct);
+		ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.50f, 1.0f), "Domain (%zu spiral): %d / %zu inside",
+						   m_songShapePreview.domainSamples.size(), m_songShapePreview.insideDomainSamples,
+						   m_songShapePreview.domainSamples.size());
+		ImGui::TextColored(ImVec4(1.00f, 0.84f, 0.25f, 1.0f), "Ring (%zu @ r=%.0f): %d / %zu inside",
+						   m_songShapePreview.ringSamples.size(), m_songShapePreview.sampleRadius,
+						   m_songShapePreview.insideRingSamples, m_songShapePreview.ringSamples.size());
+		ImGui::Text("Center (0, 0): %s", m_songShapePreview.centerInside ? "inside" : "outside");
+		ImGui::TextDisabled("Dot=Domain (G=in/R=out), Sq=Ring (Y=in/B=out)");
+		ImGui::EndGroup();
+	}
+#endif
+
 	void Scene::renderHierarchyTab()
 	{
 #ifndef WEIRD_DISABLE_IMGUI
@@ -1404,6 +1878,10 @@ namespace WeirdEngine
 #ifndef WEIRD_DISABLE_IMGUI
 		renderConstraintsDebug();
 		onCustomUI(m_registry, m_services);
+		for (auto& sys : m_customUISystems)
+		{
+			sys(m_registry, m_services);
+		}
 #endif
 	}
 

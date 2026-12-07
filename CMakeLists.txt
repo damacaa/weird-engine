@@ -249,6 +249,8 @@ endfunction()
 
 assign_source_groups(${PROJECT_NAME} ${SOURCES} ${HEADERS})
 
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/WeirdApp.cmake")
+
 # Examples
 option(WEIRD_ENGINE_BUILD_EXAMPLES "Build example projects" OFF)
 if(WEIRD_ENGINE_BUILD_EXAMPLES)
@@ -264,7 +266,7 @@ if(WEIRD_ENGINE_BUILD_TOOLS)
     add_subdirectory(tools)
 endif()
 
-option(WEIRD_ENGINE_BUILD_TESTS "Build snapshot regression tests" OFF)
+option(WEIRD_ENGINE_BUILD_TESTS "Build engine regression tests" OFF)
 if(WEIRD_ENGINE_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

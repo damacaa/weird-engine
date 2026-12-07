@@ -54,6 +54,12 @@ namespace WeirdEngine
 			worldConfig.isUI = false;
 			worldConfig.enableShadows = settings.enable2DLigthing;
 			worldConfig.enableLongShadows = settings.enableLongShadows;
+			worldConfig.enableJfaNormals = settings.enable2DLigthing;
+			worldConfig.enableSubsurfaceScattering = settings.enable2DLigthing;
+			worldConfig.sssStrength = settings.sssStrength;
+			worldConfig.sssRadius = settings.sssRadius;
+			worldConfig.liquidBevelWidth = settings.liquidBevelWidth;
+			worldConfig.glassDispersion = settings.glassDispersion;
 			worldConfig.shadowTint = settings.shadowTint;
 			worldConfig.enableRefraction = true;
 			worldConfig.refractionIntensity = 1.0f;
@@ -80,8 +86,14 @@ namespace WeirdEngine
 			uiConfig.isUI = true;
 			uiConfig.enableShadows = false;
 			uiConfig.enableLongShadows = false;
+			uiConfig.enableJfaNormals = settings.enable2DLigthing;
+			uiConfig.enableSubsurfaceScattering = true;
+			uiConfig.sssStrength = 0.45f;
+			uiConfig.sssRadius = 0.018f;
+			uiConfig.liquidBevelWidth = 0.012f;
+			uiConfig.glassDispersion = 0.25f;
 			uiConfig.enableRefraction = true;
-			uiConfig.refractionIntensity = 0.1f;
+			uiConfig.refractionIntensity = 0.22f;
 			uiConfig.enableAntialiasing = (m_renderScale >= 1.0f);
 			uiConfig.enableMotionBlur = settings.enableMotionBlur;
 			uiConfig.materialBlendIterations = settings.enableMaterialBlending ? 1 : 0;

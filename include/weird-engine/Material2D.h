@@ -28,9 +28,12 @@ namespace WeirdEngine
 		vec4 secondaryColor = vec4(0.0f, 0.0f, 0.0f, 1.0f); // Secondary color for patterns/gradients
 		Pattern2D pattern = Pattern2D::None;
 		float patternScale = 1.0f;
+		float emission = 0.0f;	 // Self-illumination radiance multiplier (>= 0)
+		float subsurface = 0.5f; // Subsurface scattering strength/depth for opaque liquid shading [0..2]
+		float roughness = 0.12f; // Surface roughness [0..1] (frosted glass blur & glass specular width)
 
 		// Custom GLSL function body evaluated when pattern == Pattern2D::Custom.
-		// Available: mat (color, secondaryColor, patternScale), worldPos (vec2),
+		// Available: mat (color, secondaryColor, patternScale, emission, subsurface, roughness), worldPos (vec2),
 		// dist (float, signed distance in world units, < 0 inside shapes),
 		// normal (vec2, outward unit SDF normal), u_time, u_resolution, hash(vec2).
 		// Must return a vec4 RGBA color (sRGB).

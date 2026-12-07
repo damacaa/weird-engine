@@ -4,416 +4,953 @@ precision highp int;
 
 #include "../common/utils.glsl"
 
-// Constants
-const int MAX_STEPS = 128;
-const float EPSILON = 0.05;
-const float NEAR = 0.1;
-const float FAR = 1.4;
-const float NORMAL_EPSILON = 0.001;
-
-const float SHADOW_VALUE = 0.85;
-const float SHADOW_WORLD_DISTANCE = 0.4; // Max shadow cast distance in world-space units
-
 layout(location = 0) out vec4 FragColor;
 
-// Inputs from vertex shader
-in vec3 v_worldPos;
-in vec3 v_normal;
-in vec3 v_color;
 in vec2 v_texCoord;
 
 uniform mat4 u_camMatrix;
 uniform vec2 u_resolution;
 uniform float u_time;
 
-uniform sampler2D t_colorTexture;
-uniform sampler2D t_distanceSampledTexture; // Used for inner lighting
-uniform sampler2D t_backgroundTexture;
-uniform sampler2D t_floodTexture; // (seed.xy, signed squared distance) used for shadows and AO
+// Core geometry & material textures
+uniform sampler2D t_colorTexture;			// Screen-space blended linear RGBA (albedo.rgb, opacity)
+uniform sampler2D t_propsTexture;			// Screen-space blended (emission, subsurface, roughness, inside)
+uniform sampler2D t_distanceSampledTexture; // Screen-space raw signed SDF (strictly determines inside/outside)
+uniform sampler2D t_backgroundTexture;		// Screen-space sRGB background (or world buffer for UI)
+uniform sampler2D t_rawDistanceOverscan;	// Overscan raw signed SDF (GL_LINEAR, inside/outside & raw normals)
+uniform sampler2D t_floodTexture;			// Overscan unsigned JFA: (.xy = deltaUV, .z = unsignedDist, .w = valid)
 
+uniform ivec2 u_distResolution;
+uniform float u_overscan;
+
+// AO / shadow parameters
 uniform float u_ambienOcclusionRadius;
 uniform float u_ambienOcclusionStrength;
-uniform float u_overscan;
-uniform vec3 u_shadowTint;
+uniform vec3 u_shadowTint; // sRGB shadow transmittance tint derived from background color
+
+// Liquid SSS & Apple Liquid Glass parameters
 uniform float u_refractionIntensity;
+uniform float u_sssStrength;
+uniform float u_sssRadius;		// Screen-height normalized SSS penetration radius
+uniform float u_liquidBevelWidth; // Screen-height normalized curved dome bezel width
+uniform float u_glassDispersion;  // Prismatic RGB chromatic split strength on curved glass bezels
 
 struct Light2D
 {
-	int type;			// 0=Directional, 1=Point, 2=Cone
+	int type;			// 0 = Directional, 1 = Point, 2 = Cone
 	vec2 position;		// World position
-	vec2 direction;		// Normalized direction vector (Directional & Cone)
-	vec4 color;			// RGB = color, A = intensity
+	vec2 direction;		// Normalized direction (toward light for Directional; forward axis for Cone)
+	vec4 color;			// sRGB color in .rgb, intensity in .a
 	float radius;		// Attenuation radius (Point & Cone)
 	float coneAngle;	// Cone half-angle in radians
 	float conePenumbra; // Cone penumbra angle in radians
 	int castShadows;	// 1 = true, 0 = false
 };
 
-struct Material2D
-{
-	vec4 color;
-	vec4 secondaryColor;
-	int pattern;
-	float patternScale;
-};
-
 uniform int u_numLights;
 uniform Light2D u_lights[8];
-uniform Material2D u_materials[16];
 
-// For cast shadows and ambient occlusion, long shadows use the JFA-corrected flood texture (.z = signed squared
-// aspect-corrected UV distance, negative inside). Short shadows skip JFA and sample the uncorrected SDF texture (.x =
-// signed distance in screen-width units, divided by 1 + u_overscan to match overscan-texture-width UV units).
-float mapOutside(vec2 p)
+const int MAX_SHADOW_STEPS = 96;
+const float SHADOW_VALUE = 0.80;
+const float SHORT_SHADOW_WORLD_DIST = 0.45;
+
+// 8-tap golden-angle Vogel disk offsets for smooth frosted liquid glass blur
+const vec2 VOGEL_8[8] = vec2[8](vec2(0.3536, 0.0000), vec2(-0.4519, 0.4132), vec2(0.0681, -0.7038),
+								vec2(0.5621, 0.5698), vec2(-0.8407, -0.1592), vec2(0.6295, -0.6808),
+								vec2(-0.0772, 0.9355), vec2(-0.6248, -0.7775));
+
+// -----------------------------------------------------------------------------
+// Color & coordinate helpers
+// -----------------------------------------------------------------------------
+
+float luma(vec3 c)
 {
-	// Remap screen UV to overscan texture UV
-	vec2 overscanUV = 0.5 + (p - 0.5) / (1.0 + u_overscan);
-#ifdef LONG_SHADOWS
-	return sqrt(max(texture(t_floodTexture, overscanUV).z, 0.0));
+	return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// Color-preserving HDR soft-shoulder tone mapper (exact 1:1 identity below 0.82 linear
+// so palette colors stay faithful, with smooth C1 rolloff on HDR emitters & glass glints).
+vec3 softToneMap(vec3 x)
+{
+	x = max(x, vec3(0.0));
+	float peak = max(x.r, max(x.g, x.b));
+	const float startCompression = 0.82;
+	if (peak <= startCompression)
+	{
+		return x;
+	}
+	float d = 1.0 - startCompression;
+	float newPeak = startCompression + d * (1.0 - exp(-(peak - startCompression) / d));
+	float tDesat = clamp((peak - startCompression) / (peak + 2.2), 0.0, 1.0);
+	float desat = tDesat * tDesat * 0.78;
+	vec3 scaled = x * (newPeak / peak);
+	return mix(scaled, vec3(newPeak), desat);
+}
+
+vec2 toOverscanUV(vec2 screenUV)
+{
+	return 0.5 + (screenUV - 0.5) / (1.0 + u_overscan);
+}
+
+vec2 toScreenUV(vec2 overscanUV)
+{
+	return 0.5 + (overscanUV - 0.5) * (1.0 + u_overscan);
+}
+
+bool inUnit(vec2 uv)
+{
+	return uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0;
+}
+
+// Converts raw distance texture value to overscan-width isotropic UV units
+float rawToIso(float rawDist)
+{
+#ifdef UI_PIPELINE
+	return (rawDist * 2.0) / (1.0 + u_overscan);
 #else
-	return max(texture(t_floodTexture, overscanUV).x, 0.0) / (1.0 + u_overscan);
+	return rawDist / (1.0 + u_overscan);
 #endif
 }
 
-// Signed variant for debugging: real distance with the inside negative, in distance texture units
-float mapOutsideSigned(vec2 p)
+// -----------------------------------------------------------------------------
+// Signed distance & smooth JFA normal reconstruction
+// -----------------------------------------------------------------------------
+
+#ifdef JFA_NORMALS
+// Exact signed Euclidean distance at an integer JFA texel (sign from raw SDF, magnitude from JFA)
+float fetchSignedJfaTexel(ivec2 c, out bool valid)
 {
-	vec2 overscanUV = 0.5 + (p - 0.5) / (1.0 + u_overscan);
-#ifdef LONG_SHADOWS
-	float z = texture(t_floodTexture, overscanUV).z;
-	return sign(z) * sqrt(abs(z)) * (1.0 + u_overscan);
-#else
-	return texture(t_floodTexture, overscanUV).x;
+	float r = rawToIso(texelFetch(t_rawDistanceOverscan, c, 0).x);
+	vec4 f = texelFetch(t_floodTexture, c, 0);
+	valid = f.w > 0.5;
+	return valid ? ((r <= 0.0 ? -1.0 : 1.0) * f.z) : r;
+}
 #endif
+
+// Reconstructs smooth signed distance (overscan-width isotropic UV units) using:
+//   - raw signed SDF for inside/outside sign
+//   - unsigned JFA Euclidean distance everywhere else (both inside and outside)
+// Near the zero contour (< 1.8 texels), performs exact signed 2x2 bilinear interpolation
+// (applying each corner's sign BEFORE mixing) so unsigned |d| never folds across d == 0.
+// Away from the contour, requires flood.w > 0.999 so unseeded short-reach texels (1000.0)
+// can never leak in through bilinear filtering.
+float sampleSignedIso(vec2 overscanUV, float jfaTexelIso)
+{
+	float rawIso = rawToIso(texture(t_rawDistanceOverscan, overscanUV).x);
+#ifdef JFA_NORMALS
+	if (abs(rawIso) < 1.8 * jfaTexelIso)
+	{
+		vec2 res = max(vec2(u_distResolution), vec2(1.0));
+		ivec2 maxC = max(u_distResolution - ivec2(1), ivec2(0));
+		vec2 p = overscanUV * res - vec2(0.5);
+		ivec2 c0 = ivec2(floor(p));
+		vec2 f = clamp(p - vec2(c0), vec2(0.0), vec2(1.0));
+
+		bool v00, v10, v01, v11;
+		float d00 = fetchSignedJfaTexel(clamp(c0, ivec2(0), maxC), v00);
+		float d10 = fetchSignedJfaTexel(clamp(c0 + ivec2(1, 0), ivec2(0), maxC), v10);
+		float d01 = fetchSignedJfaTexel(clamp(c0 + ivec2(0, 1), ivec2(0), maxC), v01);
+		float d11 = fetchSignedJfaTexel(clamp(c0 + ivec2(1, 1), ivec2(0), maxC), v11);
+
+		if (v00 && v10 && v01 && v11)
+		{
+			return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+		}
+		return rawIso;
+	}
+
+	vec4 flood = texture(t_floodTexture, overscanUV);
+	if (flood.w > 0.999)
+	{
+		return (rawIso <= 0.0 ? -1.0 : 1.0) * flood.z;
+	}
+#endif
+	return rawIso;
 }
 
-vec2 softShadow(vec2 ro, vec2 rd, float initialDistance, float far, float k)
+// 4-tap isotropic central difference of the reconstructed signed distance field
+vec2 sampleSignedGradIso(vec2 overscanUV, float epsIso, float aspectRatio, float jfaTexelIso)
 {
-	if (initialDistance >= far)
-		return vec2(far, 1.0); // Already beyond max distance, fully lit
+	vec2 ex = vec2(epsIso, 0.0);
+	vec2 ey = vec2(0.0, epsIso * aspectRatio);
+	float dR = sampleSignedIso(clamp(overscanUV + ex, 0.0, 1.0), jfaTexelIso);
+	float dL = sampleSignedIso(clamp(overscanUV - ex, 0.0, 1.0), jfaTexelIso);
+	float dT = sampleSignedIso(clamp(overscanUV + ey, 0.0, 1.0), jfaTexelIso);
+	float dB = sampleSignedIso(clamp(overscanUV - ey, 0.0, 1.0), jfaTexelIso);
+	return vec2(dR - dL, dT - dB) / max(2.0 * epsIso, 1e-6);
+}
+
+// 8-tap isotropic Sobel gradient for smooth medial-axis-aware interior normals
+vec2 sampleSmoothGradIso(vec2 overscanUV, float epsIso, float aspectRatio, float jfaTexelIso)
+{
+	float ex = epsIso;
+	float ey = epsIso * aspectRatio;
+	float tl = sampleSignedIso(clamp(overscanUV + vec2(-ex, ey), 0.0, 1.0), jfaTexelIso);
+	float tc = sampleSignedIso(clamp(overscanUV + vec2(0.0, ey), 0.0, 1.0), jfaTexelIso);
+	float tr = sampleSignedIso(clamp(overscanUV + vec2(ex, ey), 0.0, 1.0), jfaTexelIso);
+	float ml = sampleSignedIso(clamp(overscanUV + vec2(-ex, 0.0), 0.0, 1.0), jfaTexelIso);
+	float mr = sampleSignedIso(clamp(overscanUV + vec2(ex, 0.0), 0.0, 1.0), jfaTexelIso);
+	float bl = sampleSignedIso(clamp(overscanUV + vec2(-ex, -ey), 0.0, 1.0), jfaTexelIso);
+	float bc = sampleSignedIso(clamp(overscanUV + vec2(0.0, -ey), 0.0, 1.0), jfaTexelIso);
+	float br = sampleSignedIso(clamp(overscanUV + vec2(ex, -ey), 0.0, 1.0), jfaTexelIso);
+
+	float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+	float gy = (tl + 2.0 * tc + tr) - (bl + 2.0 * bc + br);
+	return vec2(gx, gy) / max(8.0 * epsIso, 1e-6);
+}
+
+// Smooth pure raw SDF normal sampled from GL_LINEAR t_rawDistanceOverscan (never GL_NEAREST!)
+vec2 sampleRawNormalIso(vec2 overscanUV, float aspectRatio, float jfaTexelIso)
+{
+	float ex = max(0.85 * jfaTexelIso, 1e-4);
+	float ey = ex * aspectRatio;
+	float tl = texture(t_rawDistanceOverscan, clamp(overscanUV + vec2(-ex, ey), 0.0, 1.0)).x;
+	float tc = texture(t_rawDistanceOverscan, clamp(overscanUV + vec2(0.0, ey), 0.0, 1.0)).x;
+	float tr = texture(t_rawDistanceOverscan, clamp(overscanUV + vec2(ex, ey), 0.0, 1.0)).x;
+	float ml = texture(t_rawDistanceOverscan, clamp(overscanUV + vec2(-ex, 0.0), 0.0, 1.0)).x;
+	float mr = texture(t_rawDistanceOverscan, clamp(overscanUV + vec2(ex, 0.0), 0.0, 1.0)).x;
+	float bl = texture(t_rawDistanceOverscan, clamp(overscanUV + vec2(-ex, -ey), 0.0, 1.0)).x;
+	float bc = texture(t_rawDistanceOverscan, clamp(overscanUV + vec2(0.0, -ey), 0.0, 1.0)).x;
+	float br = texture(t_rawDistanceOverscan, clamp(overscanUV + vec2(ex, -ey), 0.0, 1.0)).x;
+
+	vec2 g = vec2((tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl), (tl + 2.0 * tc + tr) - (bl + 2.0 * bc + br));
+	float len2 = dot(g, g);
+	return (len2 > 1e-14) ? g * inversesqrt(len2) : vec2(0.0, 1.0);
+}
+
+// Safe unsigned distance lookup for sphere tracing (ignores unseeded 1000.0 bilinear neighbors)
+float sampleSafeUnsignedIso(vec2 overscanUV, float rawIso)
+{
+#ifdef JFA_NORMALS
+	vec4 flood = texture(t_floodTexture, overscanUV);
+	if (flood.w > 0.999)
+	{
+		return flood.z;
+	}
+#endif
+	return abs(rawIso);
+}
+
+// -----------------------------------------------------------------------------
+// Isotropic SDF soft shadows & background shading
+// -----------------------------------------------------------------------------
+
+// Returns vec2(closestT, visibility in [0, 1]).
+// Opaque shapes cast solid shadows; translucent glass transmits partial soft light.
+vec2 traceSoftShadowIso(vec2 startOverscanUV, vec2 unitDirIso, float maxDistIso, float k, float aspectRatio,
+						float jfaTexelIso)
+{
+	if (maxDistIso <= 1e-5)
+	{
+		return vec2(0.0, 1.0);
+	}
+
+	vec2 dirUV = vec2(unitDirIso.x, unitDirIso.y * aspectRatio);
+	float minStep = max(0.75 * jfaTexelIso, 1e-4);
+
+	float startRaw = rawToIso(texture(t_rawDistanceOverscan, startOverscanUV).x);
+	float startDist = sampleSafeUnsignedIso(startOverscanUV, startRaw);
+	if (startRaw > 0.0 && startDist >= maxDistIso)
+	{
+		return vec2(maxDistIso, 1.0);
+	}
 
 	float res = 1.0;
-	float t = initialDistance;
-	float closestT = far; // t at the point of closest approach to any occluder
+	float trans = 1.0;
+	float t = (startRaw > 0.0) ? max(minStep, startDist * 0.5) : minStep;
+	float closestT = maxDistIso;
 
-	for (int i = 0; i < MAX_STEPS; i++)
+	for (int i = 0; i < MAX_SHADOW_STEPS; ++i)
 	{
-		vec2 p = ro + rd * t;
-
-		// Check if ray has left the overscan texture bounds
-		float overscanMargin = 0.5 * u_overscan;
-		vec2 dist = abs(p - 0.5);
-		if (max(dist.x, dist.y) > 0.5 + overscanMargin)
+		if (t >= maxDistIso)
 		{
 			break;
 		}
 
-		float h = mapOutside(ro + rd * t);
-
-		float newRes = k * h / t;
-		if (newRes < res)
+		vec2 uv = startOverscanUV + dirUV * t;
+		if (!inUnit(uv))
 		{
-			res = newRes;
-			closestT = t;
+			break;
 		}
 
-		if (h <= 0.0 || res < EPSILON)
-			return vec2(t, 0.0); // Fully in shadow
-		if (t > far)
-			break; // Missed everything
+		float rawIso = rawToIso(texture(t_rawDistanceOverscan, uv).x);
+		float uDist = sampleSafeUnsignedIso(uv, rawIso);
 
-		t += h;
+		if (rawIso <= 0.0)
+		{
+			vec2 sUV = toScreenUV(uv);
+			float alpha = inUnit(sUV) ? texture(t_colorTexture, sUV).a : 1.0;
+			if (alpha >= 0.96)
+			{
+				return vec2(t, 0.0);
+			}
+			float glassStep = max(minStep * 2.0, uDist * 0.65);
+			trans *= exp(-glassStep * (4.0 + 28.0 * alpha * alpha));
+			if (trans < 0.04)
+			{
+				return vec2(t, 0.0);
+			}
+			closestT = min(closestT, t);
+			t += glassStep;
+			continue;
+		}
+
+		float penumbra = k * uDist / max(t, minStep);
+		if (penumbra < res)
+		{
+			res = penumbra;
+			closestT = t;
+		}
+		if (res < 0.02)
+		{
+			vec2 nearUV = clamp(uv + dirUV * max(uDist, minStep), 0.0, 1.0);
+			vec2 sUV = toScreenUV(nearUV);
+			float nearAlpha = inUnit(sUV) ? texture(t_colorTexture, sUV).a : 1.0;
+			if (nearAlpha >= 0.96)
+			{
+				return vec2(t, 0.0);
+			}
+			res = mix(1.0, res, clamp(nearAlpha * 1.15, 0.18, 1.0));
+		}
+
+		t += max(uDist * 0.95, minStep);
 	}
 
-	return vec2(closestT, clamp(res, 0.0, 1.0));
+	return vec2(closestT, clamp(res * trans, 0.0, 1.0));
 }
 
-float renderShadows(vec2 uv, vec2 rd)
+float evalDirectionalShadow(vec2 oUV, vec2 rd, float zoom, float aspectRatio, float overscanScale, float jfaTexelIso)
 {
-	float mapDistance = mapOutside(uv);
-
 #ifdef LONG_SHADOWS
-	float softShadowK = 16.0;
-	float shadowFar = FAR;
+	float shadowK = 14.0;
+	float farIso = 1.45;
 #else
-	float softShadowK = 2.0;
-	float zoom = -u_camMatrix[3].z;
-	float shadowFar = min(FAR, SHADOW_WORLD_DISTANCE / zoom);
+	float shadowK = 3.5;
+	float farIso = min(1.45, SHORT_SHADOW_WORLD_DIST / max(zoom * overscanScale, 1e-4));
 #endif
-
-	vec2 raymarchInfo = softShadow(uv, rd, mapDistance, shadowFar, softShadowK);
-	float d = raymarchInfo.x;
-	float shadowFactor = raymarchInfo.y;
-
+	vec2 info = traceSoftShadowIso(oUV, rd, farIso, shadowK, aspectRatio, jfaTexelIso);
+	float vis = info.y;
 #ifndef LONG_SHADOWS
-	float fadeFactor = 1.0 - smoothstep(shadowFar * 0.2, shadowFar, d);
-	shadowFactor = mix(1.0, shadowFactor, fadeFactor);
+	float fade = 1.0 - smoothstep(farIso * 0.25, farIso, info.x);
+	vis = mix(1.0, vis, fade);
+#endif
+	return vis;
+}
+
+// Shades a linear background pixel (used directly outside shapes and behind refracting glass)
+vec3 shadeBackgroundLinear(vec2 sampleScreenUV, vec3 bgLinear, float zoom, float aspectRatio, float overscanScale,
+						   float jfaTexelIso, vec3 shadowTintLin, bool includeLocalLightGlow)
+{
+	vec2 oUV = toOverscanUV(sampleScreenUV);
+	float rawIso = rawToIso(texture(t_rawDistanceOverscan, oUV).x);
+	float uDistIso = sampleSafeUnsignedIso(oUV, rawIso);
+	float outerDistH = max(rawIso > 0.0 ? uDistIso : 0.0, 0.0) * overscanScale * aspectRatio;
+
+	float minShadow = 1.0;
+	vec3 localGlow = vec3(0.0);
+
+#ifdef SHADOWS_ENABLED
+	if (rawIso > 0.0)
+	{
+		if (u_numLights == 0)
+		{
+			float vis = evalDirectionalShadow(oUV, vec2(0.70710678, 0.70710678), zoom, aspectRatio, overscanScale,
+											  jfaTexelIso);
+			minShadow = mix(SHADOW_VALUE, 1.0, vis);
+		}
+		else
+		{
+			vec2 ndc = 2.0 * sampleScreenUV - 1.0;
+			ndc.x *= aspectRatio;
+			vec2 worldPos = zoom * ndc - u_camMatrix[3].xy;
+			float worldToIso = 1.0 / max(2.0 * zoom * aspectRatio * overscanScale, 1e-5);
+
+			for (int i = 0; i < u_numLights && i < 8; ++i)
+			{
+				Light2D light = u_lights[i];
+				if (light.type == 0) // Directional
+				{
+					if (light.castShadows != 0)
+					{
+						float vis = evalDirectionalShadow(oUV, normalize(light.direction), zoom, aspectRatio,
+														  overscanScale, jfaTexelIso);
+						minShadow = min(minShadow, mix(SHADOW_VALUE, 1.0, vis));
+					}
+				}
+				else // Point (1) or Cone (2)
+				{
+					vec2 toLight = light.position - worldPos;
+					float distWorld = length(toLight);
+					if (distWorld >= light.radius || light.radius <= 1e-5)
+					{
+						continue;
+					}
+					float att = clamp(1.0 - distWorld / light.radius, 0.0, 1.0);
+					att *= att;
+
+					vec2 rd = (distWorld > 1e-5) ? (toLight / distWorld) : vec2(0.0, 1.0);
+					float factor = att;
+					if (light.type == 2)
+					{
+						vec2 coneDir = normalize(light.direction);
+						float cosAngle = dot(-rd, coneDir);
+						float innerCos = cos(light.coneAngle - light.conePenumbra);
+						float outerCos = cos(light.coneAngle);
+						float coneFactor = clamp((cosAngle - outerCos) / max(innerCos - outerCos, 1e-4), 0.0, 1.0);
+						factor *= smoothstep(0.0, 1.0, coneFactor);
+					}
+					if (factor <= 1e-4)
+					{
+						continue;
+					}
+
+					float vis = 1.0;
+					if (light.castShadows != 0)
+					{
+						vis = traceSoftShadowIso(oUV, rd, distWorld * worldToIso, 10.0, aspectRatio, jfaTexelIso).y;
+						minShadow = min(minShadow, mix(1.0, mix(SHADOW_VALUE, 1.0, vis), factor));
+					}
+					if (includeLocalLightGlow)
+					{
+						localGlow += toLinear(light.color.rgb) * (light.color.a * factor * vis);
+					}
+				}
+			}
+		}
+	}
 #endif
 
-	return mix(SHADOW_VALUE, 1.0, shadowFactor);
+	// Soft tinted contact AO around exterior boundaries (gentle around low-alpha crystal glass)
+	float maxAoH = u_ambienOcclusionRadius * 0.001;
+	float contactAO = 1.0;
+	if (rawIso > 0.0 && maxAoH > 1e-6 && outerDistH < maxAoH)
+	{
+		float nearAlpha = 1.0;
+#ifdef JFA_NORMALS
+		ivec2 jMax = max(u_distResolution - ivec2(1), ivec2(0));
+		ivec2 jCoord = clamp(ivec2(floor(oUV * vec2(u_distResolution))), ivec2(0), jMax);
+		vec4 fNear = texelFetch(t_floodTexture, jCoord, 0);
+		if (fNear.w > 0.5)
+		{
+			vec2 jCenter = (vec2(jCoord) + vec2(0.5)) / max(vec2(u_distResolution), vec2(1.0));
+			vec2 surfScreenUV = toScreenUV(clamp(jCenter + fNear.xy, 0.0, 1.0));
+			if (inUnit(surfScreenUV))
+			{
+				nearAlpha = clamp(texture(t_colorTexture, surfScreenUV).a, 0.0, 1.0);
+			}
+		}
+#endif
+		float glassAoScale = mix(0.22, 1.0, smoothstep(0.0, 0.75, nearAlpha));
+		float rawContact = smoothstep(0.0, maxAoH, outerDistH);
+		contactAO = mix(1.0, rawContact, clamp(u_ambienOcclusionStrength * 1.15 * glassAoScale, 0.0, 0.85));
+	}
+
+	float litFactor = clamp((minShadow - SHADOW_VALUE) / (1.0 - SHADOW_VALUE), 0.0, 1.0);
+	vec3 shadowTrans = mix(shadowTintLin, vec3(1.0), litFactor);
+	vec3 contactTrans = mix(mix(shadowTintLin * 0.75, vec3(1.0), 0.25), vec3(1.0), contactAO);
+	vec3 shadedBg = bgLinear * shadowTrans * contactTrans;
+
+	if (includeLocalLightGlow)
+	{
+		shadedBg += localGlow * (bgLinear * 0.65 + vec3(0.12));
+	}
+	return shadedBg;
 }
 
-float mapInside(vec2 p)
-{
-	return texture(t_distanceSampledTexture, p).x;
-}
-
-vec2 calculateLightForRay(vec2 uv, vec2 rd, vec2 normal, float shadows, float innerDistance, float edgeThickness)
-{
-	float lightNormalDot = -(dot(-rd, normal));
-
-	float shadowVisibility = smoothstep(SHADOW_VALUE, 1.0, shadows);
-	float borderMask = 1.0 - smoothstep(0.0, max(edgeThickness, 0.0001), innerDistance);
-
-	float diffuse = 1.0;
-	float extraLight = max(0.0, 0.5 * lightNormalDot) * shadowVisibility * borderMask;
-
-	return vec2(diffuse, extraLight);
-}
+// -----------------------------------------------------------------------------
+// Main
+// -----------------------------------------------------------------------------
 
 void main()
 {
 	vec2 screenUV = v_texCoord;
-	vec4 colorSample = texture(t_colorTexture, screenUV);
-	vec3 color = toSRGB(colorSample.rgb);
-	float alpha = colorSample.a;
-	vec4 data = texture(t_distanceSampledTexture, screenUV);
-	float distance = data.x;
-	int materialId = int(data.y);
-
-	int matIdx = (materialId >= 0 && materialId < 16) ? materialId : 0;
-	Material2D mat = u_materials[matIdx];
-
-	float zoom = -u_camMatrix[3].z;
-	float aspectRatio = u_resolution.x / u_resolution.y;
+	float aspectRatio = u_resolution.x / max(u_resolution.y, 1.0);
+	float invAspect = 1.0 / max(aspectRatio, 1e-5);
 	float overscanScale = 1.0 + u_overscan;
+	float zoom = max(-u_camMatrix[3].z, 1e-4);
 
-	vec2 uv = (2.0 * screenUV) - 1.0;
-	uv *= overscanScale;
-	uv.x *= aspectRatio;
-	vec2 worldPos = (zoom * uv) - u_camMatrix[3].xy;
+	float jfaTexelIso = 1.0 / max(float(u_distResolution.x), 1.0);
+	vec2 overscanUV = toOverscanUV(screenUV);
 
-#ifdef SHADOWS_ENABLED
-	float correctedDistance = mapOutside(screenUV);
-#endif
-
-	// Calculate normal
-	vec2 p = screenUV;
-	float d1 = mapInside(p + vec2(NORMAL_EPSILON, 0.0)) - mapInside(p - vec2(NORMAL_EPSILON, 0.0));
-	float d2 = mapInside(p + vec2(0.0, NORMAL_EPSILON)) - mapInside(p - vec2(0.0, NORMAL_EPSILON));
-	vec2 g = vec2(d1, d2);
-	float len2 = dot(g, g);
-	vec2 normal = (len2 > 1e-8) ? g * inversesqrt(len2) : vec2(0.0);
+	// 1. Raw signed distance strictly determines inside/outside and antialiased silhouette
+	float rawDist = texture(t_distanceSampledTexture, screenUV).x;
+	float rawIso = rawToIso(rawDist);
+	bool isInside = rawDist <= 0.0;
 
 #ifdef ANTIALIASING
-	float maxSmoothing = 2.0 * overscanScale / u_resolution.y;
-	float smoothing = min(1.0 * fwidth(distance), maxSmoothing);
-	float shapeFactor = 1.0 - smoothstep(-smoothing, smoothing, distance);
+	float maxSmoothing = 2.0 * overscanScale / max(u_resolution.y, 1.0);
+	float smoothing = min(fwidth(rawDist), maxSmoothing);
+	float shapeFactor = 1.0 - smoothstep(-smoothing, smoothing, rawDist);
 #else
-	float smoothing = 1.0 / u_resolution.y;
-	float shapeFactor = distance <= 0.0 ? 1.0 : 0.0;
+	float shapeFactor = isInside ? 1.0 : 0.0;
 #endif
+
+	// 2. Blended linear material color & properties
+	vec4 colorSample = texture(t_colorTexture, screenUV);
+	vec4 propsSample = texture(t_propsTexture, screenUV);
+	vec3 albedoLinear = clamp(colorSample.rgb, vec3(0.0), vec3(1.0));
+	float alpha = clamp(colorSample.a, 0.0, 1.0);
+	float emission = max(propsSample.x, 0.0);
+	float matSSS = clamp(propsSample.y, 0.0, 2.0);
+	float roughness = clamp(propsSample.z, 0.0, 1.0);
 
 #ifdef DEBUG_SHOW_COLORS
-	shapeFactor = 1.0;
+	FragColor = vec4(toSRGB(albedoLinear), 1.0);
+	return;
 #endif
 
-	float baseLightShadowOffset = min(0.005 * zoom, 0.3);
-	float lightShadowOffset = max(baseLightShadowOffset / (zoom * overscanScale), 4.0 * smoothing);
-#ifndef LONG_SHADOWS
-	// Only offset rays inside/on shapes (for rim highlight) so exterior short shadows attach to the caster
-	lightShadowOffset *= shapeFactor;
-#endif
-	float highlightThickness = smoothing;
-
-	vec3 accumulatedShapeDiffuse = vec3(0.0);
-	vec3 accumulatedShapeHighlight = vec3(0.0);
-	float minShadowValue = 1.0;
-
-	int activeLightCount = u_numLights;
-	if (activeLightCount == 0)
-	{
-		// Default fallback directional light
-		vec2 rd = vec2(0.7071, 0.7071);
-#ifdef SHADOWS_ENABLED
-		float shadows = renderShadows(screenUV + (lightShadowOffset * rd), rd);
+	// 3. Corrected Euclidean distance from unsigned JFA (sign from raw SDF)
+#ifdef JFA_NORMALS
+	ivec2 jfaMax = max(u_distResolution - ivec2(1), ivec2(0));
+	ivec2 jfaCoord = clamp(ivec2(floor(overscanUV * vec2(u_distResolution))), ivec2(0), jfaMax);
+	vec4 floodNearest = texelFetch(t_floodTexture, jfaCoord, 0);
+	bool jfaValid = floodNearest.w > 0.5;
+	float blendedSignedIso = sampleSignedIso(overscanUV, jfaTexelIso);
+	float uDistIso = jfaValid ? abs(blendedSignedIso) : abs(rawIso);
 #else
-		float shadows = 1.0;
+	vec4 floodNearest = vec4(0.0, 0.0, abs(rawIso), 0.0);
+	bool jfaValid = false;
+	float blendedSignedIso = rawIso;
+	float uDistIso = abs(rawIso);
 #endif
-		vec2 lightFactors = calculateLightForRay(screenUV, rd, normal, shadows, -distance, highlightThickness);
-		accumulatedShapeDiffuse += vec3(lightFactors.x);
-		accumulatedShapeHighlight += vec3(lightFactors.y);
-		minShadowValue = min(minShadowValue, shadows);
+
+	float isoToScreenH = overscanScale * aspectRatio;
+	float innerDepthH = max(-blendedSignedIso, 0.0) * isoToScreenH;
+
+#if defined(DEBUG_SHOW_DISTANCE) || defined(DEBUG_SHOW_LIGHTING_DISTANCE)
+	float jfaScreenW = blendedSignedIso * overscanScale;
+#if defined(DEBUG_SHOW_DISTANCE) && defined(DEBUG_SHOW_LIGHTING_DISTANCE)
+	float debugSource = (mod(u_time, 2.0) < 1.0) ? rawDist : jfaScreenW;
+#elif defined(DEBUG_SHOW_DISTANCE)
+	float debugSource = rawDist;
+#else
+	float debugSource = jfaScreenW;
+#endif
+	float dd = 0.5 * debugSource;
+	float rings = 0.5 * (cos(500.0 * dd) + 1.0);
+	vec3 debugCol = dd > 0.0 ? mix(vec3(1.0), vec3(0.2), rings)
+							 : clamp(dd + 1.0, 0.2, 1.0) * mix(vec3(1.0, 0.2, 0.2), vec3(0.95, 0.55, 0.55), rings);
+	FragColor = vec4(debugCol, 1.0);
+	return;
+#endif
+
+	// 4. Lossless passthrough for UI pipeline outside UI shapes (avoids double tone-mapping world buffer)
+	vec3 rawBgSRGB = texture(t_backgroundTexture, screenUV).rgb;
+#ifdef UI_PIPELINE
+	if (shapeFactor <= 1e-4)
+	{
+		float outerDistH = max(blendedSignedIso, 0.0) * isoToScreenH;
+		float maxAoH = u_ambienOcclusionRadius * 0.001;
+		if (u_ambienOcclusionStrength <= 1e-4 || outerDistH >= maxAoH)
+		{
+			FragColor = vec4(rawBgSRGB, 1.0);
+			return;
+		}
+	}
+#endif
+
+	vec3 bgLinear = toLinear(rawBgSRGB);
+	vec3 shadowTintLin = toLinear(u_shadowTint);
+
+	// 5. Shaded unrefracted background (early-out outside shapes — skips all normal & bevel math!)
+	vec3 shadedBg = bgLinear;
+	if (shapeFactor < 0.999)
+	{
+		shadedBg =
+			shadeBackgroundLinear(screenUV, bgLinear, zoom, aspectRatio, overscanScale, jfaTexelIso, shadowTintLin, true);
+	}
+
+	if (shapeFactor <= 1e-4)
+	{
+#ifdef UI_PIPELINE
+		FragColor = vec4(toSRGB(clamp(shadedBg, 0.0, 1.0)), 1.0);
+#else
+		FragColor = vec4(toSRGB(softToneMap(shadedBg)), 1.0);
+#endif
+		return;
+	}
+
+	// 6. Smooth medial-axis-aware 2D & 2.5D normals from unsigned JFA
+	vec2 rawN = sampleRawNormalIso(overscanUV, aspectRatio, jfaTexelIso);
+	vec2 normalSharp = rawN;
+	vec2 normalSmooth = rawN;
+	float medialFade = 1.0;
+
+	float bevelH = max(u_liquidBevelWidth, 0.002);
+	float bevelIso = bevelH / max(isoToScreenH, 1e-5);
+	float sssRadH = max(u_sssRadius * (0.65 + 0.55 * matSSS), 0.002);
+
+#ifdef JFA_NORMALS
+	if (jfaValid)
+	{
+		vec2 gSharp = sampleSignedGradIso(overscanUV, max(1.0 * jfaTexelIso, 1e-4), aspectRatio, jfaTexelIso);
+		float gsLen2 = dot(gSharp, gSharp);
+		vec2 jfaSharpN = (gsLen2 > 1e-8) ? gSharp * inversesqrt(gsLen2) : rawN;
+		vec2 blendedSharp = mix(rawN, jfaSharpN, smoothstep(0.5 * jfaTexelIso, 2.0 * jfaTexelIso, uDistIso));
+		float bsLen2 = dot(blendedSharp, blendedSharp);
+		normalSharp = (bsLen2 > 1e-8) ? blendedSharp * inversesqrt(bsLen2) : rawN;
+
+		// Depth-adaptive Sobel radius: crisp edges near perimeter, rounded off across medial axes
+		float smoothRadius = clamp(max(1.8 * jfaTexelIso, uDistIso * 0.55), 1.8 * jfaTexelIso,
+								   max(6.5 * jfaTexelIso, bevelIso * 0.42));
+		vec2 gSmooth = sampleSmoothGradIso(overscanUV, smoothRadius, aspectRatio, jfaTexelIso);
+		float gMag = length(gSmooth);
+		if (gMag > 1e-4)
+		{
+			normalSmooth = mix(rawN, gSmooth / gMag, smoothstep(0.25 * jfaTexelIso, 1.75 * jfaTexelIso, uDistIso));
+			float nsLen2 = dot(normalSmooth, normalSmooth);
+			normalSmooth = (nsLen2 > 1e-8) ? normalSmooth * inversesqrt(nsLen2) : normalSharp;
+		}
+		else
+		{
+			normalSmooth = normalSharp;
+		}
+		float ridgeWeight = smoothstep(0.12, 0.94, gMag);
+		medialFade = mix(1.0, ridgeWeight, smoothstep(0.8 * jfaTexelIso, 3.0 * jfaTexelIso, uDistIso));
+	}
+#endif
+
+	// 2.5D curved dome normal (used for Liquid Glass refraction/highlights & debug normal view)
+	float glassness = 1.0 - alpha;
+	float depthT = clamp(innerDepthH / bevelH, 0.0, 1.0);
+	float invT = 1.0 - depthT;
+	float bevelExp = mix(1.55, 2.05, glassness);
+	float maxTilt = mix(0.86, 0.94, glassness);
+	vec2 nXY = normalSmooth * (pow(invT, bevelExp) * maxTilt * medialFade);
+	vec3 normal3D = normalize(vec3(nXY, sqrt(max(1.0 - dot(nXY, nXY), 0.04))));
+
+	vec2 snXY = normalSharp * (pow(invT, 3.2) * 0.95 * mix(1.0, medialFade, smoothstep(0.0, 0.25, depthT)));
+	vec3 normal3DSharp = normalize(vec3(snXY, sqrt(max(1.0 - dot(snXY, snXY), 0.04))));
+
+#ifdef DEBUG_SHOW_NORMALS
+	vec3 dbgN = normal3D * 0.5 + 0.5;
+#ifdef UI_PIPELINE
+	vec3 dbgBg = toSRGB(clamp(shadedBg, 0.0, 1.0));
+#else
+	vec3 dbgBg = toSRGB(softToneMap(shadedBg));
+#endif
+	FragColor = vec4(mix(dbgBg, dbgN, shapeFactor), 1.0);
+	return;
+#endif
+
+	// 7. Continuous nearest-surface shadow origin (using fetched JFA texel's own raw sign)
+	vec2 ndc = 2.0 * screenUV - 1.0;
+	ndc.x *= aspectRatio;
+	vec2 worldPos = zoom * ndc - u_camMatrix[3].xy;
+	float worldToIso = 1.0 / max(2.0 * zoom * aspectRatio * overscanScale, 1e-5);
+
+#ifdef JFA_NORMALS
+	vec2 jfaCenterUV = (vec2(jfaCoord) + vec2(0.5)) / max(vec2(u_distResolution), vec2(1.0));
+	vec2 jfaSurfaceUV = jfaValid ? clamp(jfaCenterUV + floodNearest.xy, 0.0, 1.0) : overscanUV;
+	float jfaTexelSign = (texelFetch(t_rawDistanceOverscan, jfaCoord, 0).x <= 0.0) ? 1.0 : -1.0;
+#else
+	vec2 jfaSurfaceUV = overscanUV;
+	float jfaTexelSign = 1.0;
+#endif
+	vec2 nearDeltaIso = vec2(floodNearest.x, floodNearest.y / max(aspectRatio, 1e-5));
+	float nearLen = length(nearDeltaIso);
+	vec2 jfaOutIso = (jfaValid && nearLen > 1e-5) ? (jfaTexelSign * nearDeltaIso / nearLen) : normalSharp;
+
+	float edgeContW = 1.0 - smoothstep(1.2 * jfaTexelIso, 3.2 * jfaTexelIso, uDistIso);
+	vec2 contSurfUV =
+		clamp(overscanUV + vec2(normalSharp.x, normalSharp.y * aspectRatio) * (-blendedSignedIso), 0.0, 1.0);
+	vec2 surfaceUV = mix(jfaSurfaceUV, contSurfUV, edgeContW);
+	vec2 nearOutMix = mix(jfaOutIso, normalSharp, edgeContW);
+	float noLen2 = dot(nearOutMix, nearOutMix);
+	vec2 nearOutIso = (noLen2 > 1e-8) ? (nearOutMix * inversesqrt(noLen2)) : normalSharp;
+	vec2 shadowOriginUV =
+		clamp(surfaceUV + vec2(nearOutIso.x, nearOutIso.y * aspectRatio) * max(2.2 * jfaTexelIso, 1e-3), 0.0, 1.0);
+
+	// 8. Direct lighting (skip shadow raymarching deep inside flat opaque centers!)
+	bool nearEdge = innerDepthH < max(sssRadH * 2.2, bevelH * 1.35);
+	bool isGlass = alpha < 0.995;
+
+	vec3 directFrontRim = vec3(0.0);
+	vec3 directFrontSoft = vec3(0.0);
+	vec3 directOppRim = vec3(0.0);
+	vec3 glassSpecular = vec3(0.0);
+	vec3 directDiffuseColor = vec3(0.0);
+
+	float specExp = mix(110.0, 14.0, roughness * roughness);
+	float specNorm = mix(0.95, 0.22, roughness);
+	float rimSpecExp = mix(42.0, 8.0, roughness);
+	float bevelSpecMask = smoothstep(0.0, 0.35, invT) * smoothstep(0.0, 0.72, medialFade);
+	float rimSpecMask = smoothstep(0.0, 0.55, invT) * smoothstep(0.0, 0.78, medialFade);
+	const vec3 V = vec3(0.0, 0.0, 1.0);
+
+	if (u_numLights == 0)
+	{
+		vec2 rd = vec2(0.70710678, 0.70710678);
+		float vis = 1.0;
+#ifdef SHADOWS_ENABLED
+		if (nearEdge)
+		{
+			vis = evalDirectionalShadow(shadowOriginUV, rd, zoom, aspectRatio, overscanScale, jfaTexelIso);
+		}
+#endif
+		vec3 sunCol = vec3(1.0);
+		float ndlSharp = max(dot(normalSharp, rd), 0.0);
+		float ndlSoft = max(dot(normalSmooth, rd), 0.0) * smoothstep(0.0, 0.85, medialFade);
+		directFrontRim = sunCol * (ndlSharp * vis);
+		directFrontSoft = sunCol * (ndlSoft * vis);
+		directDiffuseColor = vec3(1.0);
+
+		if (isGlass && nearEdge)
+		{
+			directOppRim = sunCol * (max(dot(-normalSharp, rd), 0.0) * vis);
+			vec3 H = normalize(normalize(vec3(rd, 0.62)) + V);
+			float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
+			float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.6 * rimSpecMask;
+			glassSpecular = sunCol * ((spec + specRim) * vis);
+		}
 	}
 	else
 	{
-		for (int i = 0; i < activeLightCount && i < 8; ++i)
+		for (int i = 0; i < u_numLights && i < 8; ++i)
 		{
 			Light2D light = u_lights[i];
-			vec3 lightColor = light.color.rgb * light.color.a;
+			vec3 lightLin = toLinear(light.color.rgb) * light.color.a;
 
 			if (light.type == 0) // Directional
 			{
 				vec2 rd = normalize(light.direction);
-				float shadows = 1.0;
+				float vis = 1.0;
 #ifdef SHADOWS_ENABLED
-				if (light.castShadows != 0)
+				if (light.castShadows != 0 && nearEdge)
 				{
-					shadows = renderShadows(screenUV + (lightShadowOffset * rd), rd);
+					vis = evalDirectionalShadow(shadowOriginUV, rd, zoom, aspectRatio, overscanScale, jfaTexelIso);
 				}
 #endif
-				vec2 lightFactors = calculateLightForRay(screenUV, rd, normal, shadows, -distance, highlightThickness);
-				accumulatedShapeDiffuse += lightColor * lightFactors.x;
-				accumulatedShapeHighlight += lightColor * lightFactors.y;
-				minShadowValue = min(minShadowValue, shadows);
-			}
-			else if (light.type == 1) // Point
-			{
-				vec2 toFragWorld = worldPos - light.position;
-				float distWorld = length(toFragWorld);
-				if (distWorld < light.radius)
-				{
-					float att = clamp(1.0 - (distWorld / light.radius), 0.0, 1.0);
-					att = att * att; // quadratic falloff
+				float ndlSharp = max(dot(normalSharp, rd), 0.0);
+				float ndlSoft = max(dot(normalSmooth, rd), 0.0) * smoothstep(0.0, 0.85, medialFade);
+				directFrontRim += lightLin * (ndlSharp * vis);
+				directFrontSoft += lightLin * (ndlSoft * vis);
+				directDiffuseColor += lightLin;
 
-					vec2 rd = (distWorld > 1e-5) ? toFragWorld / distWorld : vec2(0.0, 1.0);
-					float shadows = 1.0;
-#ifdef SHADOWS_ENABLED
-					if (light.castShadows != 0)
-					{
-						shadows = renderShadows(screenUV + (lightShadowOffset * rd), rd);
-					}
-#endif
-					vec2 lightFactors =
-						calculateLightForRay(screenUV, rd, normal, shadows, -distance, highlightThickness);
-					accumulatedShapeDiffuse += lightColor * att * lightFactors.x;
-					accumulatedShapeHighlight += lightColor * att * lightFactors.y;
-					minShadowValue = min(minShadowValue, mix(1.0, shadows, att));
+				if (isGlass && nearEdge)
+				{
+					directOppRim += lightLin * (max(dot(-normalSharp, rd), 0.0) * vis);
+					vec3 H = normalize(normalize(vec3(rd, 0.62)) + V);
+					float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
+					float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.6 * rimSpecMask;
+					glassSpecular += lightLin * ((spec + specRim) * vis);
 				}
 			}
-			else if (light.type == 2) // Cone / Spot
+			else // Point (1) or Cone (2)
 			{
-				vec2 toFragWorld = worldPos - light.position;
-				float distWorld = length(toFragWorld);
-				if (distWorld < light.radius)
+				vec2 toLight = light.position - worldPos;
+				float distWorld = length(toLight);
+				if (distWorld >= light.radius || light.radius <= 1e-5)
 				{
-					float att = clamp(1.0 - (distWorld / light.radius), 0.0, 1.0);
-					att = att * att;
+					continue;
+				}
+				float att = clamp(1.0 - distWorld / light.radius, 0.0, 1.0);
+				att *= att;
 
-					vec2 toFragNorm = (distWorld > 1e-5) ? toFragWorld / distWorld : vec2(0.0, 1.0);
+				vec2 rd = (distWorld > 1e-5) ? (toLight / distWorld) : vec2(0.0, 1.0);
+				float factor = att;
+				if (light.type == 2)
+				{
 					vec2 coneDir = normalize(light.direction);
-					float cosAngle = dot(toFragNorm, coneDir);
+					float cosAngle = dot(-rd, coneDir);
 					float innerCos = cos(light.coneAngle - light.conePenumbra);
 					float outerCos = cos(light.coneAngle);
-					float coneFactor = clamp((cosAngle - outerCos) / max(innerCos - outerCos, 0.0001), 0.0, 1.0);
-					coneFactor = smoothstep(0.0, 1.0, coneFactor);
+					float coneFactor = clamp((cosAngle - outerCos) / max(innerCos - outerCos, 1e-4), 0.0, 1.0);
+					factor *= smoothstep(0.0, 1.0, coneFactor);
+				}
+				if (factor <= 1e-4)
+				{
+					continue;
+				}
 
-					if (coneFactor > 0.0)
-					{
-						vec2 rd = toFragNorm;
-						float shadows = 1.0;
+				float vis = 1.0;
 #ifdef SHADOWS_ENABLED
-						if (light.castShadows != 0)
-						{
-							shadows = renderShadows(screenUV + (lightShadowOffset * rd), rd);
-						}
+				if (light.castShadows != 0 && nearEdge)
+				{
+					vis =
+						traceSoftShadowIso(shadowOriginUV, rd, distWorld * worldToIso, 10.0, aspectRatio, jfaTexelIso).y;
+				}
 #endif
-						vec2 lightFactors =
-							calculateLightForRay(screenUV, rd, normal, shadows, -distance, highlightThickness);
-						accumulatedShapeDiffuse += lightColor * att * coneFactor * lightFactors.x;
-						accumulatedShapeHighlight += lightColor * att * coneFactor * lightFactors.y;
-						minShadowValue = min(minShadowValue, mix(1.0, shadows, att * coneFactor));
-					}
+				vec3 contrib = lightLin * (factor * vis);
+				float ndlSharp = max(dot(normalSharp, rd), 0.0);
+				float ndlSoft = max(dot(normalSmooth, rd), 0.0) * smoothstep(0.0, 0.85, medialFade);
+				directFrontRim += contrib * ndlSharp;
+				directFrontSoft += contrib * ndlSoft;
+				directDiffuseColor += lightLin * factor;
+
+				if (isGlass && nearEdge)
+				{
+					directOppRim += contrib * max(dot(-normalSharp, rd), 0.0);
+					vec3 H = normalize(normalize(vec3(rd, 0.55)) + V);
+					float spec = pow(max(dot(normal3D, H), 0.0), specExp) * specNorm * bevelSpecMask;
+					float specRim = pow(max(dot(normal3DSharp, H), 0.0), rimSpecExp) * 0.55 * rimSpecMask;
+					glassSpecular += contrib * (spec + specRim);
 				}
 			}
 		}
 	}
 
-	float shadows = minShadowValue;
-#ifndef SHADOWS_ENABLED
-	float t = SHADOW_VALUE;
+	// 9. Opaque liquid body: clean, vibrant, non-plastic flat core + soft internal SSS glow on lit edges
+	vec3 bodyMul = (u_numLights > 0) ? clamp(directDiffuseColor, vec3(0.18), vec3(2.0)) : vec3(1.0);
+	vec3 liquidBody = albedoLinear * bodyMul;
+
+#ifdef SUBSURFACE_SCATTERING
+	float sssGain = u_sssStrength * matSSS;
+	if (sssGain > 1e-4 && nearEdge)
+	{
+		float edgePxH = max(2.0 / max(u_resolution.y, 1.0), sssRadH * 0.14);
+		float sssShallow = exp(-innerDepthH / edgePxH);
+		float sssSoft = exp(-innerDepthH / max(sssRadH * 0.55, 0.002));
+
+		// Chromatic subsurface tint (preserves rich material color without chalky white plastic sheen;
+		// shadowTint floor ensures dark liquids like obsidian still show a clean subtle lit rim).
+		vec3 satScatter = pow(max(albedoLinear, vec3(0.015)), vec3(0.55));
+		vec3 rimTint = mix(max(satScatter, shadowTintLin * 0.35), vec3(1.0), 0.14);
+		vec3 scatterTint = mix(albedoLinear, satScatter, 0.65);
+
+		liquidBody += (rimTint * directFrontRim * (0.48 * sssShallow) +
+					   scatterTint * directFrontSoft * (0.28 * sssSoft)) *
+					  sssGain;
+	}
 #else
-	float t = shadows;
+	if (nearEdge)
+	{
+		float rimPx = max(2.0 / max(u_resolution.y, 1.0), 0.0025);
+		float borderMask = 1.0 - smoothstep(0.0, rimPx, innerDepthH);
+		vec3 rimTint = mix(albedoLinear, shadowTintLin, 0.35);
+		liquidBody += rimTint * directFrontRim * (0.5 * borderMask);
+	}
 #endif
 
-#ifdef SHADOWS_ENABLED
-	float screenDistance = correctedDistance * overscanScale * aspectRatio;
-#else
-	float screenDistance = max(0.0, distance) * 2.0 * aspectRatio;
-#endif
-	float maxAoDistance = u_ambienOcclusionRadius * 0.001;
-	float aoBlendFactor = (maxAoDistance > 1e-6) ? smoothstep(0.0, maxAoDistance, screenDistance) : 1.0;
-	float fadeToFull = smoothstep(u_ambienOcclusionStrength, 1.0, t);
-	float ao = mix(aoBlendFactor, 1.0, fadeToFull);
-	shadows *= ao;
-
-	shadows = mix(shadows, 1.0, shapeFactor);
-
-	// Refraction
+	// 10. Transparent Liquid Glass refraction & rim optics (active only when alpha < 1.0)
+	vec3 finalShapeLinear = liquidBody;
+	if (isGlass)
+	{
+		vec3 refrLitBg;
 #ifdef REFRACTION
-	float effectiveRefraction = u_refractionIntensity;
-	float refractionDistance = -1.0 / (1.0 - clamp(((-distance * 100.0) + 1.0), 0.0, 10.0));
-	refractionDistance = max(0.0, refractionDistance - 0.1);
-	vec2 backgroundOffset = 0.01 * shapeFactor * refractionDistance * normal * effectiveRefraction;
-	backgroundOffset.x *= u_resolution.y / u_resolution.x;
+		// 2.5D Snell's law curved bezel lensing (strong edge warp, crystal-clear center)
+		float ior = mix(1.42, 1.56, glassness);
+		vec3 refrRay = refract(vec3(0.0, 0.0, -1.0), normal3D, 1.0 / ior);
+		float rimCurve = clamp(1.0 - normal3D.z, 0.0, 1.0);
+		float bezelWarp = 0.092 * u_refractionIntensity * (0.28 + 0.72 * pow(invT, 0.72)) * (0.35 + 0.65 * glassness);
+		vec2 refrOffset = refrRay.xy * bezelWarp;
+		refrOffset.x *= invAspect;
 
-	vec2 finalUV = screenUV + backgroundOffset;
-	ivec2 texSize = textureSize(t_backgroundTexture, 0);
-	vec2 texelSize = 1.0 / vec2(texSize);
+		// Subtle prismatic RGB chromatic dispersion on the curved bezel
+		float disp = u_glassDispersion * (0.06 + 0.42 * rimCurve) * glassness;
+		vec2 uvG = clamp(screenUV + refrOffset, vec2(0.001), vec2(0.999));
+		vec2 uvR = clamp(screenUV + refrOffset * (1.0 - disp), vec2(0.001), vec2(0.999));
+		vec2 uvB = clamp(screenUV + refrOffset * (1.0 + disp), vec2(0.001), vec2(0.999));
 
-	vec2 uv0 = finalUV + vec2(-0.125, -0.375) * texelSize;
-	vec2 uv1 = finalUV + vec2(0.375, -0.125) * texelSize;
-	vec2 uv2 = finalUV + vec2(0.125, 0.375) * texelSize;
-	vec2 uv3 = finalUV + vec2(-0.375, 0.125) * texelSize;
+		// Roughness-driven frosted backdrop blur (9-tap Vogel disk in linear light space)
+		float blurRadH = (0.0008 + roughness * roughness * 0.015) * (0.3 + 0.7 * glassness);
+#ifdef UI_PIPELINE
+		blurRadH *= 0.55;
+#endif
+		vec2 blurRadUV = vec2(blurRadH * invAspect, blurRadH);
 
-	vec3 col0 = texture(t_backgroundTexture, uv0).rgb;
-	vec3 col1 = texture(t_backgroundTexture, uv1).rgb;
-	vec3 col2 = texture(t_backgroundTexture, uv2).rgb;
-	vec3 col3 = texture(t_backgroundTexture, uv3).rgb;
+		vec3 bgAcc = vec3(0.0);
+		bgAcc.r += toLinear(texture(t_backgroundTexture, uvR).rgb).r * 0.20;
+		bgAcc.g += toLinear(texture(t_backgroundTexture, uvG).rgb).g * 0.20;
+		bgAcc.b += toLinear(texture(t_backgroundTexture, uvB).rgb).b * 0.20;
 
-	vec3 backgroundColor = (col0 + col1 + col2 + col3) * 0.25;
-	backgroundColor = mix(texture(t_backgroundTexture, screenUV).rgb, backgroundColor, shapeFactor);
+		if (blurRadH > 0.0009)
+		{
+			vec2 dispVec = refrOffset * disp;
+			for (int tIdx = 0; tIdx < 8; ++tIdx)
+			{
+				vec2 tapOff = VOGEL_8[tIdx] * blurRadUV;
+				vec3 tapG = toLinear(texture(t_backgroundTexture, clamp(uvG + tapOff, 0.001, 0.999)).rgb);
+				if (disp > 0.012 && (tIdx & 1) == 0)
+				{
+					float tapR = toLinear(texture(t_backgroundTexture, clamp(uvG + tapOff - dispVec, 0.001, 0.999)).rgb).r;
+					float tapB = toLinear(texture(t_backgroundTexture, clamp(uvG + tapOff + dispVec, 0.001, 0.999)).rgb).b;
+					bgAcc += vec3(tapR, tapG.g, tapB) * 0.10;
+				}
+				else
+				{
+					bgAcc += tapG * 0.10;
+				}
+			}
+		}
+		else
+		{
+			vec2 texel = 1.0 / max(u_resolution, vec2(1.0));
+			vec3 sSum = vec3(0.0);
+			sSum.r = toLinear(texture(t_backgroundTexture, uvR + vec2(-0.25, -0.35) * texel).rgb).r +
+					 toLinear(texture(t_backgroundTexture, uvR + vec2(0.35, -0.25) * texel).rgb).r +
+					 toLinear(texture(t_backgroundTexture, uvR + vec2(0.25, 0.35) * texel).rgb).r +
+					 toLinear(texture(t_backgroundTexture, uvR + vec2(-0.35, 0.25) * texel).rgb).r;
+			sSum.g = toLinear(texture(t_backgroundTexture, uvG + vec2(-0.25, -0.35) * texel).rgb).g +
+					 toLinear(texture(t_backgroundTexture, uvG + vec2(0.35, -0.25) * texel).rgb).g +
+					 toLinear(texture(t_backgroundTexture, uvG + vec2(0.25, 0.35) * texel).rgb).g +
+					 toLinear(texture(t_backgroundTexture, uvG + vec2(-0.35, 0.25) * texel).rgb).g;
+			sSum.b = toLinear(texture(t_backgroundTexture, uvB + vec2(-0.25, -0.35) * texel).rgb).b +
+					 toLinear(texture(t_backgroundTexture, uvB + vec2(0.35, -0.25) * texel).rgb).b +
+					 toLinear(texture(t_backgroundTexture, uvB + vec2(0.25, 0.35) * texel).rgb).b +
+					 toLinear(texture(t_backgroundTexture, uvB + vec2(-0.35, 0.25) * texel).rgb).b;
+			bgAcc += sSum * 0.20;
+		}
+
+		// Apply background shadows at refracted coord without darkening bright backdrops under clear glass
+		vec3 refrMod = shadeBackgroundLinear(uvG, bgAcc, zoom, aspectRatio, overscanScale, jfaTexelIso, shadowTintLin,
+											 false);
+		vec3 clearLit = mix(refrMod, max(bgAcc, refrMod), 0.78);
+		refrLitBg = mix(clearLit, refrMod, clamp(alpha * 1.25, 0.0, 1.0));
 #else
-	vec3 backgroundColor = texture(t_backgroundTexture, screenUV).rgb;
+		refrLitBg = shadeBackgroundLinear(screenUV, bgLinear, zoom, aspectRatio, overscanScale, jfaTexelIso,
+										  shadowTintLin, false);
 #endif
 
-	float highlightStrength =
-		max(accumulatedShapeHighlight.r, max(accumulatedShapeHighlight.g, accumulatedShapeHighlight.b));
-	float finalAlpha = clamp(alpha + 0.1 + highlightStrength, 0.0, 1.0) * shapeFactor;
+		// Beer-Lambert spectral tinting across thickness + subtle luminous lift
+		float thickNorm = smoothstep(0.0, max(bevelH * 2.2, 0.01), innerDepthH);
+		vec3 beerTint = exp(-(vec3(1.0) - albedoLinear) * (0.22 + 1.05 * thickNorm) * (0.18 + 1.45 * alpha));
+		vec3 liftedBg = refrLitBg * (1.0 + 0.09 * glassness);
+		float bgLum = luma(liftedBg);
+		liftedBg = max(mix(vec3(bgLum), liftedBg, 1.0 + 0.16 * glassness), vec3(0.0));
+		vec3 transmitted = liftedBg * beerTint + albedoLinear * (0.045 * glassness * (0.4 + 0.6 * thickNorm));
 
-#ifdef DEBUG_SHOW_NORMALS
-	color = vec3(normal, 0.0);
+		float bodyBlend = smoothstep(0.0, 1.0, pow(alpha, 1.12));
+		vec3 glassMix = mix(transmitted, liquidBody, bodyBlend);
+
+		// Curved glass bezel Fresnel, primary catchlight, opposite internal-reflection caustic & hairline meniscus
+		float fresnelGlass = mix(0.03, 1.0, pow(1.0 - clamp(normal3D.z, 0.0, 1.0), 2.5));
+		float rimBand = 1.0 - smoothstep(0.0, max(bevelH * 0.26, 2.0 / max(u_resolution.y, 1.0)), innerDepthH);
+		float thinHairline = 1.0 - smoothstep(0.0, max(bevelH * 0.09, 1.4 / max(u_resolution.y, 1.0)), innerDepthH);
+		float innerBand = smoothstep(0.0, max(bevelH * 0.10, 1.0 / max(u_resolution.y, 1.0)), innerDepthH) *
+						  (1.0 - smoothstep(bevelH * 0.10, bevelH * 0.52, innerDepthH));
+
+		float darkMeniscus = thinHairline * 0.08 * glassness * (1.0 - clamp(luma(directFrontRim), 0.0, 1.0) * 0.75);
+		glassMix *= (1.0 - darkMeniscus);
+
+		vec3 crystalTint = mix(vec3(1.0), pow(max(albedoLinear, vec3(0.04)), vec3(0.35)), 0.22 + 0.30 * alpha);
+		vec3 causticTint = mix(pow(max(albedoLinear, vec3(0.04)), vec3(0.45)), vec3(1.0), 0.38);
+		float glossMod = 1.0 - roughness * 0.52;
+
+		glassMix += crystalTint * (directFrontRim * 0.85) * ((0.78 * rimBand + 0.44 * fresnelGlass) * glassness * glossMod);
+		glassMix += causticTint * (directOppRim * 0.58) * ((0.54 * innerBand + 0.36 * rimBand) * glassness * glossMod);
+		glassMix += mix(vec3(1.0), albedoLinear, 0.18) * vec3(0.28) *
+					((0.68 * thinHairline + 0.32 * fresnelGlass) * glassness * glossMod);
+		glassMix += mix(vec3(1.0), albedoLinear, 0.10) * glassSpecular * (0.62 * glassness * glossMod);
+
+		finalShapeLinear = glassMix;
+	}
+
+	// 11. Emissive material self-illumination
+	if (emission > 1e-4)
+	{
+		float coreHot = mix(0.88, 1.20, smoothstep(0.0, max(bevelH * 0.85, 0.004), innerDepthH));
+		float emitAlphaScale = mix(0.75 + 0.35 * (1.0 - normal3D.z), 1.0, alpha);
+		finalShapeLinear += albedoLinear * (emission * coreHot * emitAlphaScale);
+	}
+
+	// 12. Antialiased composite & HDR soft-shoulder tone mapping
+	vec3 finalLinear = mix(shadedBg, finalShapeLinear, shapeFactor);
+	vec3 finalSRGB = toSRGB(softToneMap(finalLinear));
+
+#ifdef UI_PIPELINE
+	finalSRGB = mix(toSRGB(clamp(shadedBg, 0.0, 1.0)), finalSRGB, shapeFactor);
 #endif
 
-	float litFactor = clamp((shadows - SHADOW_VALUE) / (1.0 - SHADOW_VALUE), 0.0, 1.0);
-	float ambientOcclusion = clamp(shadows / SHADOW_VALUE, 0.0, 1.0);
-
-	vec3 shadowTransmittance = mix(u_shadowTint * ambientOcclusion, vec3(1.0), litFactor);
-	vec3 shadedBackground = backgroundColor * shadowTransmittance;
-
-	// Subtle highlight: preserves original material color, with shadow tint providing a gentle floor for dark materials
-	vec3 highlightColor = mix(color, u_shadowTint, 0.35);
-	vec3 edgeHighlight = highlightColor * accumulatedShapeHighlight;
-	vec3 litShapeColor = (color * accumulatedShapeDiffuse) + edgeHighlight;
-
-	color = mix(litShapeColor, shadedBackground, 1.0 - finalAlpha);
-
-	FragColor = vec4(color, 1.0);
-
-#if defined(DEBUG_SHOW_DISTANCE) || defined(DEBUG_SHOW_LIGHTING_DISTANCE)
-	float debugSourceDistance;
-#if defined(DEBUG_SHOW_DISTANCE) && defined(DEBUG_SHOW_LIGHTING_DISTANCE)
-	debugSourceDistance = (mod(u_time, 2.0) < 1.0) ? distance : mapOutsideSigned(screenUV);
-#elif defined(DEBUG_SHOW_DISTANCE)
-	debugSourceDistance = distance;
-#else
-	debugSourceDistance = mapOutsideSigned(screenUV);
-#endif
-	float debugDistance = 0.5 * debugSourceDistance;
-	float value = 0.5 * (cos(500.0 * debugDistance) + 1.0);
-	vec3 debugColor = debugDistance > 0.0
-						  ? mix(vec3(1), vec3(0.2), value)
-						  : (debugDistance + 1.0) * mix(vec3(1.0, 0.2, 0.2), vec3(0.9, 0.5, 0.5), value);
-	FragColor = vec4(debugColor, 1.0);
-#endif
+	FragColor = vec4(clamp(finalSRGB, vec3(0.0), vec3(1.0)), 1.0);
 }

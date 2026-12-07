@@ -330,6 +330,9 @@ namespace WeirdEngine
 										mat.secondaryColor.a};
 				mj["pattern"] = static_cast<uint32_t>(mat.pattern);
 				mj["patternScale"] = mat.patternScale;
+				mj["emission"] = mat.emission;
+				mj["subsurface"] = mat.subsurface;
+				mj["roughness"] = mat.roughness;
 				if (!mat.customPatternCode.empty())
 				{
 					mj["customPatternCode"] = mat.customPatternCode;
@@ -1001,6 +1004,9 @@ namespace WeirdEngine
 					}
 					mat.pattern = static_cast<Pattern2D>(mj.value("pattern", 0));
 					mat.patternScale = mj.value("patternScale", 1.0f);
+					mat.emission = mj.value("emission", 0.0f);
+					mat.subsurface = mj.value("subsurface", 0.5f);
+					mat.roughness = mj.value("roughness", 0.12f);
 					mat.customPatternCode = mj.value("customPatternCode", "");
 					if (!mat.name.empty())
 					{

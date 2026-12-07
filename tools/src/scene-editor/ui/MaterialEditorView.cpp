@@ -326,6 +326,21 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		ImGui::Spacing();
+		if (ImGui::DragFloat("Emission##SlotEmission", &mat.emission, 0.05f, 0.0f, 20.0f))
+		{
+			mat.emission = std::max(0.0f, mat.emission);
+			ctx.isSceneDirty = true;
+		}
+		if (ImGui::SliderFloat("Subsurface##SlotSubsurface", &mat.subsurface, 0.0f, 2.0f))
+		{
+			ctx.isSceneDirty = true;
+		}
+		if (ImGui::SliderFloat("Roughness##SlotRoughness", &mat.roughness, 0.0f, 1.0f))
+		{
+			ctx.isSceneDirty = true;
+		}
+
+		ImGui::Spacing();
 		if (ImGui::Button("Reset Slot to Default", ImVec2(-1.0f, 22.0f)))
 		{
 			if (static_cast<size_t>(ctx.selectedMaterialSlot) < ColorPalette::Default.size())
@@ -339,6 +354,9 @@ namespace WeirdEngine::Tools::SceneEd
 			mat.secondaryColor = vec4(0.0f, 0.0f, 0.0f, 1.0f);
 			mat.pattern = Pattern2D::None;
 			mat.patternScale = 1.0f;
+			mat.emission = 0.0f;
+			mat.subsurface = 0.5f;
+			mat.roughness = 0.12f;
 			mat.customPatternCode.clear();
 			ctx.isSceneDirty = true;
 			ctx.worldRenderContext->shapesNeedUpdate = true;

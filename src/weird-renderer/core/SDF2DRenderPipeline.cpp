@@ -1,6 +1,7 @@
 #include "weird-renderer/core/SDF2DRenderPipeline.h"
 
 #include <algorithm>
+#include <cmath>
 
 #ifndef WEIRD_DISABLE_IMGUI
 #include <imgui.h>
@@ -42,6 +43,52 @@ namespace WeirdEngine
 			}
 		}
 
+		static inline void invalidateColorAttachments(int count)
+		{
+			if (glInvalidateFramebuffer)
+			{
+				static constexpr GLenum kBufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+				glInvalidateFramebuffer(GL_FRAMEBUFFER, count, kBufs);
+			}
+		}
+
+		static inline void setColorDrawBuffers(int count)
+		{
+			static constexpr GLenum kBufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+			glDrawBuffers(count, kBufs);
+		}
+
+		bool SDF2DRenderPipeline::shouldRunJfa() const
+		{
+			return m_config.enableJfaNormals || (m_config.enableShadows && m_config.enableLongShadows) ||
+				   m_config.debugLightingDistanceField || m_config.debugNormals;
+		}
+
+		void SDF2DRenderPipeline::syncShaderDefines()
+		{
+			auto setDefine = [](Shader& shader, const char* name, bool enabled)
+			{
+				if (enabled)
+					shader.addDefine(name);
+				else
+					shader.removeDefine(name);
+			};
+
+			const bool jfaActive = shouldRunJfa();
+			setDefine(m_materialColorShader, "JFA_NORMALS", jfaActive);
+			setDefine(m_lightingShader, "JFA_NORMALS", jfaActive);
+			setDefine(m_lightingShader, "SHADOWS_ENABLED", m_config.enableShadows);
+			setDefine(m_lightingShader, "LONG_SHADOWS", m_config.enableLongShadows);
+			setDefine(m_lightingShader, "SUBSURFACE_SCATTERING", m_config.enableSubsurfaceScattering);
+			setDefine(m_lightingShader, "REFRACTION", m_config.enableRefraction);
+			setDefine(m_lightingShader, "ANTIALIASING", m_config.enableAntialiasing);
+			setDefine(m_lightingShader, "UI_PIPELINE", m_config.isUI);
+			setDefine(m_lightingShader, "DEBUG_SHOW_DISTANCE", m_config.debugDistanceField);
+			setDefine(m_lightingShader, "DEBUG_SHOW_LIGHTING_DISTANCE", m_config.debugLightingDistanceField);
+			setDefine(m_lightingShader, "DEBUG_SHOW_COLORS", m_config.debugMaterialColors);
+			setDefine(m_lightingShader, "DEBUG_SHOW_NORMALS", m_config.debugNormals);
+		}
+
 		int SDF2DRenderPipeline::largestPowerOfTwoBelow(int n)
 		{
 			return ::WeirdEngine::WeirdRenderer::largestPowerOfTwoBelow(n);
@@ -58,13 +105,15 @@ namespace WeirdEngine
 			, m_lastCameraPosition(0.0f)
 			, m_resetCameraReprojection(true)
 		{
+			m_config.renderWidth = std::max(1u, m_config.renderWidth);
+			m_config.renderHeight = std::max(1u, m_config.renderHeight);
 			float overscan = std::clamp(m_config.distanceOverscan, 0.0f, 0.5f);
 			float overscanScale = 1.0f + 2.0f * overscan;
-			m_distanceSampleWidth = (unsigned int)(m_config.renderWidth * m_config.distanceSampleScale * overscanScale);
+			m_distanceSampleWidth =
+				std::max(1u, (unsigned int)(m_config.renderWidth * m_config.distanceSampleScale * overscanScale));
 			m_distanceSampleHeight =
-				(unsigned int)(m_config.renderHeight * m_config.distanceSampleScale * overscanScale);
+				std::max(1u, (unsigned int)(m_config.renderHeight * m_config.distanceSampleScale * overscanScale));
 
-			// Load shaders
 			m_shapeShader = Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/sdf_shapes.frag");
 			if (m_config.isUI)
 			{
@@ -72,23 +121,16 @@ namespace WeirdEngine
 			}
 
 			m_distanceShader = Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/sdf_dots.frag");
-
 			if (config.ballK > 0.0f)
 				m_distanceShader.addDefine("BLEND_SHAPES");
-
 			if (m_config.enableMotionBlur)
 			{
 				m_distanceShader.addDefine("MOTION_BLUR");
 				if (m_config.motionBlurMethod == MotionBlurMethod::FillOverride)
-				{
 					m_distanceShader.addDefine("MOTION_BLUR_FILL_OVERRIDE");
-				}
 			}
-
 			if (m_config.isUI)
-			{
 				m_distanceShader.addDefine("UI_PIPELINE");
-			}
 
 			m_jumpFloodInitShader =
 				Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/jump_flood_init.frag");
@@ -99,43 +141,16 @@ namespace WeirdEngine
 			m_materialColorShader =
 				Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/material_color.frag");
 			if (m_config.materialBlendIterations > 0)
-			{
 				m_materialColorShader.addDefine("MATERIAL_BLENDING");
-			}
 
 			m_materialBlendShader =
 				Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/material_blend.frag");
 			m_defaultBackgroundShader =
 				Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/background.frag");
-
 			m_lightingShader = Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/lighting.frag");
-			if (m_config.enableShadows)
-			{
-				m_lightingShader.addDefine("SHADOWS_ENABLED");
-			}
-			if (m_config.enableLongShadows)
-			{
-				m_lightingShader.addDefine("LONG_SHADOWS");
-			}
-			if (m_config.enableRefraction)
-			{
-				m_lightingShader.addDefine("REFRACTION");
-			}
-			if (m_config.enableAntialiasing)
-			{
-				m_lightingShader.addDefine("ANTIALIASING");
-			}
 
-			if (m_config.debugDistanceField)
-			{
-				m_lightingShader.addDefine("DEBUG_SHOW_DISTANCE");
-			}
-			if (m_config.debugMaterialColors)
-			{
-				m_lightingShader.addDefine("DEBUG_SHOW_COLORS");
-			}
+			syncShaderDefines();
 
-			// Initialize textures and render targets
 			m_shapeTexture = Texture(m_distanceSampleWidth, m_distanceSampleHeight, Texture::TextureType::LinearData);
 			m_shapeRender = RenderTarget(false);
 			m_shapeRender.bindColorTextureToFrameBuffer(m_shapeTexture);
@@ -154,16 +169,12 @@ namespace WeirdEngine
 			m_distanceTextureDoubleBuffer[1] = &m_distanceRenderB;
 			m_distanceTextureDoubleBufferIdx = 0;
 
-			// Clear double-buffered distance textures to a large positive value (10.0f)
-			// to avoid motion-blur blending artifacts from uninitialized (0.0) pixels.
 			m_distanceRenderA.bind();
 			glClearColor(10.0f, 0.0f, 0.0f, 0.0f);
 			glClear(GL_COLOR_BUFFER_BIT);
-
 			m_distanceRenderB.bind();
 			glClearColor(10.0f, 0.0f, 0.0f, 0.0f);
 			glClear(GL_COLOR_BUFFER_BIT);
-
 			glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 			glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -171,8 +182,6 @@ namespace WeirdEngine
 			m_jumpFloodInitRender = RenderTarget(false);
 			m_jumpFloodInitRender.bindColorTextureToFrameBuffer(m_jumpFloodInitTexture);
 
-			// LinearData: the flood steps read these via texelFetch (filter-agnostic), while lighting samples the
-			// final flood texture bilinearly so shadows stay smooth below the distance sample resolution
 			m_jumpFloodTexturePing =
 				Texture(m_distanceSampleWidth, m_distanceSampleHeight, Texture::TextureType::LinearData);
 			m_jumpFloodTexturePong =
@@ -188,19 +197,35 @@ namespace WeirdEngine
 			m_distanceUpscaler = RenderTarget(false);
 			m_distanceUpscaler.bindColorTextureToFrameBuffer(m_distanceUpscaled);
 
-			m_colorTexture = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Data);
+			m_colorTexture = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
+			m_materialPropsTexture =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
 			m_colorRender = RenderTarget(false);
-			m_colorRender.bindColorTextureToFrameBuffer(m_colorTexture);
+			m_colorRender.bindColorTextureToFrameBuffer(m_colorTexture, 0);
+			m_colorRender.bindColorTextureToFrameBuffer(m_materialPropsTexture, 1);
+			m_colorRender.bind();
+			setColorDrawBuffers(2);
 
 			m_postProcessTextureFront =
 				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
+			m_postProcessPropsFront =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
 			m_postProcessRenderFront = RenderTarget(false);
-			m_postProcessRenderFront.bindColorTextureToFrameBuffer(m_postProcessTextureFront);
+			m_postProcessRenderFront.bindColorTextureToFrameBuffer(m_postProcessTextureFront, 0);
+			m_postProcessRenderFront.bindColorTextureToFrameBuffer(m_postProcessPropsFront, 1);
+			m_postProcessRenderFront.bind();
+			setColorDrawBuffers(2);
 
 			m_postProcessTextureBack =
 				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
+			m_postProcessPropsBack =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
 			m_postProcessRenderBack = RenderTarget(false);
-			m_postProcessRenderBack.bindColorTextureToFrameBuffer(m_postProcessTextureBack);
+			m_postProcessRenderBack.bindColorTextureToFrameBuffer(m_postProcessTextureBack, 0);
+			m_postProcessRenderBack.bindColorTextureToFrameBuffer(m_postProcessPropsBack, 1);
+			m_postProcessRenderBack.bind();
+			setColorDrawBuffers(2);
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 			m_postProcessDoubleBuffer[0] = &m_postProcessRenderFront;
 			m_postProcessDoubleBuffer[1] = &m_postProcessRenderBack;
@@ -250,10 +275,8 @@ namespace WeirdEngine
 			m_colorRender.free();
 			m_postProcessRenderFront.free();
 			m_postProcessRenderBack.free();
-
 			m_backgroundRenderFront.free();
 			m_backgroundRenderBack.free();
-
 			m_litSceneRender.free();
 
 			m_shapeTexture.dispose();
@@ -264,8 +287,11 @@ namespace WeirdEngine
 			m_jumpFloodTexturePong.dispose();
 			m_distanceUpscaled.dispose();
 			m_colorTexture.dispose();
+			m_materialPropsTexture.dispose();
 			m_postProcessTextureFront.dispose();
+			m_postProcessPropsFront.dispose();
 			m_postProcessTextureBack.dispose();
+			m_postProcessPropsBack.dispose();
 			m_backgroundTextureFront.dispose();
 			m_backgroundTextureBack.dispose();
 			m_litSceneTexture.dispose();
@@ -273,15 +299,15 @@ namespace WeirdEngine
 
 		void SDF2DRenderPipeline::resize(unsigned int newWidth, unsigned int newHeight)
 		{
-			m_config.renderWidth = newWidth;
-			m_config.renderHeight = newHeight;
+			m_config.renderWidth = std::max(1u, newWidth);
+			m_config.renderHeight = std::max(1u, newHeight);
 			float overscan = std::clamp(m_config.distanceOverscan, 0.0f, 0.5f);
 			float overscanScale = 1.0f + 2.0f * overscan;
-			m_distanceSampleWidth = (unsigned int)(m_config.renderWidth * m_config.distanceSampleScale * overscanScale);
+			m_distanceSampleWidth =
+				std::max(1u, (unsigned int)(m_config.renderWidth * m_config.distanceSampleScale * overscanScale));
 			m_distanceSampleHeight =
-				(unsigned int)(m_config.renderHeight * m_config.distanceSampleScale * overscanScale);
+				std::max(1u, (unsigned int)(m_config.renderHeight * m_config.distanceSampleScale * overscanScale));
 
-			// Dispose old textures
 			m_shapeTexture.dispose();
 			m_distanceTextureA.dispose();
 			m_distanceTextureB.dispose();
@@ -290,13 +316,15 @@ namespace WeirdEngine
 			m_jumpFloodTexturePong.dispose();
 			m_distanceUpscaled.dispose();
 			m_colorTexture.dispose();
+			m_materialPropsTexture.dispose();
 			m_postProcessTextureFront.dispose();
+			m_postProcessPropsFront.dispose();
 			m_postProcessTextureBack.dispose();
+			m_postProcessPropsBack.dispose();
 			m_backgroundTextureFront.dispose();
 			m_backgroundTextureBack.dispose();
 			m_litSceneTexture.dispose();
 
-			// Recreate textures with new dimensions and rebind to existing render targets
 			m_shapeTexture = Texture(m_distanceSampleWidth, m_distanceSampleHeight, Texture::TextureType::LinearData);
 			m_shapeRender.bindColorTextureToFrameBuffer(m_shapeTexture);
 
@@ -308,16 +336,12 @@ namespace WeirdEngine
 				Texture(m_distanceSampleWidth, m_distanceSampleHeight, Texture::TextureType::LinearData);
 			m_distanceRenderB.bindColorTextureToFrameBuffer(m_distanceTextureB);
 
-			// Clear double-buffered distance textures to a large positive value (10.0f)
-			// to avoid motion-blur blending artifacts from uninitialized (0.0) pixels.
 			m_distanceRenderA.bind();
 			glClearColor(10.0f, 0.0f, 0.0f, 0.0f);
 			glClear(GL_COLOR_BUFFER_BIT);
-
 			m_distanceRenderB.bind();
 			glClearColor(10.0f, 0.0f, 0.0f, 0.0f);
 			glClear(GL_COLOR_BUFFER_BIT);
-
 			glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 			glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -327,7 +351,6 @@ namespace WeirdEngine
 			m_jumpFloodTexturePing =
 				Texture(m_distanceSampleWidth, m_distanceSampleHeight, Texture::TextureType::LinearData);
 			m_jumpFloodRenderPing.bindColorTextureToFrameBuffer(m_jumpFloodTexturePing);
-
 			m_jumpFloodTexturePong =
 				Texture(m_distanceSampleWidth, m_distanceSampleHeight, Texture::TextureType::LinearData);
 			m_jumpFloodRenderPong.bindColorTextureToFrameBuffer(m_jumpFloodTexturePong);
@@ -335,16 +358,32 @@ namespace WeirdEngine
 			m_distanceUpscaled = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Data);
 			m_distanceUpscaler.bindColorTextureToFrameBuffer(m_distanceUpscaled);
 
-			m_colorTexture = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Data);
-			m_colorRender.bindColorTextureToFrameBuffer(m_colorTexture);
+			m_colorTexture = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
+			m_materialPropsTexture =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
+			m_colorRender.bindColorTextureToFrameBuffer(m_colorTexture, 0);
+			m_colorRender.bindColorTextureToFrameBuffer(m_materialPropsTexture, 1);
+			m_colorRender.bind();
+			setColorDrawBuffers(2);
 
 			m_postProcessTextureFront =
 				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
-			m_postProcessRenderFront.bindColorTextureToFrameBuffer(m_postProcessTextureFront);
+			m_postProcessPropsFront =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
+			m_postProcessRenderFront.bindColorTextureToFrameBuffer(m_postProcessTextureFront, 0);
+			m_postProcessRenderFront.bindColorTextureToFrameBuffer(m_postProcessPropsFront, 1);
+			m_postProcessRenderFront.bind();
+			setColorDrawBuffers(2);
 
 			m_postProcessTextureBack =
 				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
-			m_postProcessRenderBack.bindColorTextureToFrameBuffer(m_postProcessTextureBack);
+			m_postProcessPropsBack =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::LinearData);
+			m_postProcessRenderBack.bindColorTextureToFrameBuffer(m_postProcessTextureBack, 0);
+			m_postProcessRenderBack.bindColorTextureToFrameBuffer(m_postProcessPropsBack, 1);
+			m_postProcessRenderBack.bind();
+			setColorDrawBuffers(2);
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 			m_backgroundTextureFront =
 				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Color);
@@ -358,6 +397,7 @@ namespace WeirdEngine
 			m_litSceneRender.bindColorTextureToFrameBuffer(m_litSceneTexture);
 
 			m_resetCameraReprojection = true;
+			m_hasMaterialHistory = false;
 		}
 
 		Texture& SDF2DRenderPipeline::render(const vec4* dotData, uint32_t dotCount, const vec4* shapeData,
@@ -366,55 +406,51 @@ namespace WeirdEngine
 											 const Camera& camera, double time, double delta,
 											 const BackgroundParams& bgParams, Texture* backgroundTexture)
 		{
-			// PROFILE_SCOPE(m_config.isUI ? "SDF2DRenderPipeline (UI)" : "SDF2DRenderPipeline (World)");
-
-			// Execute all pipeline stages
 			renderDistanceField(dotData, dotCount, shapeData, shapeBounds, shapeCount, camera, time, delta);
 
-			if (m_config.enableShadows && m_config.enableLongShadows)
+			if (shouldRunJfa())
 			{
-				applyJumpFloodCorrection(camera); // Produces the flood texture consumed by lighting for long shadows/AO
+				bool hasShadowedLocalLight = false;
+				for (const auto& light : lights)
+				{
+					if (light.castShadows && light.type != 0)
+					{
+						hasShadowedLocalLight = true;
+						break;
+					}
+				}
+				applyJumpFloodCorrection(camera, m_config.enableShadows &&
+													 (m_config.enableLongShadows || hasShadowedLocalLight));
 			}
 
 			upscaleDistance();
 			renderMaterialColors(materials, camera, time, delta);
 			blendMaterials(time);
+			m_hasMaterialHistory = (m_materialBlendIterations > 0);
 			if (!backgroundTexture)
 			{
 				renderBackground(camera, time, bgParams);
 			}
 
-			// Dynamically set shadow tint based on background primary color to simulate global sky ambient.
-			// glm::hsvColor() leaves hue undefined for achromatic colors, so neutral gray backgrounds can produce
-			// NaNs that poison the final lighting mix even when shadows are disabled.
-			glm::vec3 backgroundRgb = glm::vec3(bgParams.primaryColor);
+			// Dynamically set shadow tint based on background primary color; guard achromatic colors against NaN hue.
+			glm::vec3 backgroundRgb = glm::clamp(glm::vec3(bgParams.primaryColor), glm::vec3(0.0f), glm::vec3(1.0f));
 			float maxChannel = std::max(backgroundRgb.r, std::max(backgroundRgb.g, backgroundRgb.b));
 			float minChannel = std::min(backgroundRgb.r, std::min(backgroundRgb.g, backgroundRgb.b));
 			glm::vec3 hsvAmbient =
 				maxChannel - minChannel > 1e-6f ? glm::hsvColor(backgroundRgb) : glm::vec3(0.0f, 0.0f, maxChannel);
 
-			// Shift hue slightly (e.g. +15 degrees) to make shadows more interesting
 			hsvAmbient.x += 15.0f;
 			if (hsvAmbient.x >= 360.0f)
 				hsvAmbient.x -= 360.0f;
-
-			// Increase saturation to get a pure, vibrant color tone
 			hsvAmbient.y = std::min(hsvAmbient.y * 1.5f + 0.2f, 1.0f);
 			hsvAmbient.z = 1.0f;
 
 			glm::vec3 vibrantColor = glm::rgbColor(hsvAmbient);
-
-			// Map the vibrant color to a valid transmittance range.
-			// We want the shadow to block at most ~25% of light (0.75 transmittance)
-			// to keep it from getting too dark, while fully letting the tinted color through.
-			glm::vec3 shadowTransmittance = glm::mix(glm::vec3(0.75f), glm::vec3(1.0f), vibrantColor);
-
-			m_config.shadowTint = shadowTransmittance;
+			m_config.shadowTint = glm::mix(glm::vec3(0.68f), glm::vec3(1.0f), vibrantColor);
 
 			applyLighting(materials, lights, camera, time, backgroundTexture);
 
-			Profiler::get().gpuSync(); // Stalls if recording average report
-
+			Profiler::get().gpuSync();
 			return m_litSceneTexture;
 		}
 
@@ -1108,7 +1144,7 @@ namespace WeirdEngine
 			}
 		}
 
-		void SDF2DRenderPipeline::applyJumpFloodCorrection(const Camera& camera)
+		void SDF2DRenderPipeline::applyJumpFloodCorrection(const Camera& camera, bool fullShadowReach)
 		{
 			PROFILE_SCOPE(m_config.isUI ? "applyJumpFloodCorrection (UI)" : "applyJumpFloodCorrection (World)");
 
@@ -1117,20 +1153,21 @@ namespace WeirdEngine
 			const float maxDim = std::max(sampleW, sampleH);
 			int startJump = largestPowerOfTwoBelow(static_cast<int>(maxDim));
 
-			// Regular shadows only march up to SHADOW_WORLD_DISTANCE / zoom in UV space (0.4 / zoom) and AO
-			// saturates within ambienOcclusionRadius * 0.001, so cap startJump to the actual reach needed.
-			// Long shadows and lighting-distance debug views keep the full-screen startJump.
-			if (!m_config.enableLongShadows && !m_config.debugLightingDistanceField)
+			const bool needFullReach = fullShadowReach || m_config.debugLightingDistanceField || m_config.debugNormals;
+			if (!needFullReach)
 			{
-				constexpr float SHADOW_WORLD_DISTANCE = 0.4f;
+				constexpr float SHADOW_WORLD_DISTANCE = 0.45f;
 				const float absZoom = std::max(std::abs(camera.view[3].z), 1e-4f);
 				const float overscan = std::clamp(m_config.distanceOverscan, 0.0f, 0.5f);
-				const float shadowFarUV = std::min(1.4f, SHADOW_WORLD_DISTANCE / absZoom);
+				const float shadowFarUV =
+					m_config.enableShadows ? std::min(1.4f, SHADOW_WORLD_DISTANCE / absZoom) : 0.0f;
 				const float shadowTexels = shadowFarUV * sampleW;
 				const float aoTexels = (m_config.ambienOcclusionRadius * 0.001f / (1.0f + overscan)) * sampleH;
-				const float neededReach = std::ceil(std::max(shadowTexels, aoTexels)) + 4.0f;
+				const float bevelTexels =
+					(std::max(m_config.liquidBevelWidth * 3.0f, m_config.sssRadius * 2.5f) / (1.0f + overscan)) *
+					sampleH;
+				const float neededReach = std::ceil(std::max({shadowTexels, aoTexels, bevelTexels, 24.0f})) + 6.0f;
 
-				// Jump sequence S, S/2, ..., 1 + JFA+1 covers Chebyshev radius 2*S texels.
 				int targetJump = 4;
 				while (targetJump * 2 < static_cast<int>(neededReach) && targetJump < startJump)
 				{
@@ -1141,21 +1178,22 @@ namespace WeirdEngine
 
 			bool pingpong = true;
 
-			// Initialize
+			// Seed ONLY zero-contour boundary texels with relative sub-pixel offset & unsigned distance
 			m_jumpFloodInitRender.bind();
 			invalidateColorAttachment0();
 			m_jumpFloodInitShader.use();
 
-			m_jumpFloodInitShader.setUniform("u_texelSize", glm::vec2(1.0f / sampleW, 1.0f / sampleH));
-			m_jumpFloodInitShader.setUniform("u_overscan", std::clamp(m_config.distanceOverscan, 0.0f, 0.5f));
+			m_jumpFloodInitShader.setUniform("u_resolution", glm::ivec2(m_distanceSampleWidth, m_distanceSampleHeight));
+			m_jumpFloodInitShader.setUniform("u_aspectScale", sampleH / sampleW);
 			m_jumpFloodInitShader.setUniform("t_distanceTexture", 0);
 			m_distanceTextureDoubleBuffer[m_distanceTextureDoubleBufferIdx]->getColorAttachment()->bind(0);
 
 			m_renderPlane.draw(m_jumpFloodInitShader);
 
-			// Jump flood passes
 			m_jumpFloodStepShader.use();
 			m_jumpFloodStepShader.setUniform("t_prevSeeds", 0);
+			m_jumpFloodStepShader.setUniform("t_initSeeds", 1);
+			m_jumpFloodInitTexture.bind(1);
 			m_jumpFloodStepShader.setUniform("u_aspectScale", sampleH / sampleW);
 			m_jumpFloodStepShader.setUniform("u_resolution", glm::ivec2(m_distanceSampleWidth, m_distanceSampleHeight));
 
@@ -1166,8 +1204,9 @@ namespace WeirdEngine
 			{
 				m_jumpFloodDoubleBuffer[pingpong]->bind();
 				invalidateColorAttachment0();
-
 				m_jumpFloodStepShader.setUniform("u_jump", jump);
+				m_jumpFloodStepShader.setUniform("u_firstPass", first ? 1 : 0);
+				m_jumpFloodStepShader.setUniform("u_finalPass", 0);
 
 				if (first)
 				{
@@ -1185,15 +1224,23 @@ namespace WeirdEngine
 				jump /= 2;
 			}
 
-			// JFA+1: one final jump=1 pass tightens the Voronoi assignment near boundaries
+			// JFA+1 tightens Voronoi boundary assignment both inside and outside shapes and outputs UV delta
 			m_jumpFloodDoubleBuffer[pingpong]->bind();
 			invalidateColorAttachment0();
 			m_jumpFloodStepShader.setUniform("u_jump", 1);
-			m_jumpFloodDoubleBuffer[!pingpong]->getColorAttachment()->bind(0);
+			m_jumpFloodStepShader.setUniform("u_firstPass", first ? 1 : 0);
+			m_jumpFloodStepShader.setUniform("u_finalPass", 1);
+			if (first)
+			{
+				m_jumpFloodInitTexture.bind(0);
+			}
+			else
+			{
+				m_jumpFloodDoubleBuffer[!pingpong]->getColorAttachment()->bind(0);
+			}
 			m_renderPlane.draw(m_jumpFloodStepShader);
 			pingpong = !pingpong;
 
-			// The lighting shader samples this directly, clamping negative (inside) values before the square root
 			m_lastFloodTextureIdx = pingpong ? 0 : 1;
 			Profiler::get().gpuSync();
 		}
@@ -1224,7 +1271,6 @@ namespace WeirdEngine
 		{
 			PROFILE_SCOPE(m_config.isUI ? "renderMaterialColors (UI)" : "renderMaterialColors (World)");
 
-			// Inject custom 2D material patterns if any changed
 			bool customPatternsDirty = false;
 			bool hasAnyCustomPattern = false;
 			for (int i = 0; i < 16; ++i)
@@ -1235,9 +1281,7 @@ namespace WeirdEngine
 				const bool isCustom =
 					(materials[i].pattern == Pattern2D::Custom) && !materials[i].customPatternCode.empty();
 				if (isCustom)
-				{
 					hasAnyCustomPattern = true;
-				}
 				if (wasCustom != isCustom ||
 					(isCustom && m_lastMaterialCustomCodes[i] != materials[i].customPatternCode))
 				{
@@ -1283,7 +1327,8 @@ namespace WeirdEngine
 			}
 
 			m_colorRender.bind();
-			invalidateColorAttachment0();
+			setColorDrawBuffers(2);
+			invalidateColorAttachments(2);
 
 			m_materialColorShader.use();
 			m_materialColorShader.setUniform("u_camMatrix", camera.view);
@@ -1291,6 +1336,8 @@ namespace WeirdEngine
 			m_materialColorShader.setUniform("u_time", static_cast<float>(time));
 			m_materialColorShader.setUniform("u_deltaTime", static_cast<float>(delta));
 			m_materialColorShader.setUniform("u_resolution", glm::vec2(m_config.renderWidth, m_config.renderHeight));
+			m_materialColorShader.setUniform("u_overscan", std::clamp(m_config.distanceOverscan, 0.0f, 0.5f));
+			m_materialColorShader.setUniform("u_hasMaterialHistory", m_hasMaterialHistory ? 1 : 0);
 			for (int i = 0; i < 16; i++)
 			{
 				std::string prefix = "u_materials[" + std::to_string(i) + "].";
@@ -1298,6 +1345,9 @@ namespace WeirdEngine
 				m_materialColorShader.setUniform(prefix + "secondaryColor", materials[i].secondaryColor);
 				m_materialColorShader.setUniform(prefix + "pattern", static_cast<int>(materials[i].pattern));
 				m_materialColorShader.setUniform(prefix + "patternScale", materials[i].patternScale);
+				m_materialColorShader.setUniform(prefix + "emission", materials[i].emission);
+				m_materialColorShader.setUniform(prefix + "subsurface", materials[i].subsurface);
+				m_materialColorShader.setUniform(prefix + "roughness", materials[i].roughness);
 			}
 			m_materialColorShader.setUniform("u_materialBlendSpeed", m_config.materialBlendSpeed);
 			m_materialColorShader.setUniform("u_camPositionChange", cameraPositionChange);
@@ -1306,7 +1356,16 @@ namespace WeirdEngine
 			m_distanceUpscaled.bind(0);
 
 			m_materialColorShader.setUniform("t_currentColorTexture", 1);
-			m_postProcessDoubleBuffer[!horizontal]->getColorAttachment()->bind(1);
+			m_postProcessDoubleBuffer[!horizontal]->getColorAttachment(0)->bind(1);
+
+			m_materialColorShader.setUniform("t_currentPropsTexture", 2);
+			m_postProcessDoubleBuffer[!horizontal]->getColorAttachment(1)->bind(2);
+
+			if (shouldRunJfa())
+			{
+				m_materialColorShader.setUniform("t_floodTexture", 3);
+				m_jumpFloodDoubleBuffer[m_lastFloodTextureIdx]->getColorAttachment()->bind(3);
+			}
 
 			m_renderPlane.draw(m_materialColorShader);
 			Profiler::get().gpuSync();
@@ -1314,6 +1373,7 @@ namespace WeirdEngine
 
 		void SDF2DRenderPipeline::blendMaterials(double time)
 		{
+			(void)time;
 			if (m_materialBlendIterations == 0)
 			{
 				return;
@@ -1323,21 +1383,27 @@ namespace WeirdEngine
 
 			m_materialBlendShader.use();
 			m_materialBlendShader.setUniform("t_colorTexture", 0);
-			m_materialBlendShader.setUniform("u_time", time);
+			m_materialBlendShader.setUniform("t_propsTexture", 1);
+			m_materialBlendShader.setUniform("t_distanceSampledTexture", 2);
+			m_materialBlendShader.setUniform("u_overscan", std::clamp(m_config.distanceOverscan, 0.0f, 0.5f));
+			m_distanceUpscaled.bind(2);
 
 			for (unsigned int i = 0; i < m_materialBlendIterations * 2; i++)
 			{
 				m_postProcessDoubleBuffer[horizontal]->bind();
-				invalidateColorAttachment0();
+				setColorDrawBuffers(2);
+				invalidateColorAttachments(2);
 
-				m_materialBlendShader.setUniform("u_horizontal", horizontal);
+				m_materialBlendShader.setUniform("u_horizontal", horizontal ? 1 : 0);
 				if (i == 0)
 				{
 					m_colorTexture.bind(0);
+					m_materialPropsTexture.bind(1);
 				}
 				else
 				{
-					m_postProcessDoubleBuffer[!horizontal]->getColorAttachment()->bind(0);
+					m_postProcessDoubleBuffer[!horizontal]->getColorAttachment(0)->bind(0);
+					m_postProcessDoubleBuffer[!horizontal]->getColorAttachment(1)->bind(1);
 				}
 
 				m_renderPlane.draw(m_materialBlendShader);
@@ -1438,6 +1504,7 @@ namespace WeirdEngine
 		void SDF2DRenderPipeline::applyLighting(const Material2D* materials, const std::vector<Light2D>& lights,
 												const Camera& camera, double time, Texture* backgroundTexture)
 		{
+			(void)materials;
 			PROFILE_SCOPE(m_config.isUI ? "applyLighting (UI)" : "applyLighting (World)");
 
 			m_litSceneRender.bind();
@@ -1447,11 +1514,17 @@ namespace WeirdEngine
 			m_lightingShader.setUniform("u_camMatrix", camera.view);
 			m_lightingShader.setUniform("u_time", static_cast<float>(time));
 			m_lightingShader.setUniform("u_resolution", glm::vec2(m_config.renderWidth, m_config.renderHeight));
+			m_lightingShader.setUniform("u_distResolution", glm::ivec2(m_distanceSampleWidth, m_distanceSampleHeight));
 			m_lightingShader.setUniform("u_ambienOcclusionRadius", m_config.ambienOcclusionRadius);
 			m_lightingShader.setUniform("u_ambienOcclusionStrength", m_config.ambienOcclusionStrength);
 			m_lightingShader.setUniform("u_overscan", std::clamp(m_config.distanceOverscan, 0.0f, 0.5f));
 			m_lightingShader.setUniform("u_shadowTint", m_config.shadowTint);
 			m_lightingShader.setUniform("u_refractionIntensity", m_config.refractionIntensity);
+
+			m_lightingShader.setUniform("u_sssStrength", m_config.sssStrength);
+			m_lightingShader.setUniform("u_sssRadius", m_config.sssRadius);
+			m_lightingShader.setUniform("u_liquidBevelWidth", m_config.liquidBevelWidth);
+			m_lightingShader.setUniform("u_glassDispersion", m_config.glassDispersion);
 
 			int numLights = std::min(static_cast<int>(lights.size()), 8);
 			m_lightingShader.setUniform("u_numLights", numLights);
@@ -1468,61 +1541,43 @@ namespace WeirdEngine
 				m_lightingShader.setUniform(prefix + "castShadows", lights[i].castShadows ? 1 : 0);
 			}
 
-			for (int i = 0; i < 16; i++)
-			{
-				std::string prefix = "u_materials[" + std::to_string(i) + "].";
-				m_lightingShader.setUniform(prefix + "color", materials[i].color);
-				m_lightingShader.setUniform(prefix + "secondaryColor", materials[i].secondaryColor);
-				m_lightingShader.setUniform(prefix + "pattern", static_cast<int>(materials[i].pattern));
-				m_lightingShader.setUniform(prefix + "patternScale", materials[i].patternScale);
-			}
-
-			// Color texture
 			m_lightingShader.setUniform("t_colorTexture", 0);
-
+			m_lightingShader.setUniform("t_propsTexture", 1);
 			if (m_materialBlendIterations > 0)
 			{
-				m_postProcessDoubleBuffer[!horizontal]->getColorAttachment()->bind(0);
+				m_postProcessDoubleBuffer[!horizontal]->getColorAttachment(0)->bind(0);
+				m_postProcessDoubleBuffer[!horizontal]->getColorAttachment(1)->bind(1);
 			}
 			else
 			{
 				m_colorTexture.bind(0);
+				m_materialPropsTexture.bind(1);
 			}
 
-			// Distance
-			m_lightingShader.setUniform("t_distanceSampledTexture", 1);
-			m_distanceUpscaled.bind(1);
+			m_lightingShader.setUniform("t_distanceSampledTexture", 2);
+			m_distanceUpscaled.bind(2);
 
-			// Background
-			m_lightingShader.setUniform("t_backgroundTexture", 2);
+			m_lightingShader.setUniform("t_backgroundTexture", 3);
 			if (backgroundTexture)
 			{
-				backgroundTexture->bind(2);
+				backgroundTexture->bind(3);
+			}
+			else if (m_backgroundDoubleBufferIdx == 0)
+			{
+				m_backgroundTextureFront.bind(3);
 			}
 			else
 			{
-				if (m_backgroundDoubleBufferIdx == 0)
-				{
-					m_backgroundTextureFront.bind(2);
-				}
-				else
-				{
-					m_backgroundTextureBack.bind(2);
-				}
+				m_backgroundTextureBack.bind(3);
 			}
 
-			// Flood field (seed + squared distance) for long shadows, or uncorrected SDF for short shadows/AO
-			if (m_config.enableShadows)
+			m_lightingShader.setUniform("t_rawDistanceOverscan", 4);
+			m_distanceTextureDoubleBuffer[m_distanceTextureDoubleBufferIdx]->getColorAttachment()->bind(4);
+
+			if (shouldRunJfa())
 			{
-				m_lightingShader.setUniform("t_floodTexture", 3);
-				if (m_config.enableLongShadows)
-				{
-					m_jumpFloodDoubleBuffer[m_lastFloodTextureIdx]->getColorAttachment()->bind(3);
-				}
-				else
-				{
-					m_distanceTextureDoubleBuffer[m_distanceTextureDoubleBufferIdx]->getColorAttachment()->bind(3);
-				}
+				m_lightingShader.setUniform("t_floodTexture", 5);
+				m_jumpFloodDoubleBuffer[m_lastFloodTextureIdx]->getColorAttachment()->bind(5);
 			}
 
 			m_renderPlane.draw(m_lightingShader);
@@ -1538,29 +1593,45 @@ namespace WeirdEngine
 
 			ImGui::PushID(label);
 
+			ImGui::SeparatorText("Liquid, SSS & Glass");
+			if (ImGui::Checkbox("JFA Unsigned Normals", &m_config.enableJfaNormals))
+			{
+				syncShaderDefines();
+			}
+			if (ImGui::Checkbox("Subsurface Scattering", &m_config.enableSubsurfaceScattering))
+			{
+				syncShaderDefines();
+			}
+			if (m_config.enableSubsurfaceScattering)
+			{
+				ImGui::SliderFloat("SSS Strength", &m_config.sssStrength, 0.0f, 2.0f, "%.2f");
+				ImGui::SliderFloat("SSS Radius", &m_config.sssRadius, 0.004f, 0.12f, "%.3f");
+			}
+			ImGui::SliderFloat("Liquid Bevel Width", &m_config.liquidBevelWidth, 0.003f, 0.08f, "%.3f");
+			if (ImGui::Checkbox("Refraction (Liquid Glass)", &m_config.enableRefraction))
+			{
+				syncShaderDefines();
+			}
+			if (m_config.enableRefraction)
+			{
+				ImGui::SliderFloat("Refraction Intensity", &m_config.refractionIntensity, 0.0f, 2.5f, "%.2f");
+				ImGui::SliderFloat("Glass Dispersion", &m_config.glassDispersion, 0.0f, 1.5f, "%.2f");
+			}
+
 			ImGui::SeparatorText("Shadows");
 			if (ImGui::Checkbox("Shadows", &m_config.enableShadows))
 			{
-				if (m_config.enableShadows)
-					m_lightingShader.addDefine("SHADOWS_ENABLED");
-				else
-					m_lightingShader.removeDefine("SHADOWS_ENABLED");
+				syncShaderDefines();
 			}
 			if (ImGui::Checkbox("Long Shadows", &m_config.enableLongShadows))
 			{
-				if (m_config.enableLongShadows)
-					m_lightingShader.addDefine("LONG_SHADOWS");
-				else
-					m_lightingShader.removeDefine("LONG_SHADOWS");
+				syncShaderDefines();
 			}
 
 			ImGui::SeparatorText("Rendering");
 			if (ImGui::Checkbox("Antialiasing", &m_config.enableAntialiasing))
 			{
-				if (m_config.enableAntialiasing)
-					m_lightingShader.addDefine("ANTIALIASING");
-				else
-					m_lightingShader.removeDefine("ANTIALIASING");
+				syncShaderDefines();
 			}
 			if (ImGui::Checkbox("Motion Blur", &m_config.enableMotionBlur))
 			{
@@ -1591,37 +1662,23 @@ namespace WeirdEngine
 						m_distanceShader.removeDefine("MOTION_BLUR_FILL_OVERRIDE");
 				}
 			}
-			if (ImGui::Checkbox("Refraction", &m_config.enableRefraction))
-			{
-				if (m_config.enableRefraction)
-					m_lightingShader.addDefine("REFRACTION");
-				else
-					m_lightingShader.removeDefine("REFRACTION");
-			}
 
 			ImGui::SeparatorText("Debug");
 			if (ImGui::Checkbox("Show Distance Field", &m_config.debugDistanceField))
 			{
-				if (m_config.debugDistanceField)
-					m_lightingShader.addDefine("DEBUG_SHOW_DISTANCE");
-				else
-					m_lightingShader.removeDefine("DEBUG_SHOW_DISTANCE");
+				syncShaderDefines();
 			}
-
-			if (ImGui::Checkbox("Show Lighting Distance Field", &m_config.debugLightingDistanceField))
+			if (ImGui::Checkbox("Show JFA Distance Field", &m_config.debugLightingDistanceField))
 			{
-				if (m_config.debugLightingDistanceField)
-					m_lightingShader.addDefine("DEBUG_SHOW_LIGHTING_DISTANCE");
-				else
-					m_lightingShader.removeDefine("DEBUG_SHOW_LIGHTING_DISTANCE");
+				syncShaderDefines();
 			}
-
+			if (ImGui::Checkbox("Show Normals", &m_config.debugNormals))
+			{
+				syncShaderDefines();
+			}
 			if (ImGui::Checkbox("Show Material Colors", &m_config.debugMaterialColors))
 			{
-				if (m_config.debugMaterialColors)
-					m_lightingShader.addDefine("DEBUG_SHOW_COLORS");
-				else
-					m_lightingShader.removeDefine("DEBUG_SHOW_COLORS");
+				syncShaderDefines();
 			}
 
 			if (ImGui::Checkbox("Show grid", &m_config.debugGrid))

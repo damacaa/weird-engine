@@ -35,6 +35,12 @@ namespace WeirdEngine
 				bool isUI; // UI mode: origin at bottom-left, [0,1] UV space, UI-specific distance clamping
 				bool enableShadows;
 				bool enableLongShadows = false;
+				bool enableJfaNormals = true;
+				bool enableSubsurfaceScattering = true;
+				float sssStrength = 0.7f;
+				float sssRadius = 0.028f;
+				float liquidBevelWidth = 0.024f;
+				float glassDispersion = 0.35f;
 				glm::vec3 shadowTint = glm::vec3(0.4f, 0.6f, 0.8f);
 				bool enableRefraction;
 				float refractionIntensity = 1.0f;
@@ -45,9 +51,10 @@ namespace WeirdEngine
 				float materialBlendSpeed;
 				float motionBlurBlendSpeed = 10.0f;
 				MotionBlurMethod motionBlurMethod = MotionBlurMethod::AsymmetricDelta;
-				bool debugDistanceField;
+				bool debugDistanceField = false;
 				bool debugLightingDistanceField = false;
-				bool debugMaterialColors;
+				bool debugMaterialColors = false;
+				bool debugNormals = false;
 				bool debugGrid = false;
 				bool debugShapeTiles = false;
 				float ballK;
@@ -63,6 +70,7 @@ namespace WeirdEngine
 			void resetCameraReprojection()
 			{
 				m_resetCameraReprojection = true;
+				m_hasMaterialHistory = false;
 			}
 			void setBallK(float k)
 			{
@@ -98,6 +106,8 @@ namespace WeirdEngine
 			unsigned int m_distanceSampleHeight;
 			unsigned int m_materialBlendIterations;
 
+			bool m_hasMaterialHistory = false;
+
 			Shader m_shapeShader;
 			Shader m_distanceShader;
 			Shader m_jumpFloodInitShader;
@@ -131,11 +141,16 @@ namespace WeirdEngine
 			Texture m_distanceUpscaled;
 			RenderTarget m_distanceUpscaler;
 
+			// MRT material buffers: attachment 0 = linear (albedo.rgb, alpha), attachment 1 = (emission, subsurface,
+			// roughness, inside)
 			Texture m_colorTexture;
+			Texture m_materialPropsTexture;
 			RenderTarget m_colorRender;
 
 			Texture m_postProcessTextureFront;
+			Texture m_postProcessPropsFront;
 			Texture m_postProcessTextureBack;
+			Texture m_postProcessPropsBack;
 			RenderTarget m_postProcessRenderFront;
 			RenderTarget m_postProcessRenderBack;
 			RenderTarget* m_postProcessDoubleBuffer[2];
@@ -207,13 +222,17 @@ namespace WeirdEngine
 				int visibleShapes;
 				float fadeStart, fadeSpan, fadeReach;
 			};
+
+			bool shouldRunJfa() const;
+			void syncShaderDefines();
+
 			ShapeTileGridInfo buildShapeTileGrid(const Shape2DAABB* shapeBounds, uint32_t shapeCount,
 												 const Camera& camera);
 			GridInfo buildAccelerationGrid(const vec4* dotData, uint32_t dotCount, const Camera& camera);
 			void renderDistanceField(const vec4* dotData, uint32_t dotCount, const vec4* shapeData,
 									 const Shape2DAABB* shapeBounds, uint32_t shapeCount, const Camera& camera,
 									 double time, double delta);
-			void applyJumpFloodCorrection(const Camera& camera);
+			void applyJumpFloodCorrection(const Camera& camera, bool fullShadowReach);
 			void upscaleDistance();
 			void renderMaterialColors(const Material2D* materials, const Camera& camera, double time, double delta);
 			void blendMaterials(double time);

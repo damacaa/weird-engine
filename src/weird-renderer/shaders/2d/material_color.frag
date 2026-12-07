@@ -4,12 +4,10 @@ precision highp int;
 
 #include "../common/utils.glsl"
 
-layout(location = 0) out vec4 FragColor;
+layout(location = 0) out vec4 FragColor;		 // Linear RGBA (albedo.rgb, opacity)
+layout(location = 1) out vec4 FragMaterialProps; // (emission, subsurface, roughness, 0.0)
 
 // Inputs from vertex shader
-in vec3 v_worldPos;
-in vec3 v_normal;
-in vec3 v_color;
 in vec2 v_texCoord;
 
 uniform mat4 u_camMatrix;
@@ -17,10 +15,14 @@ uniform vec2 u_resolution;
 uniform float u_time;
 uniform float u_deltaTime;
 uniform float u_materialBlendSpeed;
+uniform float u_overscan;
+uniform int u_hasMaterialHistory;
 
 uniform mat4 u_oldCamMatrix;
 uniform sampler2D t_materialDataTexture;
 uniform sampler2D t_currentColorTexture;
+uniform sampler2D t_currentPropsTexture;
+uniform sampler2D t_floodTexture;
 uniform vec3 u_camPositionChange;
 
 struct Material2D
@@ -29,11 +31,14 @@ struct Material2D
 	vec4 secondaryColor;
 	int pattern;
 	float patternScale;
+	float emission;
+	float subsurface;
+	float roughness;
 };
 
 uniform Material2D u_materials[16];
 
-// INJECTION POINT
+// INJECTION POINT (slot 1 — keep #include order unchanged)
 #include "custom_patterns_injection"
 
 #ifndef HAS_CUSTOM_PATTERNS
@@ -43,13 +48,29 @@ vec4 evaluateCustomPattern(int materialId, Material2D mat, vec2 worldPos, float 
 }
 #endif
 
+float sampleSignedDist(vec2 screenUV)
+{
+	float rawD = texture(t_materialDataTexture, screenUV).x;
+#ifdef JFA_NORMALS
+	float overscanScale = 1.0 + u_overscan;
+	vec2 overscanUV = 0.5 + (screenUV - 0.5) / overscanScale;
+	vec4 flood = texture(t_floodTexture, overscanUV);
+	if (flood.w > 0.999)
+	{
+		float jfaSigned = (rawD <= 0.0 ? -1.0 : 1.0) * flood.z * overscanScale;
+		float jfaTexel = overscanScale / max(float(textureSize(t_floodTexture, 0).x), 1.0);
+		float blend = smoothstep(0.5 * jfaTexel, 2.0 * jfaTexel, abs(rawD));
+		return mix(rawD, jfaSigned, blend);
+	}
+#endif
+	return rawD;
+}
+
 vec2 computeNormal2D(vec2 screenUV)
 {
 	vec2 eps = vec2(2.0) / u_resolution;
-	float dx = texture(t_materialDataTexture, screenUV + vec2(eps.x, 0.0)).x -
-			   texture(t_materialDataTexture, screenUV - vec2(eps.x, 0.0)).x;
-	float dy = texture(t_materialDataTexture, screenUV + vec2(0.0, eps.y)).x -
-			   texture(t_materialDataTexture, screenUV - vec2(0.0, eps.y)).x;
+	float dx = sampleSignedDist(screenUV + vec2(eps.x, 0.0)) - sampleSignedDist(screenUV - vec2(eps.x, 0.0));
+	float dy = sampleSignedDist(screenUV + vec2(0.0, eps.y)) - sampleSignedDist(screenUV - vec2(0.0, eps.y));
 	vec2 grad = vec2(dx, dy);
 	float len2 = dot(grad, grad);
 	return (len2 > 1e-10) ? grad * inversesqrt(len2) : vec2(0.0, 1.0);
@@ -108,49 +129,61 @@ vec4 evaluatePattern(int materialId, Material2D mat, vec2 worldPos, vec2 screenU
 void main()
 {
 	vec2 screenUV = v_texCoord;
-	vec4 color = texture(t_materialDataTexture, screenUV);
-	float distance = color.x;
-	int materialId = int(color.y);
-	float mask = color.z;
+	vec4 data = texture(t_materialDataTexture, screenUV);
+	float rawDistance = data.x;
+	int materialId = int(data.y);
+	float mask = data.z;
 
 	float aspectRatio = u_resolution.x / u_resolution.y;
 	float zoom = max(-u_camMatrix[3].z, 0.001);
 	vec2 uv = (2.0 * screenUV) - 1.0;
 	uv.x *= aspectRatio;
 	vec2 worldPos = (zoom * uv) - u_camMatrix[3].xy;
-	float worldDist = distance * (2.0 * zoom * aspectRatio);
+	float signedDist = sampleSignedDist(screenUV);
+	float worldDist = signedDist * (2.0 * zoom * aspectRatio);
 
-	// New material color
+	// New material color and physical properties
 	vec4 c = vec4(1.0, 1.0, 1.0, 0.0);
+	vec4 props = vec4(0.0, 0.5, 0.12, 0.0);
 	if (materialId >= 0 && materialId < 16)
 	{
-		c = evaluatePattern(materialId, u_materials[materialId], worldPos, screenUV, worldDist);
+		Material2D mat = u_materials[materialId];
+		c = evaluatePattern(materialId, mat, worldPos, screenUV, worldDist);
+		props = vec4(max(mat.emission, 0.0), clamp(mat.subsurface, 0.0, 2.0), clamp(mat.roughness, 0.0, 1.0), 0.0);
 	}
-	c = vec4(toLinear(c.rgb), c.a);
+	c = vec4(toLinear(c.rgb), clamp(c.a, 0.0, 1.0));
 
 #ifdef MATERIAL_BLENDING
-	// Reproject into previous frame's accumulated material texture
-	float oldZoom = max(-u_oldCamMatrix[3].z, 0.001);
-	float zoomRatio = zoom / oldZoom;
-	vec2 camPosChange = u_oldCamMatrix[3].xy - u_camMatrix[3].xy;
-	vec2 prevTexCoord;
-	prevTexCoord.x = zoomRatio * (screenUV.x - 0.5) + 0.5 + 0.5 * camPosChange.x / (oldZoom * aspectRatio);
-	prevTexCoord.y = zoomRatio * (screenUV.y - 0.5) + 0.5 + 0.5 * camPosChange.y / oldZoom;
-
-	bool validHistory =
-		prevTexCoord.x >= 0.0 && prevTexCoord.x <= 1.0 && prevTexCoord.y >= 0.0 && prevTexCoord.y <= 1.0;
-	if (validHistory)
+	if (u_hasMaterialHistory != 0)
 	{
-		vec4 currentColor = texture(t_currentColorTexture, prevTexCoord);
-		currentColor = clamp(currentColor, 0.0, 1.0);
+		// Reproject into previous frame's accumulated material textures
+		float oldZoom = max(-u_oldCamMatrix[3].z, 0.001);
+		float zoomRatio = zoom / oldZoom;
+		vec2 camPosChange = u_oldCamMatrix[3].xy - u_camMatrix[3].xy;
+		vec2 prevTexCoord;
+		prevTexCoord.x = zoomRatio * (screenUV.x - 0.5) + 0.5 + 0.5 * camPosChange.x / (oldZoom * aspectRatio);
+		prevTexCoord.y = zoomRatio * (screenUV.y - 0.5) + 0.5 + 0.5 * camPosChange.y / oldZoom;
 
-		vec4 diff = clamp((c - currentColor), -1.0, 1.0);
-		vec4 blendedColor = currentColor + (min(u_deltaTime * u_materialBlendSpeed, 1.0) * diff);
+		bool validHistory =
+			prevTexCoord.x >= 0.0 && prevTexCoord.x <= 1.0 && prevTexCoord.y >= 0.0 && prevTexCoord.y <= 1.0;
+		if (validHistory)
+		{
+			float alphaBlend = clamp(u_deltaTime * u_materialBlendSpeed, 0.0, 1.0);
+			float instantMask = clamp(mask, 0.0, 1.0);
 
-		// Use the mask to force the centers of the dots to get the instantaneous color every frame
-		c = mix(blendedColor, c, clamp(mask, 0.0, 1.0));
+			vec4 currentColor = clamp(texture(t_currentColorTexture, prevTexCoord), 0.0, 1.0);
+			vec4 blendedColor = mix(currentColor, c, alphaBlend);
+			c = mix(blendedColor, c, instantMask);
+
+			// Preserve HDR emission range during temporal liquid mixing
+			vec4 currentProps = clamp(texture(t_currentPropsTexture, prevTexCoord), vec4(0.0), vec4(64.0, 2.0, 1.0, 1.0));
+			vec4 blendedProps = mix(currentProps, props, alphaBlend);
+			props = mix(blendedProps, props, instantMask);
+		}
 	}
 #endif
 
+	// Keep unused variable warning silent if needed
 	FragColor = c;
+	FragMaterialProps = vec4(props.xyz, rawDistance <= 0.0 ? 1.0 : 0.0);
 }

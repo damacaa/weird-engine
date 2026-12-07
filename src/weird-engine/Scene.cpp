@@ -120,6 +120,9 @@ namespace WeirdEngine
 		m_materials2D[0].secondaryColor = vec4(0.0f, 0.0f, 0.0f, 1.0f);
 		m_materials2D[0].pattern = Pattern2D::None;
 		m_materials2D[0].patternScale = 1.0f;
+		m_materials2D[0].emission = 0.0f;
+		m_materials2D[0].subsurface = 0.5f;
+		m_materials2D[0].roughness = 0.12f;
 		m_material2DNameToId["default"] = 0;
 
 		for (size_t i = 1; i < 16; ++i)
@@ -130,6 +133,9 @@ namespace WeirdEngine
 			m_materials2D[i].secondaryColor = vec4(0.0f, 0.0f, 0.0f, 1.0f);
 			m_materials2D[i].pattern = Pattern2D::None;
 			m_materials2D[i].patternScale = 1.0f;
+			m_materials2D[i].emission = 0.0f;
+			m_materials2D[i].subsurface = 0.5f;
+			m_materials2D[i].roughness = 0.12f;
 		}
 
 		// Default 3D material (slot 0)
@@ -1014,6 +1020,10 @@ namespace WeirdEngine
 					static constexpr const char* pattern2DNames[] = {"None",	 "Checkers", "Perlin Noise", "Waves",
 																	 "Gradient", "Top Edge", "Custom"};
 					renderPatternControls(mat, pattern2DNames, static_cast<int>(std::size(pattern2DNames)));
+
+					ImGui::DragFloat("Emission", &mat.emission, 0.05f, 0.0f, 20.0f);
+					ImGui::SliderFloat("Subsurface", &mat.subsurface, 0.0f, 2.0f);
+					ImGui::SliderFloat("Roughness", &mat.roughness, 0.0f, 1.0f);
 				}
 
 				ImGui::Unindent();

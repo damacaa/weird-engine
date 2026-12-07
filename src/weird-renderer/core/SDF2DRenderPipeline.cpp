@@ -1608,7 +1608,7 @@ namespace WeirdEngine
 				ImGui::SliderFloat("SSS Radius", &m_config.sssRadius, 0.004f, 0.12f, "%.3f");
 			}
 			ImGui::SliderFloat("Liquid Bevel Width", &m_config.liquidBevelWidth, 0.003f, 0.08f, "%.3f");
-			if (ImGui::Checkbox("Refraction (Liquid Glass)", &m_config.enableRefraction))
+			if (ImGui::Checkbox("Refraction", &m_config.enableRefraction))
 			{
 				syncShaderDefines();
 			}

@@ -756,7 +756,7 @@ void main()
 	}
 #endif
 
-	// 9. Transparent Liquid Glass refraction & rim optics (alpha < 1.0 only)
+	// 9. Transparent refraction & rim optics (alpha < 1.0 only)
 	vec3 finalShapeLinear = liquidBody;
 	if (isGlass)
 	{
@@ -819,29 +819,31 @@ void main()
 			shadeBackgroundLinear(screenUV, bgLinear, zoom, aspectRatio, overscanScale, jfaTexelIso, shadowTintLin, false);
 #endif
 
+		// Keep material tint consistent out to the edge (only subtle extra depth in the core)
 		float thickNorm = smoothstep(0.0, max(bevelH * 2.2, 0.01), innerDepthH);
-		vec3 beerTint = exp(-(vec3(1.0) - albedoLinear) * (0.22 + 1.05 * thickNorm) * (0.18 + 1.45 * alpha));
-		vec3 liftedBg = refrLitBg * (1.0 + 0.09 * glassness);
-		liftedBg = max(mix(vec3(luma(liftedBg)), liftedBg, 1.0 + 0.16 * glassness), vec3(0.0));
-		vec3 transmitted = liftedBg * beerTint + albedoLinear * (0.045 * glassness * (0.4 + 0.6 * thickNorm));
+		vec3 beerTint = exp(-(vec3(1.0) - albedoLinear) * (0.88 + 0.28 * thickNorm) * (0.18 + 1.45 * alpha));
+		vec3 liftedBg = refrLitBg * (1.0 + 0.08 * glassness);
+		liftedBg = max(mix(vec3(luma(liftedBg)), liftedBg, 1.0 + 0.14 * glassness), vec3(0.0));
+		vec3 transmitted = liftedBg * beerTint + albedoLinear * (0.045 * glassness * (0.85 + 0.15 * thickNorm));
 		vec3 glassMix = mix(transmitted, liquidBody, smoothstep(0.0, 1.0, pow(alpha, 1.12)));
 
-		float fresnelGlass = mix(0.03, 1.0, pow(1.0 - clamp(normal3D.z, 0.0, 1.0), 2.5));
-		float rimBand = 1.0 - smoothstep(0.0, max(bevelH * 0.26, 2.0 * pxH), innerDepthH);
-		float thinHairline = 1.0 - smoothstep(0.0, max(bevelH * 0.09, 1.4 * pxH), innerDepthH);
+		float fresnelGlass = mix(0.02, 1.0, pow(1.0 - clamp(normal3D.z, 0.0, 1.0), 2.8));
+		float rimBand = 1.0 - smoothstep(0.0, max(bevelH * 0.22, 2.0 * pxH), innerDepthH);
+		float thinHairline = 1.0 - smoothstep(0.0, max(bevelH * 0.08, 1.4 * pxH), innerDepthH);
 		float innerBand = smoothstep(0.0, max(bevelH * 0.10, pxH), innerDepthH) *
-						  (1.0 - smoothstep(bevelH * 0.10, bevelH * 0.52, innerDepthH));
+						  (1.0 - smoothstep(bevelH * 0.10, bevelH * 0.48, innerDepthH));
 
-		glassMix *= 1.0 - thinHairline * 0.08 * glassness * (1.0 - clamp(luma(acc.frontRim), 0.0, 1.0) * 0.75);
+		glassMix *= 1.0 - thinHairline * 0.06 * glassness * (1.0 - clamp(luma(acc.frontRim), 0.0, 1.0) * 0.75);
 
-		vec3 crystalTint = mix(vec3(1.0), pow(max(albedoLinear, vec3(0.04)), vec3(0.35)), 0.22 + 0.30 * alpha);
-		vec3 causticTint = mix(pow(max(albedoLinear, vec3(0.04)), vec3(0.45)), vec3(1.0), 0.38);
+		vec3 satMat = mix(albedoLinear, pow(max(albedoLinear, vec3(0.02)), vec3(0.60)), 0.45);
 		float glossMod = (1.0 - roughness * 0.52) * glassness;
 
-		glassMix += crystalTint * (acc.frontRim * 0.85) * ((0.78 * rimBand + 0.44 * fresnelGlass) * glossMod);
-		glassMix += causticTint * (acc.oppRim * 0.58) * ((0.54 * innerBand + 0.36 * rimBand) * glossMod);
-		glassMix += mix(vec3(1.0), albedoLinear, 0.18) * 0.28 * ((0.68 * thinHairline + 0.32 * fresnelGlass) * glossMod);
-		glassMix += mix(vec3(1.0), albedoLinear, 0.10) * acc.glassSpec * (0.62 * glossMod);
+		// White crisp specular catchlights; keep broad bevel/caustic/hairline faithful to material saturation
+		glassMix += vec3(1.0) * (acc.frontRim * 0.78) * (rimBand * glossMod);
+		glassMix += satMat * (acc.frontRim * 0.42) * (fresnelGlass * glossMod);
+		glassMix += satMat * (acc.oppRim * 0.55) * ((0.52 * innerBand + 0.34 * rimBand) * glossMod);
+		glassMix += mix(satMat, vec3(1.0), 0.32) * 0.18 * ((0.78 * thinHairline + 0.08 * fresnelGlass) * glossMod);
+		glassMix += mix(vec3(1.0), albedoLinear, 0.08) * acc.glassSpec * (0.68 * glossMod);
 		finalShapeLinear = glassMix;
 	}
 

@@ -10,7 +10,7 @@ precision highp int;
 //
 // Only zero-contour boundary texels are seeded so JFA propagates exact unsigned distances
 // both outward (for raymarching/GI/shadows) and inward (for corrected interior normals, SSS,
-// and curved liquid-glass bevels). Inside vs. outside sign comes from the raw distance texture.
+// and curved translucent bevels). Inside vs. outside sign comes from the raw distance texture.
 layout(location = 0) out vec4 FragColor;
 
 in vec2 v_texCoord;

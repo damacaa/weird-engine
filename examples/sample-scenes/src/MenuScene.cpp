@@ -167,18 +167,12 @@ namespace MenuSceneNamespace
 		services.materials2D().createMaterial("bg_wave_bright");
 		services.materials2D().createMaterial("bg_particle");
 
-		// UI Materials
-		Material2D& uiWhite = services.materials2D().createMaterial("ui_white");
-		uiWhite.color = vec4(1.0f, 1.0f, 1.0f, 0.98f);
-
-		Material2D& uiDimmed = services.materials2D().createMaterial("ui_dimmed");
-		uiDimmed.color = vec4(0.72f, 0.78f, 0.88f, 0.38f);
-
-		Material2D& uiAccent = services.materials2D().createMaterial("ui_accent");
-		uiAccent.color = vec4(0.25f, 0.75f, 1.0f, 0.95f);
-
-		Material2D& uiToast = services.materials2D().createMaterial("ui_toast");
-		uiToast.color = vec4(1.0f, 0.84f, 0.28f, 0.95f);
+		// UI Materials (colors populated by applyTheme)
+		services.materials2D().createMaterial("ui_white");
+		services.materials2D().createMaterial("ui_dimmed");
+		services.materials2D().createMaterial("ui_accent");
+		services.materials2D().createMaterial("ui_toast");
+		services.materials2D().createMaterial("ui_hover");
 
 		// Apply active theme (restored or default Classic)
 		State& state = getState(registry);
@@ -308,6 +302,7 @@ namespace MenuSceneNamespace
 		auto& uiDimmed = services.materials2D().get("ui_dimmed");
 		auto& uiAccent = services.materials2D().get("ui_accent");
 		auto& uiToast = services.materials2D().get("ui_toast");
+		auto& uiHover = services.materials2D().get("ui_hover");
 
 		// Pool of vertical item slots (-4 to +4 relative to active slot)
 		for (int i = 0; i < State::VISIBLE_ITEM_SLOTS; ++i)
@@ -327,7 +322,7 @@ namespace MenuSceneNamespace
 			auto& txtBtn = registry.addComponent<TextButton>(state.itemLabels[i]);
 			txtBtn.clickPadding = 6.0f;
 			txtBtn.baseMaterial = restMat;
-			txtBtn.hoverMaterial = uiAccent.id;
+			txtBtn.hoverMaterial = (i == 4) ? uiWhite.id : uiHover.id;
 			txtBtn.pressedMaterial = uiAccent.id;
 		}
 
@@ -412,136 +407,175 @@ namespace MenuSceneNamespace
 
 	void updateBackgroundSystem(Registry& registry, ServiceProvider& services) {}
 
+	struct MenuTheme
+	{
+		const char* toastMessage;
+		BackgroundType bgType = BackgroundType::Sky;
+		float bgScale = 1.0f;
+		float bgIntensity = 1.0f;
+		float bgParallax = 0.5f;
+
+		vec4 bgPrimary;
+		vec4 bgSecondary;
+		vec4 wavePrimary;
+		vec4 waveSecondary;
+		vec4 waveAccent;
+		vec4 waveBright;
+		vec4 particle;
+
+		vec4 uiAccent;
+		vec4 uiWhite;
+		vec4 uiDimmed;
+		vec4 uiHover = vec4(0.72f, 0.78f, 0.88f, 0.58f);
+		vec4 uiToast = vec4(1.0f, 0.84f, 0.28f, 0.95f);
+	};
+
+	const std::array<MenuTheme, 7>& getThemes()
+	{
+		static const std::array<MenuTheme, 7> themes = {
+			// 0: Classic Grid
+			MenuTheme{
+				.toastMessage = "THEME: CLASSIC GRID",
+				.bgType = BackgroundType::Grid,
+				.bgScale = 10.0f,
+				.bgIntensity = 1.0f,
+				.bgParallax = 0.5f,
+				.bgPrimary = vec4(0.7f, 0.7f, 0.71f, 1.0f),
+				.bgSecondary = vec4(0.55f, 0.55f, 0.58f, 1.0f),
+				.wavePrimary = ColorPalette::Magenta,
+				.waveSecondary = ColorPalette::Green,
+				.waveAccent = ColorPalette::Blue,
+				.waveBright = ColorPalette::Yellow,
+				.particle = ColorPalette::Magenta,
+				.uiAccent = ColorPalette::Cyan,
+				.uiWhite = vec4(1.0f, 1.0f, 1.0f, 0.98f),
+				.uiDimmed = vec4(0.72f, 0.78f, 0.88f, 0.38f),
+				.uiHover = vec4(0.72f, 0.78f, 0.88f, 0.58f),
+			},
+			// 1: Classic Midnight Grid
+			MenuTheme{
+				.toastMessage = "THEME: MIDNIGHT GRID",
+				.bgPrimary = vec4(0.03f, 0.05f, 0.10f, 1.0f),
+				.bgSecondary = vec4(0.10f, 0.16f, 0.28f, 1.0f),
+				.wavePrimary = vec4(0.24f, 0.68f, 1.0f, 0.85f),
+				.waveSecondary = vec4(0.12f, 0.44f, 0.85f, 0.65f),
+				.waveAccent = vec4(0.35f, 0.20f, 0.72f, 0.45f),
+				.waveBright = vec4(0.75f, 0.92f, 1.0f, 0.95f),
+				.particle = vec4(0.70f, 0.90f, 1.0f, 0.40f),
+				.uiAccent = vec4(0.25f, 0.75f, 1.0f, 0.95f),
+				.uiWhite = vec4(0.95f, 0.98f, 1.0f, 0.98f),
+				.uiDimmed = vec4(0.55f, 0.68f, 0.85f, 0.40f),
+				.uiHover = vec4(0.55f, 0.68f, 0.85f, 0.65f),
+			},
+			// 2: Obsidian Onyx Grid
+			MenuTheme{
+				.toastMessage = "THEME: OBSIDIAN",
+				.bgType = BackgroundType::Solid,
+				.bgPrimary = vec4(0.02f, 0.02f, 0.03f, 1.0f),
+				.bgSecondary = vec4(0.05f, 0.05f, 0.08f, 1.0f),
+				.wavePrimary = vec4(0.85f, 0.88f, 0.95f, 0.82f),
+				.waveSecondary = vec4(0.50f, 0.55f, 0.68f, 0.62f),
+				.waveAccent = vec4(0.28f, 0.32f, 0.42f, 0.42f),
+				.waveBright = vec4(1.0f, 1.0f, 1.0f, 0.95f),
+				.particle = vec4(0.90f, 0.92f, 1.0f, 0.35f),
+				.uiAccent = vec4(0.90f, 0.90f, 0.95f, 0.95f),
+				.uiWhite = vec4(1.0f, 1.0f, 1.0f, 0.98f),
+				.uiDimmed = ColorPalette::fromHex("#2D183E61"),
+				.uiHover = vec4(0.72f, 0.78f, 0.88f, 0.58f),
+			},
+			// 3: Crimson Silk Grid
+			MenuTheme{
+				.toastMessage = "THEME: CRIMSON GRID",
+				.bgPrimary = vec4(0.08f, 0.02f, 0.03f, 1.0f),
+				.bgSecondary = vec4(0.24f, 0.06f, 0.09f, 1.0f),
+				.wavePrimary = vec4(1.0f, 0.25f, 0.38f, 0.85f),
+				.waveSecondary = vec4(0.85f, 0.15f, 0.30f, 0.65f),
+				.waveAccent = vec4(0.52f, 0.10f, 0.22f, 0.45f),
+				.waveBright = vec4(1.0f, 0.75f, 0.82f, 0.95f),
+				.particle = vec4(1.0f, 0.70f, 0.75f, 0.40f),
+				.uiAccent = vec4(1.0f, 0.35f, 0.45f, 0.95f),
+				.uiWhite = vec4(1.0f, 0.94f, 0.96f, 0.98f),
+				.uiDimmed = vec4(0.85f, 0.52f, 0.60f, 0.40f),
+				.uiHover = vec4(0.85f, 0.52f, 0.60f, 0.65f),
+			},
+			// 4: Emerald Aurora Grid
+			MenuTheme{
+				.toastMessage = "THEME: EMERALD GRID",
+				.bgPrimary = vec4(0.02f, 0.06f, 0.03f, 1.0f),
+				.bgSecondary = vec4(0.06f, 0.22f, 0.11f, 1.0f),
+				.wavePrimary = vec4(0.20f, 0.95f, 0.55f, 0.85f),
+				.waveSecondary = vec4(0.10f, 0.70f, 0.58f, 0.65f),
+				.waveAccent = vec4(0.08f, 0.42f, 0.26f, 0.45f),
+				.waveBright = vec4(0.70f, 1.0f, 0.85f, 0.95f),
+				.particle = vec4(0.65f, 1.0f, 0.80f, 0.40f),
+				.uiAccent = vec4(0.30f, 0.95f, 0.60f, 0.95f),
+				.uiWhite = vec4(0.94f, 1.0f, 0.96f, 0.98f),
+				.uiDimmed = vec4(0.50f, 0.78f, 0.65f, 0.40f),
+				.uiHover = vec4(0.50f, 0.78f, 0.65f, 0.65f),
+			},
+			// 5: Amethyst Purple Grid
+			MenuTheme{
+				.toastMessage = "THEME: AMETHYST GRID",
+				.bgPrimary = vec4(0.05f, 0.02f, 0.08f, 1.0f),
+				.bgSecondary = vec4(0.20f, 0.06f, 0.28f, 1.0f),
+				.wavePrimary = vec4(0.85f, 0.30f, 0.95f, 0.85f),
+				.waveSecondary = vec4(0.60f, 0.18f, 0.85f, 0.65f),
+				.waveAccent = vec4(0.40f, 0.10f, 0.58f, 0.45f),
+				.waveBright = vec4(0.92f, 0.75f, 1.0f, 0.95f),
+				.particle = vec4(0.88f, 0.70f, 1.0f, 0.40f),
+				.uiAccent = vec4(0.88f, 0.45f, 1.0f, 0.95f),
+				.uiWhite = vec4(0.97f, 0.94f, 1.0f, 0.98f),
+				.uiDimmed = vec4(0.72f, 0.55f, 0.85f, 0.40f),
+				.uiHover = vec4(0.72f, 0.55f, 0.85f, 0.65f),
+			},
+			// 6: Amber Sunset Grid
+			MenuTheme{
+				.toastMessage = "THEME: AMBER GRID",
+				.bgPrimary = vec4(0.07f, 0.03f, 0.01f, 1.0f),
+				.bgSecondary = vec4(0.25f, 0.11f, 0.04f, 1.0f),
+				.wavePrimary = vec4(1.0f, 0.65f, 0.15f, 0.85f),
+				.waveSecondary = vec4(0.90f, 0.45f, 0.10f, 0.65f),
+				.waveAccent = vec4(0.55f, 0.22f, 0.08f, 0.45f),
+				.waveBright = vec4(1.0f, 0.90f, 0.60f, 0.95f),
+				.particle = vec4(1.0f, 0.85f, 0.50f, 0.40f),
+				.uiAccent = vec4(1.0f, 0.75f, 0.25f, 0.95f),
+				.uiWhite = vec4(1.0f, 0.97f, 0.92f, 0.98f),
+				.uiDimmed = vec4(0.85f, 0.68f, 0.50f, 0.40f),
+				.uiHover = vec4(0.85f, 0.68f, 0.50f, 0.65f),
+			},
+		};
+		return themes;
+	}
+
 	void applyTheme(Registry& registry, ServiceProvider& services, int themeIndex)
 	{
-		State& state = getState(registry);
-		state.currentTheme = (themeIndex % 7 + 7) % 7;
+		const auto& themes = getThemes();
+		const int themeCount = static_cast<int>(themes.size());
 
-		auto& matPrim = services.materials2D().get("bg_wave_primary");
-		auto& matSec = services.materials2D().get("bg_wave_secondary");
-		auto& matAcc = services.materials2D().get("bg_wave_accent");
-		auto& matBrt = services.materials2D().get("bg_wave_bright");
-		auto& matPart = services.materials2D().get("bg_particle");
-		auto& matAccent = services.materials2D().get("ui_accent");
-		auto& matWhite = services.materials2D().get("ui_white");
-		auto& matDimmed = services.materials2D().get("ui_dimmed");
+		State& state = getState(registry);
+		state.currentTheme = (themeIndex % themeCount + themeCount) % themeCount;
+		const MenuTheme& theme = themes[state.currentTheme];
 
 		auto& bg = services.render().getBackground();
+		bg.type = theme.bgType;
+		bg.scale = theme.bgScale;
+		bg.intensity = theme.bgIntensity;
+		bg.parallax = theme.bgParallax;
+		bg.primaryColor = theme.bgPrimary;
+		bg.secondaryColor = theme.bgSecondary;
 
-		bg.type = BackgroundType::Sky;
-		bg.scale = 1.0f;
-		bg.intensity = 1.0f;
-		bg.parallax = 0.5f;
+		services.materials2D().get("bg_wave_primary").color = theme.wavePrimary;
+		services.materials2D().get("bg_wave_secondary").color = theme.waveSecondary;
+		services.materials2D().get("bg_wave_accent").color = theme.waveAccent;
+		services.materials2D().get("bg_wave_bright").color = theme.waveBright;
+		services.materials2D().get("bg_particle").color = theme.particle;
+		services.materials2D().get("ui_accent").color = theme.uiAccent;
+		services.materials2D().get("ui_white").color = theme.uiWhite;
+		services.materials2D().get("ui_dimmed").color = theme.uiDimmed;
+		services.materials2D().get("ui_hover").color = theme.uiHover;
+		services.materials2D().get("ui_toast").color = theme.uiToast;
 
-		switch (state.currentTheme)
-		{
-			case 0: // Classic Grid
-				bg.type = BackgroundType::Grid;
-				bg.scale = 10.0f;
-				bg.intensity = 1.0f;
-				bg.parallax = 0.5f;
-
-				bg.primaryColor = vec4(0.7f, 0.7f, 0.71f, 1.0f);
-				bg.secondaryColor = vec4(0.55f, 0.55f, 0.58f, 1.0f);
-				matPrim.color = ColorPalette::Magenta;
-				matSec.color = ColorPalette::Green;
-				matAcc.color = ColorPalette::Blue;
-				matBrt.color = ColorPalette::Yellow;
-				matPart.color = ColorPalette::Magenta;
-				matAccent.color = ColorPalette::Cyan;
-				matWhite.color = vec4(1.0f, 1.0f, 1.0f, 0.98f);
-				matDimmed.color = vec4(0.72f, 0.78f, 0.88f, 0.38f);
-
-				state.toastMessage = "THEME: CLASSIC GRID";
-				break;
-
-			case 1: // Classic Midnight Grid
-				bg.primaryColor = vec4(0.03f, 0.05f, 0.10f, 1.0f);
-				bg.secondaryColor = vec4(0.10f, 0.16f, 0.28f, 1.0f);
-				matPrim.color = vec4(0.24f, 0.68f, 1.0f, 0.85f);
-				matSec.color = vec4(0.12f, 0.44f, 0.85f, 0.65f);
-				matAcc.color = vec4(0.35f, 0.20f, 0.72f, 0.45f);
-				matBrt.color = vec4(0.75f, 0.92f, 1.0f, 0.95f);
-				matPart.color = vec4(0.70f, 0.90f, 1.0f, 0.40f);
-				matAccent.color = vec4(0.25f, 0.75f, 1.0f, 0.95f);
-				matWhite.color = vec4(0.95f, 0.98f, 1.0f, 0.98f);
-				matDimmed.color = vec4(0.55f, 0.68f, 0.85f, 0.40f);
-				state.toastMessage = "THEME: MIDNIGHT GRID";
-				break;
-
-			case 2: // Obsidian Onyx Grid
-				bg.type = BackgroundType::Solid;
-
-				bg.primaryColor = vec4(0.02f, 0.02f, 0.03f, 1.0f);
-				bg.secondaryColor = vec4(0.05f, 0.05f, 0.08f, 1.0f);
-				matPrim.color = vec4(0.85f, 0.88f, 0.95f, 0.82f);
-				matSec.color = vec4(0.50f, 0.55f, 0.68f, 0.62f);
-				matAcc.color = vec4(0.28f, 0.32f, 0.42f, 0.42f);
-				matBrt.color = vec4(1.0f, 1.0f, 1.0f, 0.95f);
-				matPart.color = vec4(0.90f, 0.92f, 1.0f, 0.35f);
-				matAccent.color = vec4(0.90f, 0.90f, 0.95f, 0.95f);
-				matWhite.color = vec4(1.0f, 1.0f, 1.0f, 0.98f);
-				matDimmed.color = ColorPalette::fromHex("#2D183E61");
-				state.toastMessage = "THEME: OBSIDIAN";
-				break;
-
-			case 3: // Crimson Silk Grid
-				bg.primaryColor = vec4(0.08f, 0.02f, 0.03f, 1.0f);
-				bg.secondaryColor = vec4(0.24f, 0.06f, 0.09f, 1.0f);
-				matPrim.color = vec4(1.0f, 0.25f, 0.38f, 0.85f);
-				matSec.color = vec4(0.85f, 0.15f, 0.30f, 0.65f);
-				matAcc.color = vec4(0.52f, 0.10f, 0.22f, 0.45f);
-				matBrt.color = vec4(1.0f, 0.75f, 0.82f, 0.95f);
-				matPart.color = vec4(1.0f, 0.70f, 0.75f, 0.40f);
-				matAccent.color = vec4(1.0f, 0.35f, 0.45f, 0.95f);
-				matWhite.color = vec4(1.0f, 0.94f, 0.96f, 0.98f);
-				matDimmed.color = vec4(0.85f, 0.52f, 0.60f, 0.40f);
-				state.toastMessage = "THEME: CRIMSON GRID";
-				break;
-
-			case 4: // Emerald Aurora Grid
-				bg.primaryColor = vec4(0.02f, 0.06f, 0.03f, 1.0f);
-				bg.secondaryColor = vec4(0.06f, 0.22f, 0.11f, 1.0f);
-				matPrim.color = vec4(0.20f, 0.95f, 0.55f, 0.85f);
-				matSec.color = vec4(0.10f, 0.70f, 0.58f, 0.65f);
-				matAcc.color = vec4(0.08f, 0.42f, 0.26f, 0.45f);
-				matBrt.color = vec4(0.70f, 1.0f, 0.85f, 0.95f);
-				matPart.color = vec4(0.65f, 1.0f, 0.80f, 0.40f);
-				matAccent.color = vec4(0.30f, 0.95f, 0.60f, 0.95f);
-				matWhite.color = vec4(0.94f, 1.0f, 0.96f, 0.98f);
-				matDimmed.color = vec4(0.50f, 0.78f, 0.65f, 0.40f);
-				state.toastMessage = "THEME: EMERALD GRID";
-				break;
-
-			case 5: // Amethyst Purple Grid
-				bg.primaryColor = vec4(0.05f, 0.02f, 0.08f, 1.0f);
-				bg.secondaryColor = vec4(0.20f, 0.06f, 0.28f, 1.0f);
-				matPrim.color = vec4(0.85f, 0.30f, 0.95f, 0.85f);
-				matSec.color = vec4(0.60f, 0.18f, 0.85f, 0.65f);
-				matAcc.color = vec4(0.40f, 0.10f, 0.58f, 0.45f);
-				matBrt.color = vec4(0.92f, 0.75f, 1.0f, 0.95f);
-				matPart.color = vec4(0.88f, 0.70f, 1.0f, 0.40f);
-				matAccent.color = vec4(0.88f, 0.45f, 1.0f, 0.95f);
-				matWhite.color = vec4(0.97f, 0.94f, 1.0f, 0.98f);
-				matDimmed.color = vec4(0.72f, 0.55f, 0.85f, 0.40f);
-				state.toastMessage = "THEME: AMETHYST GRID";
-				break;
-
-			case 6: // Amber Sunset Grid
-				bg.primaryColor = vec4(0.07f, 0.03f, 0.01f, 1.0f);
-				bg.secondaryColor = vec4(0.25f, 0.11f, 0.04f, 1.0f);
-				matPrim.color = vec4(1.0f, 0.65f, 0.15f, 0.85f);
-				matSec.color = vec4(0.90f, 0.45f, 0.10f, 0.65f);
-				matAcc.color = vec4(0.55f, 0.22f, 0.08f, 0.45f);
-				matBrt.color = vec4(1.0f, 0.90f, 0.60f, 0.95f);
-				matPart.color = vec4(1.0f, 0.85f, 0.50f, 0.40f);
-				matAccent.color = vec4(1.0f, 0.75f, 0.25f, 0.95f);
-				matWhite.color = vec4(1.0f, 0.97f, 0.92f, 0.98f);
-				matDimmed.color = vec4(0.85f, 0.68f, 0.50f, 0.40f);
-				state.toastMessage = "THEME: AMBER GRID";
-				break;
-		}
-
+		state.toastMessage = theme.toastMessage;
 		state.toastTimer = 2.4f;
 	}
 
@@ -1015,6 +1049,7 @@ namespace MenuSceneNamespace
 		const float minVisibleY = 150.0f;		   // Screen bottom bounds
 		const uint16_t uiWhiteId = services.materials2D().get("ui_white").id;
 		const uint16_t uiDimmedId = services.materials2D().get("ui_dimmed").id;
+		const uint16_t uiHoverId = services.materials2D().get("ui_hover").id;
 
 		for (int slot = 0; slot < State::VISIBLE_ITEM_SLOTS; ++slot)
 		{
@@ -1067,13 +1102,15 @@ namespace MenuSceneNamespace
 					auto& tr = registry.getComponent<UITextRenderer>(state.itemLabels[slot]);
 					tr.text = items[itemIndex].title;
 					const uint16_t restMat = (relIndex == 0) ? uiWhiteId : uiDimmedId;
+					const uint16_t hoverMat = (relIndex == 0) ? uiWhiteId : uiHoverId;
 					if (registry.hasComponent<TextButton>(state.itemLabels[slot]))
 					{
 						auto& txtBtn = registry.getComponent<TextButton>(state.itemLabels[slot]);
 						txtBtn.baseMaterial = restMat;
-						if (!txtBtn.hovered && txtBtn.state != ButtonState::Down && txtBtn.state != ButtonState::Hold)
+						txtBtn.hoverMaterial = hoverMat;
+						if (txtBtn.state != ButtonState::Down && txtBtn.state != ButtonState::Hold)
 						{
-							tr.material = restMat;
+							tr.material = txtBtn.hovered ? hoverMat : restMat;
 						}
 					}
 					else

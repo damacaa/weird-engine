@@ -1605,7 +1605,7 @@ namespace WeirdEngine
 			if (m_config.enableSubsurfaceScattering)
 			{
 				ImGui::SliderFloat("SSS Strength", &m_config.sssStrength, 0.0f, 3.0f, "%.2f");
-				ImGui::SliderFloat("SSS Radius", &m_config.sssRadius, 0.004f, 0.12f, "%.3f");
+				ImGui::SliderFloat("SSS Radius", &m_config.sssRadius, 0.001f, 0.03f, "%.3f");
 			}
 			ImGui::SliderFloat("Edge Normal Width", &m_config.edgeNormalWidth, 0.003f, 0.08f, "%.3f");
 			if (ImGui::Checkbox("Refraction", &m_config.enableRefraction))

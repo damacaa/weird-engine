@@ -68,18 +68,45 @@ vec2 safeNorm2(vec2 v, vec2 fallback, float eps2)
 	return (len2 > eps2) ? (v * inversesqrt(len2)) : fallback;
 }
 
-// Color-preserving HDR soft-shoulder tone mapper (1:1 identity below 0.82 linear)
+// Per-channel HDR soft-shoulder tone mapper (1:1 identity below 0.82 linear).
+// Compressing each channel independently lets bright lit edges naturally bend
+// toward adjacent secondary hues instead of desaturating straight to flat white.
 vec3 softToneMap(vec3 x)
 {
 	x = max(x, vec3(0.0));
-	float peak = max(x.r, max(x.g, x.b));
 	const float start = 0.82;
-	if (peak <= start)
-		return x;
-	float d = 1.0 - start;
-	float newPeak = start + d * (1.0 - exp(-(peak - start) / d));
-	float tDesat = clamp((peak - start) / (peak + 2.2), 0.0, 1.0);
-	return mix(x * (newPeak / peak), vec3(newPeak), tDesat * tDesat * 0.78);
+	const float d = 1.0 - start;
+	vec3 shoulder = start + d * (1.0 - exp(-(max(x, vec3(start)) - start) / d));
+	return mix(x, shoulder, step(vec3(start), x));
+}
+
+// Chroma-preserving hue shift for directly lit SSS surfaces: lifts the mid-channel
+// toward the nearest secondary hue without polluting the minimum channel, with a
+// smooth branchless tie-breaker for near-pure primaries (R->orange, G->lime, B->cyan).
+vec3 directLitHueTint(vec3 albedoLinear)
+{
+	float cMax = max(albedoLinear.r, max(albedoLinear.g, albedoLinear.b));
+	float cMin = min(albedoLinear.r, min(albedoLinear.g, albedoLinear.b));
+	float span = cMax - cMin;
+	if (span <= 1e-5)
+		return albedoLinear;
+
+	vec3 t = clamp((albedoLinear - vec3(cMin)) / span, 0.0, 1.0);
+	vec3 tb = mix(vec3(0.0), pow(max(t, vec3(1e-5)), vec3(0.62)), step(vec3(1e-5), t));
+
+	float tMid = (t.r + t.g + t.b) - 1.0;
+	float sat = span / max(cMax, 1e-5);
+	float primaryW = (1.0 - smoothstep(0.02, 0.30, tMid)) * smoothstep(0.20, 0.65, sat);
+	float nudge = 0.14 * primaryW;
+
+	float rDom = smoothstep(0.75, 1.0, t.r) * smoothstep(-0.08, 0.02, t.g - t.b);
+	float gDom = smoothstep(0.75, 1.0, t.g) * smoothstep(-0.08, 0.02, t.r - t.b);
+	float bDom = smoothstep(0.75, 1.0, t.b) * smoothstep(-0.08, 0.02, t.g - t.r);
+
+	tb.g = min(1.0, tb.g + nudge * (rDom + bDom));
+	tb.r = min(1.0, tb.r + nudge * gDom);
+
+	return vec3(cMin) + span * tb;
 }
 
 vec3 bgToSRGB(vec3 linearBg)
@@ -609,7 +636,7 @@ void main()
 
 	float bevelH = max(u_edgeNormalWidth, 0.002);
 	float bevelIso = bevelH / max(isoToScreenH, 1e-5);
-	float sssRadH = max(u_sssRadius * (0.65 + 0.55 * matSSS), 0.002);
+	float sssRadH = max(u_sssRadius * (0.65 + 0.55 * matSSS), 0.0005);
 
 #ifdef JFA_NORMALS
 	if (jfaValid)
@@ -657,7 +684,7 @@ void main()
 	float sssGain = u_sssStrength * matSSS;
 	float pxH = 1.0 / max(u_resolution.y, 1.0);
 	float edgePxH = clamp(sssRadH * 0.12, 2.0 * pxH, 5.0 * pxH);
-	float softDecayH = max(sssRadH * 0.65, 0.002);
+	float softDecayH = max(sssRadH * 0.65, 0.0005);
 	float maxOptH = softDecayH * 4.2;
 	float rimSmoothW = smoothstep(0.0, edgePxH * 1.6, innerDepthH);
 
@@ -737,16 +764,20 @@ void main()
 		}
 	}
 
-	// 8. Opaque liquid body: flat non-plastic core + chromatic Beer-Lambert SSS glow
+	// 8. Opaque liquid body: flat non-plastic core + multiplicative hue-shifted SSS glow
 	vec3 bodyMul = (u_numLights > 0) ? clamp(acc.diffuse, vec3(0.18), vec3(2.0)) : vec3(1.0);
 	vec3 liquidBody = albedoLinear * bodyMul;
 #ifdef SUBSURFACE_SCATTERING
 	if (lctx.needSss)
 	{
-		vec3 satScatter = pow(max(albedoLinear, vec3(0.015)), vec3(0.55));
-		vec3 rimTint = mix(max(satScatter, shadowTintLin * 0.35), vec3(1.0), 0.14);
-		vec3 scatterTint = mix(albedoLinear, satScatter, 0.65);
-		liquidBody += (rimTint * acc.sssShallow * 0.48 + scatterTint * acc.sssSoft * 0.28) * sssGain;
+		vec3 rimTint = directLitHueTint(albedoLinear);
+		vec3 scatterTint = mix(albedoLinear, rimTint, 0.30);
+		float albedoPeak = max(albedoLinear.r, max(albedoLinear.g, albedoLinear.b));
+		float darkMask = 1.0 - smoothstep(0.0, 0.14, albedoPeak);
+		vec3 darkFloor = max(shadowTintLin, vec3(0.18)) * (0.30 * darkMask);
+		liquidBody += ((rimTint * 1.15 + darkFloor) * acc.sssShallow +
+					   (scatterTint * 0.65 + darkFloor * 0.25) * acc.sssSoft) *
+					  sssGain;
 	}
 #else
 	if (lctx.needFallbackRim)

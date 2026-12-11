@@ -38,7 +38,7 @@ namespace WeirdEngine
 				bool enableJfaNormals = true;
 				bool enableSubsurfaceScattering = true;
 				float sssStrength = 1.0f;
-				float sssRadius = 0.03f;
+				float sssRadius = 0.005f;
 				float edgeNormalWidth = 0.024f;
 				float glassDispersion = 0.35f;
 				glm::vec3 shadowTint = glm::vec3(0.4f, 0.6f, 0.8f);

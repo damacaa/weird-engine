@@ -33,6 +33,7 @@ namespace WeirdEngine
 				float rayMarchEpsilon = 0.001f;
 				float maxRayDistance = 1000.0f;
 				bool enableAntialiasing = true;
+				bool enableHdrOutput = false;
 			};
 
 			SDF3DRenderPipeline(const Config& config, RenderPlane& renderPlane);
@@ -65,6 +66,7 @@ namespace WeirdEngine
 
 			void setAntialiasing(bool enable);
 			void setPathTracer(bool enable);
+			void setHdrOutput(bool enable);
 
 			Config& getConfig()
 			{

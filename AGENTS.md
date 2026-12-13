@@ -33,6 +33,13 @@ For multi-configuration generators, use `--config Debug` when building and `-C D
 - **Avoid running heavy tests/simulations unnecessarily**: Do not run long test suites, game simulations, or inference loops after minor UI/shape edits. Verify compilation first; run tests only when explicitly requested or verifying core engine math/logic.
 - **Run builds synchronously**: Give build commands enough wait timeout (e.g. 5-10s) so they complete in a single turn without generating redundant background polling messages.
 
+## Code & Design Preferences
+
+- **No backwards-compatibility shims**: Prefer the cleanest single-source-of-truth API over preserving legacy fields, aliases, or forwarding glue. Breaking downstream projects is fine when the new design is objectively cleaner; update in-repo examples/call sites directly.
+- **Keep scope tight (no speculative features)**: Implement only what was requested. Do not add unrequested effects, per-scene override plumbing, or extra pipeline branches/modes ("just in case"). When there is a meaningful design fork (e.g. global vs. per-scene, before vs. after UI), ask briefly instead of building both.
+- **No repeated code (DRY)**: Never duplicate struct fields, shader logic across `#ifdef` branches, or resource/FBO/define boilerplate. Reuse the primary code path or extract a small helper/table.
+- **Focused diffs**: Keep changes strictly scoped to the task; do not bundle unrelated bugfixes or drive-by refactors into the same diff.
+
 ## CMake options
 
 | Option | Default | Purpose |

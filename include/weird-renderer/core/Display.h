@@ -2,6 +2,7 @@
 #include <string>
 
 #include "weird-engine/vec.h"
+#include "weird-renderer/core/PostProcessSettings.h"
 
 namespace WeirdEngine
 {
@@ -37,12 +38,7 @@ namespace WeirdEngine
 			bool enableMotionBlur = true;
 			float motionBlurBlendSpeed = 10.0f;
 			MotionBlurMethod motionBlurMethod = MotionBlurMethod::AsymmetricDelta;
-			bool enableDithering = true;
-			float ditheringSpread = 0.05f;
-			int ditheringColorCount = 16;
-			bool enableSurfaceBlur = false;
-			float surfaceBlurRadius = 3.0f;
-			float surfaceBlurSigmaColor = 0.15f;
+			PostProcessSettings postProcess{};
 			bool enableLongShadows = false;
 			vec3 shadowTint = vec3(0.4f, 0.6f, 0.8f);
 			float worldSmoothFactor = 0.5f;

@@ -70,6 +70,24 @@ namespace WeirdEngine
 					m_resolveShader.removeDefine("FXAA");
 				}
 			}
+
+			if (m_config.enableHdrOutput)
+			{
+				m_resolveShader.addDefine("HDR_OUTPUT");
+			}
+			else
+			{
+				m_resolveShader.removeDefine("HDR_OUTPUT");
+			}
+		}
+
+		void SDF3DRenderPipeline::setHdrOutput(bool enable)
+		{
+			if (m_config.enableHdrOutput != enable)
+			{
+				m_config.enableHdrOutput = enable;
+				updatePipelineDefines();
+			}
 		}
 
 		void SDF3DRenderPipeline::setAntialiasing(bool enable)

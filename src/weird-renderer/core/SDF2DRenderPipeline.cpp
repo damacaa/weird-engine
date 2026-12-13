@@ -87,6 +87,42 @@ namespace WeirdEngine
 			setDefine(m_lightingShader, "DEBUG_SHOW_LIGHTING_DISTANCE", m_config.debugLightingDistanceField);
 			setDefine(m_lightingShader, "DEBUG_SHOW_COLORS", m_config.debugMaterialColors);
 			setDefine(m_lightingShader, "DEBUG_SHOW_NORMALS", m_config.debugNormals);
+			setDefine(m_lightingShader, "HDR_OUTPUT", m_config.enableHdrOutput && !isDebugViewActive());
+			setDefine(m_lightingShader, "LINEAR_BACKGROUND", m_config.linearBackground);
+		}
+
+		void SDF2DRenderPipeline::allocateLitSceneTexture()
+		{
+			m_litSceneIsFloat = m_config.enableHdrOutput || (m_config.renderScale > 0.5f);
+			m_litSceneTexture =
+				Texture(m_config.renderWidth, m_config.renderHeight,
+						m_litSceneIsFloat ? Texture::TextureType::Data : Texture::TextureType::RetroColor);
+			m_litSceneRender.bindColorTextureToFrameBuffer(m_litSceneTexture);
+		}
+
+		void SDF2DRenderPipeline::setHdrOutput(bool enable)
+		{
+			if (m_config.enableHdrOutput == enable)
+				return;
+
+			m_config.enableHdrOutput = enable;
+			syncShaderDefines();
+
+			const bool needFloat = m_config.enableHdrOutput || (m_config.renderScale > 0.5f);
+			if (needFloat != m_litSceneIsFloat && m_config.renderWidth > 0 && m_config.renderHeight > 0)
+			{
+				m_litSceneTexture.dispose();
+				allocateLitSceneTexture();
+			}
+		}
+
+		void SDF2DRenderPipeline::setLinearBackground(bool enable)
+		{
+			if (m_config.linearBackground == enable)
+				return;
+
+			m_config.linearBackground = enable;
+			syncShaderDefines();
 		}
 
 		int SDF2DRenderPipeline::largestPowerOfTwoBelow(int n)
@@ -241,11 +277,8 @@ namespace WeirdEngine
 			m_backgroundDoubleBuffer[1] = &m_backgroundRenderBack;
 			m_backgroundDoubleBufferIdx = 0;
 
-			m_litSceneTexture =
-				Texture(m_config.renderWidth, m_config.renderHeight,
-						m_config.renderScale <= 0.5f ? Texture::TextureType::RetroColor : Texture::TextureType::Data);
 			m_litSceneRender = RenderTarget(false);
-			m_litSceneRender.bindColorTextureToFrameBuffer(m_litSceneTexture);
+			allocateLitSceneTexture();
 		}
 
 		SDF2DRenderPipeline::~SDF2DRenderPipeline()
@@ -391,10 +424,7 @@ namespace WeirdEngine
 			m_backgroundRenderFront.bindColorTextureToFrameBuffer(m_backgroundTextureFront);
 			m_backgroundRenderBack.bindColorTextureToFrameBuffer(m_backgroundTextureBack);
 
-			m_litSceneTexture =
-				Texture(m_config.renderWidth, m_config.renderHeight,
-						m_config.renderScale <= 0.5f ? Texture::TextureType::RetroColor : Texture::TextureType::Data);
-			m_litSceneRender.bindColorTextureToFrameBuffer(m_litSceneTexture);
+			allocateLitSceneTexture();
 
 			m_resetCameraReprojection = true;
 			m_hasMaterialHistory = false;

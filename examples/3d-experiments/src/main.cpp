@@ -22,9 +22,9 @@ int main(int argc, char* argv[])
 	displaySettings.worldSmoothFactor = 0.0f;
 	displaySettings.vSyncEnabled = true;
 
-	displaySettings.enableDithering = true;
-	displaySettings.ditheringColorCount = 4;
-	displaySettings.ditheringSpread = 0.3f;
+	displaySettings.postProcess.enableDithering = true;
+	displaySettings.postProcess.ditheringColorCount = 4;
+	displaySettings.postProcess.ditheringSpread = 0.3f;
 
 	PhysicsSettings physicsSettings{};
 

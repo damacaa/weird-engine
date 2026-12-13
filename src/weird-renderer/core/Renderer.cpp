@@ -32,15 +32,14 @@ namespace WeirdEngine
 			, m_distanceSampleScale(settings.distanceSampleScale)
 			, m_renderScale(settings.internalResolutionScale)
 			, m_vSyncEnabled(settings.vSyncEnabled)
-			, m_ditheringSpread(std::max(0.0f, settings.ditheringSpread))
-			, m_ditheringColorCount(std::max(2, settings.ditheringColorCount))
+			, m_targetRefreshRate(settings.refreshRate)
 			, m_defaultWorldSmoothFactor(std::max(0.0f, settings.worldSmoothFactor))
-			, m_uiPipeline(nullptr)
 			, m_worldPipeline(nullptr)
+			, m_uiPipeline(nullptr)
 			, m_3DWorldPipeline(nullptr)
 			, m_meshPipeline(nullptr)
+			, m_postProcessPipeline(nullptr)
 			, m_uiCamera((vec3(0.0f, 0.0f, 0.0f)))
-			, m_targetRefreshRate(settings.refreshRate)
 		{
 			setWindowSize(settings.width, settings.height);
 
@@ -119,21 +118,9 @@ namespace WeirdEngine
 			m_meshPipeline = new MeshRenderPipeline();
 			m_meshPipeline->resize(m_renderWidth, m_renderHeight);
 
-			m_combineScenesShaderProgram =
-				Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "postprocess/alpha_blend_textures.frag");
-
-			m_outputShaderProgram =
-				Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "postprocess/screen_output.frag");
-
-			m_ditheringEnabled = settings.enableDithering;
-			if (m_ditheringEnabled)
-				m_outputShaderProgram.addDefine("DITHERING");
-
-			m_surfaceBlurEnabled = settings.enableSurfaceBlur;
-			m_surfaceBlurRadius = std::max(1.0f, settings.surfaceBlurRadius);
-			m_surfaceBlurSigmaColor = std::max(0.001f, settings.surfaceBlurSigmaColor);
-			if (m_surfaceBlurEnabled)
-				m_outputShaderProgram.addDefine("SURFACE_BLUR");
+			// Initialize post-processing pipeline
+			m_postProcessPipeline = new PostProcessPipeline(settings.postProcess, m_renderWidth, m_renderHeight,
+															m_windowWidth, m_windowHeight, m_renderPlane);
 
 			// Enable culling
 			glCullFace(GL_BACK);
@@ -147,8 +134,7 @@ namespace WeirdEngine
 			delete m_uiPipeline;
 			delete m_3DWorldPipeline;
 			delete m_meshPipeline;
-			m_combineScenesShaderProgram.free();
-			m_outputShaderProgram.free();
+			delete m_postProcessPipeline;
 		}
 
 		void Renderer::render(Scene& scene, const double time, const double delta)
@@ -199,8 +185,26 @@ namespace WeirdEngine
 				}
 			}
 
+			const auto renderMode = scene.getRenderMode();
+			const bool enable2D =
+				renderMode == Scene::RenderMode::RayMarching2D || renderMode == Scene::RenderMode::RayMarchingBoth;
+			const bool enable3D = renderMode != Scene::RenderMode::RayMarching2D;
+			const bool wantBloom = m_postProcessPipeline && m_postProcessPipeline->isBloomActive();
+			const bool worldDebugActive = m_worldPipeline && m_worldPipeline->isDebugViewActive();
+			const bool worldUsesHdr = wantBloom && !(enable2D && worldDebugActive);
+
+			if (m_3DWorldPipeline)
+			{
+				m_3DWorldPipeline->setHdrOutput(enable3D && worldUsesHdr);
+			}
+			if (m_worldPipeline)
+			{
+				m_worldPipeline->setHdrOutput(enable2D && worldUsesHdr);
+				m_worldPipeline->setLinearBackground(enable2D && enable3D && worldUsesHdr);
+			}
+
 			auto& result = renderScene(scene, time, clampedDelta);
-			output(scene, result, clampedDelta);
+			output(scene, result, worldUsesHdr, clampedDelta);
 			glFinish();
 
 #ifndef WEIRD_DISABLE_IMGUI
@@ -234,40 +238,7 @@ namespace WeirdEngine
 							m_uiPipeline->showDebugUI();
 							m_3DWorldPipeline->showDebugUI();
 							m_meshPipeline->showDebugUI();
-
-							// Output settings
-							{
-								const char* label = "Output Settings";
-								if (ImGui::CollapsingHeader(label))
-								{
-									ImGui::PushID(label);
-
-									if (ImGui::Checkbox("Enable Dithering", &m_ditheringEnabled))
-									{
-										if (m_ditheringEnabled)
-											m_outputShaderProgram.addDefine("DITHERING");
-										else
-											m_outputShaderProgram.removeDefine("DITHERING");
-									}
-
-									ImGui::SliderFloat("Dithering Spread", &m_ditheringSpread, 0.0f, 1.0f);
-									ImGui::SliderInt("Dithering Color Count", &m_ditheringColorCount, 2, 32);
-
-									ImGui::Separator();
-									if (ImGui::Checkbox("Enable Surface Blur", &m_surfaceBlurEnabled))
-									{
-										if (m_surfaceBlurEnabled)
-											m_outputShaderProgram.addDefine("SURFACE_BLUR");
-										else
-											m_outputShaderProgram.removeDefine("SURFACE_BLUR");
-									}
-									ImGui::SliderFloat("Surface Blur Radius", &m_surfaceBlurRadius, 1.0f, 12.0f);
-									ImGui::SliderFloat("Surface Blur Edge Threshold", &m_surfaceBlurSigmaColor, 0.01f,
-													   1.0f);
-
-									ImGui::PopID();
-								}
-							}
+							m_postProcessPipeline->showDebugUI();
 
 							if (ImGui::Button("Take Screenshot"))
 							{
@@ -387,6 +358,10 @@ namespace WeirdEngine
 				m_uiPipeline->resize(m_renderWidth, m_renderHeight);
 				m_3DWorldPipeline->resize(m_renderWidth, m_renderHeight);
 				m_meshPipeline->resize(m_renderWidth, m_renderHeight);
+				if (m_postProcessPipeline)
+				{
+					m_postProcessPipeline->resize(m_renderWidth, m_renderHeight, m_windowWidth, m_windowHeight);
+				}
 			}
 
 			glm::vec3 position = glm::vec3(0.0f, 0.0f, (float)m_windowHeight);
@@ -400,48 +375,37 @@ namespace WeirdEngine
 			updateVSyncSetting();
 		}
 
-		void Renderer::output(Scene& scene, Texture& texture, const double delta)
+		void Renderer::output(Scene& scene, Texture& texture, bool worldIsHdr, const double delta)
 		{
+			Texture* finalResultTexture = nullptr;
+			bool uiOutputHdr = false;
+			{
+				PROFILE_SCOPE("UI Render");
 
-			PROFILE_SCOPE("UI Render");
+				// Render UI
+				// Shape data
+				m_uiPipeline->getShapeShader().use();
+				scene.updateUIShader(m_uiPipeline->getShapeShader());
 
-			// Render UI
-			// Shape data
-			m_uiPipeline->getShapeShader().use();
-			scene.updateUIShader(m_uiPipeline->getShapeShader());
+				const vec4* uiDotData = nullptr;
+				uint32_t uiDotCount = 0;
+				const vec4* uiShapeData = nullptr;
+				const Shape2DAABB* uiShapeBounds = nullptr;
+				uint32_t uiShapeCount = 0;
+				scene.getUIData(uiDotData, uiDotCount, uiShapeData, uiShapeBounds, uiShapeCount);
 
-			const vec4* uiDotData = nullptr;
-			uint32_t uiDotCount = 0;
-			const vec4* uiShapeData = nullptr;
-			const Shape2DAABB* uiShapeBounds = nullptr;
-			uint32_t uiShapeCount = 0;
-			scene.getUIData(uiDotData, uiDotCount, uiShapeData, uiShapeBounds, uiShapeCount);
+				uiOutputHdr = worldIsHdr && !m_uiPipeline->isDebugViewActive();
+				m_uiPipeline->setLinearBackground(worldIsHdr);
+				m_uiPipeline->setHdrOutput(uiOutputHdr);
 
-			static const std::vector<Light2D> s_emptyLights2D;
-			double time = scene.getTime();
-			auto& m_finalResultTexture =
-				m_uiPipeline->render(uiDotData, uiDotCount, uiShapeData, uiShapeBounds, uiShapeCount, s_emptyLights2D,
-									 scene.getMaterials2D(), m_uiCamera, time, delta, scene.getBackground(), &texture);
+				static const std::vector<Light2D> s_emptyLights2D;
+				double time = scene.getTime();
+				finalResultTexture = &m_uiPipeline->render(uiDotData, uiDotCount, uiShapeData, uiShapeBounds,
+														   uiShapeCount, s_emptyLights2D, scene.getMaterials2D(),
+														   m_uiCamera, time, delta, scene.getBackground(), &texture);
+			}
 
-			// TODO: abstract this
-			glDisable(GL_DEPTH_TEST);
-			glBindFramebuffer(GL_FRAMEBUFFER, 0);
-			glViewport(0, 0, m_windowWidth, m_windowHeight);
-
-			m_outputShaderProgram.use();
-			m_outputShaderProgram.setUniform("u_time", scene.getTime());
-			m_outputShaderProgram.setUniform("u_resolution", glm::vec2(m_windowWidth, m_windowHeight));
-			m_outputShaderProgram.setUniform("u_renderResolution", glm::vec2(m_renderWidth, m_renderHeight));
-			m_outputShaderProgram.setUniform("u_renderScale", m_renderScale);
-			m_outputShaderProgram.setUniform("u_ditheringSpread", m_ditheringSpread);
-			m_outputShaderProgram.setUniform("u_ditheringColorCount", m_ditheringColorCount);
-			m_outputShaderProgram.setUniform("u_surfaceBlurRadius", m_surfaceBlurRadius);
-			m_outputShaderProgram.setUniform("u_surfaceBlurSigmaColor", m_surfaceBlurSigmaColor);
-
-			m_outputShaderProgram.setUniform("t_colorTexture", 0);
-			m_finalResultTexture.bind(0);
-
-			m_renderPlane.draw(m_outputShaderProgram);
+			m_postProcessPipeline->renderOutput(*finalResultTexture, uiOutputHdr, scene.getTime(), m_renderScale);
 
 			// Screenshot
 			if (m_takeScreenshot)
@@ -457,8 +421,7 @@ namespace WeirdEngine
 #endif
 				std::strftime(timeBuf, sizeof(timeBuf), "%Y%m%d_%H%M%S", &tmBuf);
 				std::string filename = std::string("screenshot_") + timeBuf + ".bmp";
-				m_outputResolutionRender.bind();
-				m_renderPlane.draw(m_outputShaderProgram);
+				m_postProcessPipeline->renderOutputToTarget(m_outputResolutionRender);
 				m_outputTexture.saveToDisk(filename.c_str());
 				m_lastScreenshotPath = std::filesystem::absolute(filename).string();
 			}

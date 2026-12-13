@@ -57,6 +57,8 @@ namespace WeirdEngine
 				bool debugNormals = false;
 				bool debugGrid = false;
 				bool debugShapeTiles = false;
+				bool enableHdrOutput = false;
+				bool linearBackground = false;
 				float ballK;
 				float ambienOcclusionRadius;
 				float ambienOcclusionStrength;
@@ -88,6 +90,17 @@ namespace WeirdEngine
 			float getBallK() const
 			{
 				return m_config.ballK;
+			}
+			bool isDebugViewActive() const
+			{
+				return m_config.debugDistanceField || m_config.debugLightingDistanceField ||
+					   m_config.debugMaterialColors || m_config.debugNormals;
+			}
+			void setHdrOutput(bool enable);
+			void setLinearBackground(bool enable);
+			bool isHdrOutputActive() const
+			{
+				return m_config.enableHdrOutput && !isDebugViewActive();
 			}
 			Texture& render(const vec4* dotData, uint32_t dotCount, const vec4* shapeData,
 							const Shape2DAABB* shapeBounds, uint32_t shapeCount, const std::vector<Light2D>& lights,
@@ -163,6 +176,7 @@ namespace WeirdEngine
 
 			Texture m_litSceneTexture;
 			RenderTarget m_litSceneRender;
+			bool m_litSceneIsFloat = false;
 
 			DataBuffer m_dotDataBuffer;
 			DataBuffer m_shapeDataBuffer;
@@ -224,6 +238,7 @@ namespace WeirdEngine
 
 			bool shouldRunJfa() const;
 			void syncShaderDefines();
+			void allocateLitSceneTexture();
 
 			ShapeTileGridInfo buildShapeTileGrid(const Shape2DAABB* shapeBounds, uint32_t shapeCount,
 												 const Camera& camera);

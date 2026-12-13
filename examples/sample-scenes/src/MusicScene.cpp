@@ -592,12 +592,19 @@ namespace MusicSceneNamespace
 
 	void setupWorldSystem(WeirdEngine::Registry& registry, WeirdEngine::ServiceProvider& services)
 	{
+		auto& background = services.render().getBackground();
+		background.type = BackgroundType::Checkers;
+		background.primaryColor = vec4(0.06f, 0.07f, 0.09f, 1.0f);
+		background.secondaryColor = vec4(0.10f, 0.11f, 0.14f, 1.0f);
+		background.scale = 5.0f;
+		background.intensity = 1.0f;
+
 		auto& cameraTransform = registry.getComponent<Transform>(services.render().getCameraEntity());
 		cameraTransform.position = vec3(0.0f, 0.0f, 25.0f);
 		cameraTransform.rotation = vec3(0.0f, 0.0f, -1.0f);
 
 		auto& floorMat = services.materials2D().createMaterial("main_floor");
-		floorMat.color = ColorPalette::LightGray;
+		floorMat.color = vec4(ColorPalette::LightGray, 0.05f);
 
 		Vec2Expr p = point();
 		Vec2Expr repeatingPoint = SDF::repeat(p, var(1));

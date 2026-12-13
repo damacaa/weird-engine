@@ -9,7 +9,11 @@ uniform float u_contrast;
 
 vec3 applyContrast(vec3 linearCol)
 {
+#ifdef HDR_OUTPUT
+	return max(mix(vec3(0.5), linearCol, u_contrast), vec3(0.0));
+#else
 	return clamp(mix(vec3(0.5), linearCol, u_contrast), 0.0, 1.0);
+#endif
 }
 
 #ifdef FXAA
@@ -27,7 +31,7 @@ vec3 sampleLinear(vec2 uv)
 
 vec3 linearToSRGB(vec3 linearCol)
 {
-	return pow(max(linearCol, vec3(0.0)), vec3(0.4545));
+	return pow(clamp(linearCol, 0.0, 1.0), vec3(0.4545));
 }
 
 float rgbToLuma(vec3 srgb)
@@ -54,7 +58,11 @@ vec3 applyFXAA(vec2 uv)
 	// Early exit if contrast below threshold (not an edge)
 	if (range < max(FXAA_EDGE_THRESHOLD_MIN, rangeMax * FXAA_EDGE_THRESHOLD))
 	{
+#ifdef HDR_OUTPUT
+		return rgbM;
+#else
 		return linearToSRGB(rgbM);
+#endif
 	}
 
 	float lumaNW = rgbToLuma(linearToSRGB(sampleLinear(uv + vec2(-rcpFrame.x, -rcpFrame.y))));
@@ -167,7 +175,11 @@ vec3 applyFXAA(vec2 uv)
 		finalUV.x += stepLength * finalOffset;
 	}
 
+#ifdef HDR_OUTPUT
+	return sampleLinear(finalUV);
+#else
 	return linearToSRGB(sampleLinear(finalUV));
+#endif
 }
 
 #endif // FXAA
@@ -179,6 +191,10 @@ void main()
 #else
 	vec4 col = texture(t_input, v_texCoord);
 	vec3 toned = applyContrast(col.rgb);
+#ifdef HDR_OUTPUT
+	FragColor = vec4(toned, col.a);
+#else
 	FragColor = vec4(pow(toned, vec3(0.4545)), col.a);
+#endif
 #endif
 }

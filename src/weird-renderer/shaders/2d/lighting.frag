@@ -68,16 +68,14 @@ vec2 safeNorm2(vec2 v, vec2 fallback, float eps2)
 	return (len2 > eps2) ? (v * inversesqrt(len2)) : fallback;
 }
 
-// Per-channel HDR soft-shoulder tone mapper (1:1 identity below 0.82 linear).
-// Compressing each channel independently lets bright lit edges naturally bend
-// toward adjacent secondary hues instead of desaturating straight to flat white.
-vec3 softToneMap(vec3 x)
+// Decode background texture sample into linear radiance.
+vec3 decodeBackground(vec3 bgSample)
 {
-	x = max(x, vec3(0.0));
-	const float start = 0.82;
-	const float d = 1.0 - start;
-	vec3 shoulder = start + d * (1.0 - exp(-(max(x, vec3(start)) - start) / d));
-	return mix(x, shoulder, step(vec3(start), x));
+#ifdef LINEAR_BACKGROUND
+	return max(bgSample, vec3(0.0));
+#else
+	return toLinear(bgSample);
+#endif
 }
 
 // Chroma-preserving hue shift for directly lit SSS surfaces: lifts the mid-channel
@@ -603,17 +601,21 @@ void main()
 #endif
 
 	// 4. Lossless passthrough for UI pipeline outside UI shapes (avoids double tone-mapping)
-	vec3 rawBgSRGB = texture(t_backgroundTexture, screenUV).rgb;
+	vec3 rawBgSample = texture(t_backgroundTexture, screenUV).rgb;
 #ifdef UI_PIPELINE
 	if (shapeFactor <= 1e-4 &&
 		(u_ambienOcclusionStrength <= 1e-4 || max(blendedSignedIso, 0.0) * isoToScreenH >= u_ambienOcclusionRadius * 0.001))
 	{
-		FragColor = vec4(rawBgSRGB, 1.0);
+#ifdef HDR_OUTPUT
+		FragColor = vec4(decodeBackground(rawBgSample), 1.0);
+#else
+		FragColor = vec4(rawBgSample, 1.0);
+#endif
 		return;
 	}
 #endif
 
-	vec3 bgLinear = toLinear(rawBgSRGB);
+	vec3 bgLinear = decodeBackground(rawBgSample);
 	vec3 shadowTintLin = toLinear(u_shadowTint);
 
 	// 5. Shaded unrefracted background (early-out outside shapes — skips all normal & bevel math)
@@ -623,7 +625,11 @@ void main()
 						: bgLinear;
 	if (shapeFactor <= 1e-4)
 	{
+#ifdef HDR_OUTPUT
+		FragColor = vec4(max(shadedBg, vec3(0.0)), 1.0);
+#else
 		FragColor = vec4(bgToSRGB(shadedBg), 1.0);
+#endif
 		return;
 	}
 
@@ -807,9 +813,9 @@ void main()
 #ifdef UI_PIPELINE
 		blurRadH *= 0.55;
 #endif
-		vec3 bgAcc = vec3(toLinear(texture(t_backgroundTexture, uvR).rgb).r,
-						  toLinear(texture(t_backgroundTexture, uvG).rgb).g,
-						  toLinear(texture(t_backgroundTexture, uvB).rgb).b) *
+		vec3 bgAcc = vec3(decodeBackground(texture(t_backgroundTexture, uvR).rgb).r,
+						  decodeBackground(texture(t_backgroundTexture, uvG).rgb).g,
+						  decodeBackground(texture(t_backgroundTexture, uvB).rgb).b) *
 					 0.20;
 
 		if (blurRadH > 0.0009)
@@ -819,11 +825,11 @@ void main()
 			for (int tIdx = 0; tIdx < 8; ++tIdx)
 			{
 				vec2 tapUV = uvG + VOGEL_8[tIdx] * blurRadUV;
-				vec3 tapG = toLinear(texture(t_backgroundTexture, clamp(tapUV, 0.001, 0.999)).rgb);
+				vec3 tapG = decodeBackground(texture(t_backgroundTexture, clamp(tapUV, 0.001, 0.999)).rgb);
 				if (disp > 0.012 && (tIdx & 1) == 0)
 				{
-					tapG.r = toLinear(texture(t_backgroundTexture, clamp(tapUV - dispVec, 0.001, 0.999)).rgb).r;
-					tapG.b = toLinear(texture(t_backgroundTexture, clamp(tapUV + dispVec, 0.001, 0.999)).rgb).b;
+					tapG.r = decodeBackground(texture(t_backgroundTexture, clamp(tapUV - dispVec, 0.001, 0.999)).rgb).r;
+					tapG.b = decodeBackground(texture(t_backgroundTexture, clamp(tapUV + dispVec, 0.001, 0.999)).rgb).b;
 				}
 				bgAcc += tapG * 0.10;
 			}
@@ -835,9 +841,9 @@ void main()
 			for (int sIdx = 0; sIdx < 4; ++sIdx)
 			{
 				vec2 o = RGSS_4[sIdx] * texel;
-				sSum.r += toLinear(texture(t_backgroundTexture, uvR + o).rgb).r;
-				sSum.g += toLinear(texture(t_backgroundTexture, uvG + o).rgb).g;
-				sSum.b += toLinear(texture(t_backgroundTexture, uvB + o).rgb).b;
+				sSum.r += decodeBackground(texture(t_backgroundTexture, uvR + o).rgb).r;
+				sSum.g += decodeBackground(texture(t_backgroundTexture, uvG + o).rgb).g;
+				sSum.b += decodeBackground(texture(t_backgroundTexture, uvB + o).rgb).b;
 			}
 			bgAcc += sSum * 0.20;
 		}
@@ -895,9 +901,14 @@ void main()
 	}
 
 	// 11. Antialiased composite & HDR soft-shoulder tone mapping
-	vec3 finalSRGB = toSRGB(softToneMap(mix(shadedBg, finalShapeLinear, shapeFactor)));
+	vec3 composedLinear = max(mix(shadedBg, finalShapeLinear, shapeFactor), vec3(0.0));
+#ifdef HDR_OUTPUT
+	FragColor = vec4(composedLinear, 1.0);
+#else
+	vec3 finalSRGB = toSRGB(softToneMap(composedLinear));
 #ifdef UI_PIPELINE
 	finalSRGB = mix(toSRGB(clamp(shadedBg, 0.0, 1.0)), finalSRGB, shapeFactor);
 #endif
 	FragColor = vec4(clamp(finalSRGB, 0.0, 1.0), 1.0);
+#endif
 }

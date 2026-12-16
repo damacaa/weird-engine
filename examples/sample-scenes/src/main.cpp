@@ -49,6 +49,7 @@ int main(int argc, char* argv[])
 	displaySettings.fullscreen = false;
 	displaySettings.distanceSampleScale = 1.0f;
 	displaySettings.uiSmoothFactor = 10.0f;
+	displaySettings.disableRenderingWhenUnfocused = true;
 
 	PhysicsSettings physicsSettings{};
 

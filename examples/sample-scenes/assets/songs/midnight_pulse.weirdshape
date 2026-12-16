@@ -1,109 +1,114 @@
 {
   "links": [
     {
+      "endPinId": 500,
       "id": 1,
-      "startPinId": 250,
-      "endPinId": 500
+      "startPinId": 250
     },
     {
+      "endPinId": 600,
       "id": 2,
-      "startPinId": 350,
-      "endPinId": 600
+      "startPinId": 350
     },
     {
+      "endPinId": 700,
       "id": 3,
-      "startPinId": 350,
-      "endPinId": 700
+      "startPinId": 350
     },
     {
+      "endPinId": 701,
       "id": 4,
-      "startPinId": 450,
-      "endPinId": 701
+      "startPinId": 450
     },
     {
+      "endPinId": 800,
       "id": 5,
-      "startPinId": 750,
-      "endPinId": 800
+      "startPinId": 750
     },
     {
+      "endPinId": 900,
       "id": 6,
-      "startPinId": 850,
-      "endPinId": 900
+      "startPinId": 850
     },
     {
-      "id": 7,
-      "startPinId": 950,
-      "endPinId": 1000
-    },
-    {
-      "id": 8,
-      "startPinId": 250,
-      "endPinId": 1001
-    },
-    {
+      "endPinId": 1100,
       "id": 9,
-      "startPinId": 1050,
-      "endPinId": 1100
+      "startPinId": 1050
     },
     {
+      "endPinId": 1200,
       "id": 10,
-      "startPinId": 150,
-      "endPinId": 1200
+      "startPinId": 150
     },
     {
+      "endPinId": 1201,
       "id": 11,
-      "startPinId": 1150,
-      "endPinId": 1201
+      "startPinId": 1150
     },
     {
+      "endPinId": 1300,
       "id": 12,
-      "startPinId": 250,
-      "endPinId": 1300
+      "startPinId": 250
     },
     {
+      "endPinId": 1400,
       "id": 13,
-      "startPinId": 150,
-      "endPinId": 1400
+      "startPinId": 150
     },
     {
+      "endPinId": 1401,
       "id": 14,
-      "startPinId": 250,
-      "endPinId": 1401
+      "startPinId": 250
     },
     {
+      "endPinId": 1402,
       "id": 15,
-      "startPinId": 550,
-      "endPinId": 1402
+      "startPinId": 550
     },
     {
+      "endPinId": 1404,
       "id": 16,
-      "startPinId": 650,
-      "endPinId": 1404
+      "startPinId": 650
     },
     {
+      "endPinId": 1500,
       "id": 17,
-      "startPinId": 1250,
-      "endPinId": 1500
+      "startPinId": 1250
     },
     {
+      "endPinId": 1501,
       "id": 18,
-      "startPinId": 1350,
-      "endPinId": 1501
+      "startPinId": 1350
     },
     {
+      "endPinId": 1600,
       "id": 19,
-      "startPinId": 1450,
-      "endPinId": 1600
+      "startPinId": 1450
     },
     {
+      "endPinId": 1601,
       "id": 20,
-      "startPinId": 1550,
-      "endPinId": 1601
+      "startPinId": 1550
     },
     {
+      "endPinId": 1700,
       "id": 21,
-      "startPinId": 1650,
-      "endPinId": 1700
+      "startPinId": 1650
+    },
+    {
+      "endPinId": 2000,
+      "id": 25,
+      "startPinId": 250
+    },
+    {
+      "endPinId": 1000,
+      "id": 27,
+      "startPinId": 2050
+    },
+    {
+      "endPinId": 1001,
+      "id": 30,
+      "startPinId": 950
     }
   ],
   "nodes": [
@@ -163,7 +168,7 @@
       "id": 5,
       "inputFloats": [
         1.0,
-        0.2
+        0.10000000149011612
       ],
       "inputVec2s": [
         [
@@ -199,8 +204,8 @@
           0.0
         ]
       ],
-      "posX": 300.0,
-      "posY": 270.0,
+      "posX": 420.0646667480469,
+      "posY": 355.29248046875,
       "typeId": "mul"
     },
     {
@@ -235,7 +240,7 @@
       "id": 8,
       "inputFloats": [
         1.0,
-        0.7
+        0.20000000298023224
       ],
       "inputVec2s": [
         [
@@ -247,8 +252,8 @@
           0.0
         ]
       ],
-      "posX": 540.0,
-      "posY": 410.0,
+      "posX": 520.0,
+      "posY": 520.0,
       "typeId": "mul"
     },
     {
@@ -266,8 +271,8 @@
           0.0
         ]
       ],
-      "posX": 780.0,
-      "posY": 410.0,
+      "posX": 736.4259643554688,
+      "posY": 519.4732055664063,
       "typeId": "sin"
     },
     {
@@ -290,8 +295,8 @@
           0.0
         ]
       ],
-      "posX": 1020.0,
-      "posY": 410.0,
+      "posX": 1017.0,
+      "posY": 508.0,
       "typeId": "mul"
     },
     {
@@ -314,8 +319,8 @@
           0.0
         ]
       ],
-      "posX": 1260.0,
-      "posY": 410.0,
+      "posX": 1261.0,
+      "posY": 478.0,
       "typeId": "make_vec2"
     },
     {
@@ -350,7 +355,7 @@
       "id": 13,
       "inputFloats": [
         1.0,
-        0.42
+        0.41999998688697815
       ],
       "inputVec2s": [
         [
@@ -471,6 +476,30 @@
       "posX": 2220.0,
       "posY": 270.0,
       "typeId": "sdf_output"
+    },
+    {
+      "customFloat": 1.0,
+      "customInt": 0,
+      "customVec2X": 0.0,
+      "customVec2Y": 0.0,
+      "id": 20,
+      "inputFloats": [
+        1.0,
+        1.7000000476837158
+      ],
+      "inputVec2s": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "posX": 720.60546875,
+      "posY": 384.3977355957031,
+      "typeId": "mul"
     }
   ],
   "parameterNames": [

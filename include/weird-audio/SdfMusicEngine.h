@@ -121,13 +121,31 @@ namespace WeirdEngine
 			return (static_cast<float>(state & 0x00FFFFFF) / 8388607.0f) - 1.0f;
 		}
 
+		enum class FilterMode : uint8_t
+		{
+			LowPass = 0,
+			BandPass,
+			HighPass
+		};
+
 		struct MusicVoice
 		{
 			float frequency = 440.0f;
+			float startFrequency = 440.0f; // For legato portamento glide
+			float glideTime = 0.0f;		   // Pitch glide duration in seconds (0 = instant)
 			float amplitude = 0.0f;
-			float decay = 0.3f;
+			float attack = 0.008f;	   // Attack ramp duration (seconds)
+			float hold = 0.0f;		   // Sustain/hold duration before release (seconds)
+			float decay = 0.3f;		   // Hold-phase decay constant (seconds)
+			float sustainLevel = 0.0f; // Level approached during hold [0..1]
+			float release = 0.3f;	   // Post-hold exponential release constant (seconds)
+			float startDelay = 0.0f;   // Sample-accurate onset delay (strumming, swing, humanization)
 			float time = 0.0f;
-			float phase = 0.0f; // Normalized phase in [0.0, 1.0)
+			float phase = 0.0f;		   // Normalized primary oscillator phase in [0.0, 1.0)
+			float phase2 = 0.0f;	   // Normalized secondary unison oscillator phase in [0.0, 1.0)
+			float detuneRatio = 1.0f;  // Frequency ratio for secondary oscillator (1.0 = disabled)
+			float unisonMix = 0.0f;	   // Secondary oscillator blend [0..1]
+			float stereoSpread = 0.0f; // L/R pan spread for unison oscillators
 			bool finished = false;
 			int instrument = 0; // 0=Warm Lead, 1=Warm Bass, 2=Square, 3=Noise, 4=Warm EP/Pad, 5=Kick, 6=Snare, 7=HiHat,
 								// 8=UI Click, 9=UI Error
@@ -137,10 +155,19 @@ namespace WeirdEngine
 			float leftGain = 0.7071f;
 			float rightGain = 0.7071f;
 			float filterCutoff = 10000.0f;
-			float filterQ = 0.7071f;		// Resonance Q (0.7071 = Butterworth flat, >1.0 = resonant peak)
-			float filterS1 = 0.0f;			// 2-pole SVF state 1
-			float filterS2 = 0.0f;			// 2-pole SVF state 2
-			float fadeGain = 1.0f;			// Forced fade-out gain (ducking), linear
+			float filterQ = 0.7071f;	  // Resonance Q (0.7071 = Butterworth flat, >1.0 = resonant peak)
+			float filterEnvAmount = 0.0f; // Multiplicative cutoff envelope depth (0 = static)
+			float filterEnvAttack = 0.0f; // Filter envelope attack time (0 = instantaneous pluck)
+			float filterEnvDecay = 0.15f; // Filter envelope decay constant (seconds)
+			FilterMode filterMode = FilterMode::LowPass;
+			float filterS1 = 0.0f;			// 2-pole SVF state 1 (primary / left)
+			float filterS2 = 0.0f;			// 2-pole SVF state 2 (primary / left)
+			float filterS1R = 0.0f;			// 2-pole SVF state 1 (unison / right)
+			float filterS2R = 0.0f;			// 2-pole SVF state 2 (unison / right)
+			float reverbSend = 0.0f;		// Stereo reverb bus send [0..1]
+			float delaySend = 0.0f;			// Stereo ping-pong delay send [0..1]
+			float sidechainDepth = 0.0f;	// Kick sidechain ducking depth [0..1]
+			float fadeGain = 1.0f;			// Forced fade-out gain (ducking/mono steal), linear
 			float fadeRate = 0.0f;			// Per-second fadeGain decrease; 0 = no forced fade
 			uint32_t rngState = 123456789u; // Per-voice fast lock-free XorShift32 RNG
 		};
@@ -500,10 +527,72 @@ namespace WeirdEngine
 			int m_melodyLastInterval = 0; // Last scale-degree interval (Narmour gap-fill memory)
 			int m_lastLeadStep = -99;
 			float m_lastLeadFreq = 0.0f;
-			float m_lastLeadVel = 0.0f;
-			float m_lastLeadDur = 0.0f;
-			float m_lastLeadPan = 0.0f;
-			float m_lastLeadCutoff = 2000.0f;
+			int m_lastLeadMidi = -1;
+
+			// Per-song musical identity (progression bank, groove style, swing, and generated motifs)
+			struct SongMotif
+			{
+				std::array<bool, 16> rhythmMask{};
+				std::array<int8_t, 16> contourOffsets{};
+				std::array<float, 16> noteBeats{};
+				std::array<bool, 16> accentMask{};
+				bool hasPickup = false;
+				int8_t pickupOffset = -1;
+			};
+
+			int m_progressionBank = 0;
+			int m_grooveStyle = 0; // 0=Pocket/BoomBap, 1=Synthwave/FourOnFloor, 2=HalfTime/Ambient, 3=Breakbeat/Electro
+			float m_swingAmount = 0.0f; // Off-beat 16th swing fraction [0.0, 0.18]
+			SongMotif m_motifA{};
+			SongMotif m_motifB{};
+
+			// Voice-leading memory for smooth chord inversions
+			std::array<int, 4> m_prevChordMidi{0, 0, 0, 0};
+			int m_prevChordCount = 0;
+			int m_chordStrumDir = 1;
+
+			// Stereo FX Bus (pre-allocated, zero audio-thread allocations)
+			struct StereoDelayBus
+			{
+				std::vector<float> bufL;
+				std::vector<float> bufR;
+				size_t writeIdx = 0;
+				float currentDelaySamples = 16537.5f; // Smoothed tempo-synced dotted-8th delay
+				float targetDelaySamples = 16537.5f;
+				float lpL = 0.0f;
+				float lpR = 0.0f;
+				float hpL = 0.0f;
+				float hpR = 0.0f;
+				float prevInL = 0.0f;
+				float prevInR = 0.0f;
+
+				void init(uint32_t sampleRate);
+				void clear();
+			};
+
+			struct StereoReverbBus
+			{
+				static constexpr size_t NUM_LINES = 4;
+				static constexpr size_t NUM_DIFFUSERS = 2;
+				std::array<std::vector<float>, NUM_LINES> lines;
+				std::array<size_t, NUM_LINES> writeIdx{};
+				std::array<float, NUM_LINES> dampState{};
+				std::array<std::vector<float>, NUM_DIFFUSERS> diffL;
+				std::array<std::vector<float>, NUM_DIFFUSERS> diffR;
+				std::array<size_t, NUM_DIFFUSERS> diffIdx{};
+				float modPhase = 0.0f;
+				float outHpStateL = 0.0f;
+				float outHpStateR = 0.0f;
+				float outHpPrevL = 0.0f;
+				float outHpPrevR = 0.0f;
+
+				void init(uint32_t sampleRate);
+				void clear();
+			};
+
+			StereoDelayBus m_delayBus;
+			StereoReverbBus m_reverbBus;
+			float m_sidechainEnv = 0.0f; // Kick-triggered smooth sidechain ducking envelope [0..1]
 
 			// Dynamic motion & domain fill evaluation
 			float m_motionLevel = 0.0f;
@@ -546,7 +635,7 @@ namespace WeirdEngine
 															TrackPlayState::Playing, TrackPlayState::Playing};
 
 			// Voice Pool
-			static constexpr size_t MAX_MUSIC_VOICES = 32;
+			static constexpr size_t MAX_MUSIC_VOICES = 48;
 			std::vector<MusicVoice> m_activeVoices;
 
 			// AST-driven instrument rack
@@ -557,6 +646,11 @@ namespace WeirdEngine
 			MusicTrackVolumes m_trackVolumes;
 
 			void selectInstrumentRack(const ASTFingerprint& fp);
+			void generateSongIdentity();
+			MusicVoice buildVoice(float freq, float amp, float durationSec, int instrument, float pan,
+								  float filterCutoff, float filterQ) const;
+			void addVoice(MusicVoice voice);
+			void fadeVoicesByInstrument(int instrument, float fadeDurationSec);
 			void sampleShapeParameters();
 			void updateShapeParamsFromTraits();
 			void initDomainSamples();

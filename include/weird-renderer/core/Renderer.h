@@ -35,6 +35,14 @@ namespace WeirdEngine
 
 			SDL_Window* getWindow();
 			void resetCameraReprojection();
+			bool isRenderingDisabledWhenUnfocused() const
+			{
+				return m_disableRenderingWhenUnfocused;
+			}
+			void setDisableRenderingWhenUnfocused(bool disable)
+			{
+				m_disableRenderingWhenUnfocused = disable;
+			}
 
 		private:
 			Texture& renderScene(Scene& scene, const double time, const double delta);
@@ -46,6 +54,7 @@ namespace WeirdEngine
 			unsigned int m_renderWidth, m_renderHeight;
 
 			bool m_vSyncEnabled;
+			bool m_disableRenderingWhenUnfocused = false;
 			float m_targetRefreshRate;
 			float m_ditheringSpread;
 			int m_ditheringColorCount;

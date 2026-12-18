@@ -77,6 +77,8 @@ namespace WeirdEngine
 			double timeDiff = 0.0;
 			unsigned int frameCounter = 0;
 			bool quit = false;
+			bool windowFocused = true;
+			bool pendingShaderRefresh = false;
 
 #ifdef WEIRD_TEST_HOOKS
 			// Testing/diagnostics support
@@ -187,6 +189,20 @@ namespace WeirdEngine
 						ctx.renderer.setWindowSize(newWidth, newHeight);
 						newResolution = true;
 					}
+					else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MINIMIZED)
+					{
+						ctx.windowFocused = false;
+					}
+					else if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+					{
+						ctx.windowFocused = true;
+					}
+					else if (event.type == SDL_EVENT_WINDOW_RESTORED)
+					{
+						SDL_Window* window = ctx.renderer.getWindow();
+						ctx.windowFocused =
+							(window == nullptr) || ((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
+					}
 					else
 					{
 						Input::handleEvent(event);
@@ -214,9 +230,25 @@ namespace WeirdEngine
 
 			// Render scene
 			if (newResolution)
-				scene->forceShaderRefresh();
+				ctx.pendingShaderRefresh = true;
 
-			ctx.renderer.render(*scene, ctx.time, ctx.delta);
+			if (!ctx.renderer.isRenderingDisabledWhenUnfocused() || ctx.windowFocused)
+			{
+				if (ctx.pendingShaderRefresh)
+				{
+					scene->forceShaderRefresh();
+					ctx.pendingShaderRefresh = false;
+				}
+				ctx.renderer.render(*scene, ctx.time, ctx.delta);
+			}
+			else
+			{
+#ifndef __EMSCRIPTEN__
+				// Sleep briefly while unfocused so we don't spin at 100% CPU without VSync;
+				// SDL_WaitEventTimeout wakes immediately on focus/quit events while audio keeps playing.
+				SDL_WaitEventTimeout(nullptr, 50);
+#endif
+			}
 
 			// Load next scene if requested
 			if (scene->isSceneComplete())
@@ -296,6 +328,10 @@ namespace WeirdEngine
 			if (arg == "--fullscreen" || arg == "-f")
 			{
 				displaySettings.fullscreen = true;
+			}
+			else if (arg == "--no-render-unfocused")
+			{
+				displaySettings.disableRenderingWhenUnfocused = true;
 			}
 			else if ((arg == "--scene" || arg == "-s") && i + 1 < argc)
 			{

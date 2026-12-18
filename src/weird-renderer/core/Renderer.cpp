@@ -32,6 +32,7 @@ namespace WeirdEngine
 			, m_distanceSampleScale(settings.distanceSampleScale)
 			, m_renderScale(settings.internalResolutionScale)
 			, m_vSyncEnabled(settings.vSyncEnabled)
+			, m_disableRenderingWhenUnfocused(settings.disableRenderingWhenUnfocused)
 			, m_targetRefreshRate(settings.refreshRate)
 			, m_defaultWorldSmoothFactor(std::max(0.0f, settings.worldSmoothFactor))
 			, m_worldPipeline(nullptr)
@@ -255,6 +256,8 @@ namespace WeirdEngine
 							{
 								updateVSyncSetting();
 							}
+
+							ImGui::Checkbox("Disable Rendering When Unfocused", &m_disableRenderingWhenUnfocused);
 
 							bool isMuted = WeirdAudio::AudioEngine::getInstance().isMuted();
 							if (ImGui::Checkbox("Mute Audio", &isMuted))

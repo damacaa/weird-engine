@@ -21,7 +21,7 @@ namespace WeirdEngine
 
 			PostProcessPipeline(const PostProcessSettings& settings, unsigned int renderWidth,
 								unsigned int renderHeight, unsigned int windowWidth, unsigned int windowHeight,
-								RenderPlane& renderPlane);
+								RenderPlane& renderPlane, bool transparentBackground = false);
 			~PostProcessPipeline();
 
 			void resize(unsigned int renderWidth, unsigned int renderHeight, unsigned int windowWidth,
@@ -31,6 +31,10 @@ namespace WeirdEngine
 			bool isBloomActive() const
 			{
 				return m_settings.bloom.enabled && m_settings.bloom.intensity > 1e-4f;
+			}
+			void setTransparentBackground(bool enable)
+			{
+				m_transparentBackground = enable;
 			}
 
 			// Final post-processing & blit pass to default framebuffer (0).
@@ -76,7 +80,8 @@ namespace WeirdEngine
 			std::vector<MipTarget> m_bloomUpMips;
 			bool m_bloomTargetsAllocated = false;
 			bool m_debugShowBloomMask = false;
-			uint8_t m_activeDefineMask = 0;
+			bool m_transparentBackground = false;
+			uint16_t m_activeDefineMask = 0;
 		};
 	} // namespace WeirdRenderer
 } // namespace WeirdEngine

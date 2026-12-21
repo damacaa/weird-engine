@@ -329,6 +329,14 @@ namespace WeirdEngine
 			{
 				displaySettings.fullscreen = true;
 			}
+			else if (arg == "--borderless" || arg == "--no-decorations")
+			{
+				displaySettings.enableWindowDecorations = false;
+			}
+			else if (arg == "--transparent")
+			{
+				displaySettings.transparentBackground = true;
+			}
 			else if (arg == "--no-render-unfocused")
 			{
 				displaySettings.disableRenderingWhenUnfocused = true;

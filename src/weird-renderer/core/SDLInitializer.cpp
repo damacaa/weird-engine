@@ -70,6 +70,22 @@ namespace WeirdEngine
 			SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 			SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 
+			if (!m_useFBDevEGL)
+			{
+				// Ensure borderless windows on Windows use a pure popup style with no DWM
+				// 1px frame, rounded corners, or drop shadow.
+				SDL_SetHint("SDL_BORDERLESS_WINDOWED_STYLE", "0");
+				SDL_SetHint("SDL_BORDERLESS_RESIZABLE_STYLE", "0");
+
+				if (settings.transparentBackground)
+				{
+					SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+					SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+					SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+					SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+				}
+			}
+
 			SDL_WindowFlags windowFlags;
 			if (m_useFBDevEGL)
 			{
@@ -77,7 +93,21 @@ namespace WeirdEngine
 			}
 			else
 			{
-				windowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
+				windowFlags = SDL_WINDOW_OPENGL;
+
+				if (settings.enableWindowDecorations)
+				{
+					windowFlags |= SDL_WINDOW_RESIZABLE;
+				}
+				else
+				{
+					windowFlags |= SDL_WINDOW_BORDERLESS;
+				}
+
+				if (settings.transparentBackground)
+				{
+					windowFlags |= SDL_WINDOW_TRANSPARENT;
+				}
 
 				if (settings.fullscreen)
 				{

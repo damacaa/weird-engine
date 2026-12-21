@@ -1,3 +1,14 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <dwmapi.h>
+#include <windows.h>
+#endif
+
 #include "weird-renderer/core/Renderer.h"
 #include "weird-renderer/core/WeirdFBDevEGL.h"
 
@@ -32,6 +43,8 @@ namespace WeirdEngine
 			, m_distanceSampleScale(settings.distanceSampleScale)
 			, m_renderScale(settings.internalResolutionScale)
 			, m_vSyncEnabled(settings.vSyncEnabled)
+			, m_enableWindowDecorations(settings.enableWindowDecorations)
+			, m_transparentBackground(settings.transparentBackground)
 			, m_disableRenderingWhenUnfocused(settings.disableRenderingWhenUnfocused)
 			, m_targetRefreshRate(settings.refreshRate)
 			, m_defaultWorldSmoothFactor(std::max(0.0f, settings.worldSmoothFactor))
@@ -52,6 +65,7 @@ namespace WeirdEngine
 			worldConfig.distanceOverscan = settings.worldDistanceOverscan;
 			worldConfig.renderScale = m_renderScale;
 			worldConfig.isUI = false;
+			worldConfig.transparentBackground = m_transparentBackground;
 			worldConfig.enableShadows = settings.enable2DLigthing;
 			worldConfig.enableLongShadows = settings.enableLongShadows;
 			worldConfig.enableJfaNormals = settings.enable2DLigthing;
@@ -84,6 +98,7 @@ namespace WeirdEngine
 			uiConfig.distanceOverscan = 0.0f;
 			uiConfig.renderScale = m_renderScale;
 			uiConfig.isUI = true;
+			uiConfig.transparentBackground = m_transparentBackground;
 			uiConfig.enableShadows = false;
 			uiConfig.enableLongShadows = false;
 			uiConfig.enableJfaNormals = settings.enable2DLigthing;
@@ -113,6 +128,7 @@ namespace WeirdEngine
 			sdf3DConfig.renderHeight = m_renderHeight;
 			sdf3DConfig.contrast = settings.raymarching3DContrast;
 			sdf3DConfig.enablePathTracer = settings.enable3DPathTracer;
+			sdf3DConfig.transparentBackground = m_transparentBackground;
 			m_3DWorldPipeline = new SDF3DRenderPipeline(sdf3DConfig, m_renderPlane);
 
 			// Initialize mesh pipeline
@@ -120,8 +136,9 @@ namespace WeirdEngine
 			m_meshPipeline->resize(m_renderWidth, m_renderHeight);
 
 			// Initialize post-processing pipeline
-			m_postProcessPipeline = new PostProcessPipeline(settings.postProcess, m_renderWidth, m_renderHeight,
-															m_windowWidth, m_windowHeight, m_renderPlane);
+			m_postProcessPipeline =
+				new PostProcessPipeline(settings.postProcess, m_renderWidth, m_renderHeight, m_windowWidth,
+										m_windowHeight, m_renderPlane, m_transparentBackground);
 
 			// Enable culling
 			glCullFace(GL_BACK);
@@ -251,6 +268,26 @@ namespace WeirdEngine
 							{
 								SDL_SetWindowFullscreen(m_window, isFullscreen);
 							}
+
+							bool windowDecorations = m_enableWindowDecorations;
+							if (ImGui::Checkbox("Window Decorations", &windowDecorations))
+							{
+								setWindowDecorations(windowDecorations);
+							}
+
+							bool transparentBg = m_transparentBackground;
+#ifndef _WIN32
+							const bool canToggleTransparent =
+								m_window && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_TRANSPARENT) != 0;
+							ImGui::BeginDisabled(!canToggleTransparent);
+#endif
+							if (ImGui::Checkbox("Transparent Background", &transparentBg))
+								setTransparentBackground(transparentBg);
+#ifndef _WIN32
+							ImGui::EndDisabled();
+							if (!canToggleTransparent && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+								ImGui::SetTooltip("Requires --transparent or transparentBackground = true at startup");
+#endif
 
 							if (ImGui::Checkbox("VSync", &m_vSyncEnabled))
 							{
@@ -437,6 +474,57 @@ namespace WeirdEngine
 
 			m_combineResultTexture.dispose();
 			m_outputTexture.dispose();
+		}
+
+		void Renderer::setWindowDecorations(bool enabled)
+		{
+			m_enableWindowDecorations = enabled;
+			if (m_window)
+			{
+				SDL_SetWindowBordered(m_window, enabled);
+				SDL_SetWindowResizable(m_window, enabled);
+			}
+		}
+
+		void Renderer::setTransparentBackground(bool enabled)
+		{
+			if (!m_window)
+				return;
+#ifndef _WIN32
+			if ((SDL_GetWindowFlags(m_window) & SDL_WINDOW_TRANSPARENT) == 0)
+				return;
+#endif
+			m_transparentBackground = enabled;
+
+			if (m_worldPipeline)
+				m_worldPipeline->setTransparentBackground(enabled);
+			if (m_uiPipeline)
+				m_uiPipeline->setTransparentBackground(enabled);
+			if (m_3DWorldPipeline)
+				m_3DWorldPipeline->setTransparentBackground(enabled);
+			if (m_postProcessPipeline)
+				m_postProcessPipeline->setTransparentBackground(enabled);
+
+#ifdef _WIN32
+			if (auto* hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(m_window),
+																	  SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)))
+			{
+				using DwmBlurFn = HRESULT(WINAPI*)(HWND, const DWM_BLURBEHIND*);
+				static HMODULE s_dwm = LoadLibraryW(L"dwmapi.dll");
+				static auto s_dwmBlur =
+					s_dwm ? reinterpret_cast<DwmBlurFn>(GetProcAddress(s_dwm, "DwmEnableBlurBehindWindow")) : nullptr;
+				if (s_dwmBlur)
+				{
+					HRGN rgn = enabled ? CreateRectRgn(-1, -1, 0, 0) : nullptr;
+					DWM_BLURBEHIND bb{enabled ? static_cast<DWORD>(DWM_BB_ENABLE | DWM_BB_BLURREGION)
+											  : static_cast<DWORD>(DWM_BB_ENABLE),
+									  enabled ? TRUE : FALSE, rgn, FALSE};
+					s_dwmBlur(hwnd, &bb);
+					if (rgn)
+						DeleteObject(rgn);
+				}
+			}
+#endif
 		}
 
 		void Renderer::updateVSyncSetting()
@@ -806,7 +894,7 @@ namespace WeirdEngine
 						m_meshPipeline->getDepthTexture(),	m_meshPipeline->getBackDepthTexture()};
 
 					m_3DWorldPipeline->render(data3D, dataSize3D, shapeCount3D, lights3D, sceneCamera, scene.getTime(),
-											  gbuffer, scene.getMaterials3D());
+											  gbuffer, scene.getMaterials3D(), scene.getBackground().primaryColor.a);
 					glEnable(GL_CULL_FACE);
 					glEnable(GL_DEPTH_TEST);
 					glDepthFunc(GL_LEQUAL);

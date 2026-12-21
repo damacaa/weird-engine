@@ -105,7 +105,7 @@ namespace WeirdEngine
 			const char* buildCustomBackgroundShader()
 			{
 				return R"glsl(
-vec3 getBackground(vec2 uv, vec2 worldPos)
+vec4 getBackground(vec2 uv, vec2 worldPos)
 {
 	// Sleek dark gallery backdrop outside the beveled aquarium walls
 	vec2 tankDistVec = abs(worldPos) - vec2(54.5, 35.5);
@@ -118,7 +118,7 @@ vec3 getBackground(vec2 uv, vec2 worldPos)
 		roomColor += vec3(0.06, 0.42, 0.56) * glassGlow;
 		float tableShadow = (worldPos.y < -37.5) ? smoothstep(-37.5, -50.0, worldPos.y) : 0.0;
 		roomColor *= mix(1.0, 0.50, tableShadow);
-		return roomColor;
+		return vec4(roomColor, 1.0);
 	}
 
 	// Dynamic rippled water level inside the tank
@@ -132,7 +132,7 @@ vec3 getBackground(vec2 uv, vec2 worldPos)
 		float hoodGlow = exp(-dx * dx) * 0.25;
 		float headGrad = clamp((worldPos.y - surfaceY) / 7.0, 0.0, 1.0);
 		vec3 airCol = mix(vec3(0.07, 0.21, 0.31), vec3(0.020, 0.045, 0.085), headGrad);
-		return airCol + vec3(0.18, 0.46, 0.58) * hoodGlow * (1.0 - headGrad * 0.7);
+		return vec4(airCol + vec3(0.18, 0.46, 0.58) * hoodGlow * (1.0 - headGrad * 0.7), 1.0);
 	}
 
 	float depth = clamp((surfaceY - worldPos.y) / 63.0, 0.0, 1.0);
@@ -160,7 +160,7 @@ vec3 getBackground(vec2 uv, vec2 worldPos)
 	float meniscus = exp(-surfaceDist * 1.35);
 	col += vec3(0.22, 0.58, 0.66) * meniscus * 0.42;
 
-	return col * u_bgIntensity;
+	return vec4(col * u_bgIntensity, 1.0);
 }
 )glsl";
 			}

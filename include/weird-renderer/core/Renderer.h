@@ -44,6 +44,16 @@ namespace WeirdEngine
 			{
 				m_disableRenderingWhenUnfocused = disable;
 			}
+			bool areWindowDecorationsEnabled() const
+			{
+				return m_enableWindowDecorations;
+			}
+			void setWindowDecorations(bool enabled);
+			bool isTransparentBackgroundEnabled() const
+			{
+				return m_transparentBackground;
+			}
+			void setTransparentBackground(bool enabled);
 
 		private:
 			Texture& renderScene(Scene& scene, const double time, const double delta);
@@ -55,6 +65,8 @@ namespace WeirdEngine
 			unsigned int m_renderWidth, m_renderHeight;
 
 			bool m_vSyncEnabled;
+			bool m_enableWindowDecorations = true;
+			bool m_transparentBackground = false;
 			bool m_disableRenderingWhenUnfocused = false;
 			float m_targetRefreshRate;
 			float m_defaultWorldSmoothFactor;

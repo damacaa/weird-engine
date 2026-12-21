@@ -79,6 +79,15 @@ namespace WeirdEngine
 			{
 				m_resolveShader.removeDefine("HDR_OUTPUT");
 			}
+
+			if (m_config.transparentBackground)
+			{
+				m_sdfShader.addDefine("TRANSPARENT_BACKGROUND");
+			}
+			else
+			{
+				m_sdfShader.removeDefine("TRANSPARENT_BACKGROUND");
+			}
 		}
 
 		void SDF3DRenderPipeline::setHdrOutput(bool enable)
@@ -86,6 +95,16 @@ namespace WeirdEngine
 			if (m_config.enableHdrOutput != enable)
 			{
 				m_config.enableHdrOutput = enable;
+				updatePipelineDefines();
+			}
+		}
+
+		void SDF3DRenderPipeline::setTransparentBackground(bool enable)
+		{
+			if (m_config.transparentBackground != enable)
+			{
+				m_config.transparentBackground = enable;
+				m_frameCounter = 0;
 				updatePipelineDefines();
 			}
 		}
@@ -117,7 +136,7 @@ namespace WeirdEngine
 
 		void SDF3DRenderPipeline::render(vec4* shapeData, uint32_t dataSize, uint32_t shapeCount,
 										 const std::vector<Light>& lights, const Camera& camera, double time,
-										 const GBuffer& gbuffer, const Material3D* materials)
+										 const GBuffer& gbuffer, const Material3D* materials, float backgroundAlpha)
 		{
 			// Reset frame counter when path tracer is disabled (no accumulation in realtime)
 			if (!m_config.enablePathTracer)
@@ -187,12 +206,17 @@ namespace WeirdEngine
 			m_sdfShader.use();
 			shaderChanged = shaderChanged || m_sdfShader.hasRecompiled();
 
+			const float clampedBgAlpha =
+				m_config.transparentBackground ? std::clamp(backgroundAlpha, 0.0f, 1.0f) : 1.0f;
+			const bool bgAlphaChanged = std::abs(clampedBgAlpha - m_lastBackgroundAlpha) > 1e-4f;
+
 			// Detect camera movement and restart accumulation
 			bool cameraMoved = (m_oldCameraMatrix != camera.view);
-			if (cameraMoved || shaderChanged)
+			if (cameraMoved || shaderChanged || bgAlphaChanged)
 			{
 				m_frameCounter = 0;
 				m_oldCameraMatrix = camera.view;
+				m_lastBackgroundAlpha = clampedBgAlpha;
 			}
 
 			bool shouldRaymarch = !m_config.enablePathTracer || (m_frameCounter < m_config.maxAccumulationFrames);
@@ -225,6 +249,10 @@ namespace WeirdEngine
 				m_sdfShader.setUniform("u_far", camera.farPlane);
 				m_sdfShader.setUniform("u_frameCounter", m_frameCounter);
 				m_sdfShader.setUniform("u_rayBounces", m_config.rayBounces);
+				if (m_config.transparentBackground)
+				{
+					m_sdfShader.setUniform("u_backgroundAlpha", clampedBgAlpha);
+				}
 
 				int numLights = std::min((int)lights.size(), 8);
 				m_sdfShader.setUniform("u_numLights", numLights);

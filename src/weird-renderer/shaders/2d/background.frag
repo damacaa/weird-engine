@@ -31,9 +31,9 @@ uniform bool u_enableBlend;
 #include "background_injection"
 
 #ifndef HAS_CUSTOM_BACKGROUND
-vec3 getBackground(vec2 uv, vec2 worldPos)
+vec4 getBackground(vec2 uv, vec2 worldPos)
 {
-	return u_bgPrimaryColor.rgb;
+	return u_bgPrimaryColor;
 }
 #endif
 
@@ -45,14 +45,14 @@ void main()
 	float zoom = max(-1.0 * u_camMatrix[3].z, 0.001);
 	vec2 pos = (zoom * uv) - (u_bgParallax * u_camMatrix[3].xy);
 
-	vec3 background = getBackground(uv, pos);
+	vec4 background = getBackground(uv, pos);
 
 	if (u_enableBlend)
 	{
-		vec3 prevBackground = texture(t_prevBackground, v_texCoord).rgb;
+		vec4 prevBackground = texture(t_prevBackground, v_texCoord);
 
-		vec3 diff = background - prevBackground;
-		vec3 blendStep = diff * 0.05;
+		vec4 diff = background - prevBackground;
+		vec4 blendStep = diff * 0.05;
 
 		// Ensure we don't get stuck due to 8-bit color quantization
 		blendStep += sign(diff) * (1.5 / 255.0);
@@ -61,5 +61,5 @@ void main()
 		background = prevBackground + blendStep;
 	}
 
-	FragColor = vec4(background, 1.0);
+	FragColor = vec4(max(background.rgb, vec3(0.0)), clamp(background.a, 0.0, 1.0));
 }

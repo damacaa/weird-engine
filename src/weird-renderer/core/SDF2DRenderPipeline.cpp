@@ -89,15 +89,28 @@ namespace WeirdEngine
 			setDefine(m_lightingShader, "DEBUG_SHOW_NORMALS", m_config.debugNormals);
 			setDefine(m_lightingShader, "HDR_OUTPUT", m_config.enableHdrOutput && !isDebugViewActive());
 			setDefine(m_lightingShader, "LINEAR_BACKGROUND", m_config.linearBackground);
+			setDefine(m_lightingShader, "TRANSPARENT_BACKGROUND", m_config.transparentBackground);
 		}
 
 		void SDF2DRenderPipeline::allocateLitSceneTexture()
 		{
-			m_litSceneIsFloat = m_config.enableHdrOutput || (m_config.renderScale > 0.5f);
+			m_litSceneIsFloat =
+				m_config.enableHdrOutput || (m_config.renderScale > 0.5f) || m_config.transparentBackground;
 			m_litSceneTexture =
 				Texture(m_config.renderWidth, m_config.renderHeight,
 						m_litSceneIsFloat ? Texture::TextureType::Data : Texture::TextureType::RetroColor);
 			m_litSceneRender.bindColorTextureToFrameBuffer(m_litSceneTexture);
+		}
+
+		void SDF2DRenderPipeline::updateLitSceneTextureFormat()
+		{
+			const bool needFloat =
+				m_config.enableHdrOutput || (m_config.renderScale > 0.5f) || m_config.transparentBackground;
+			if (needFloat != m_litSceneIsFloat && m_config.renderWidth > 0 && m_config.renderHeight > 0)
+			{
+				m_litSceneTexture.dispose();
+				allocateLitSceneTexture();
+			}
 		}
 
 		void SDF2DRenderPipeline::setHdrOutput(bool enable)
@@ -107,13 +120,7 @@ namespace WeirdEngine
 
 			m_config.enableHdrOutput = enable;
 			syncShaderDefines();
-
-			const bool needFloat = m_config.enableHdrOutput || (m_config.renderScale > 0.5f);
-			if (needFloat != m_litSceneIsFloat && m_config.renderWidth > 0 && m_config.renderHeight > 0)
-			{
-				m_litSceneTexture.dispose();
-				allocateLitSceneTexture();
-			}
+			updateLitSceneTextureFormat();
 		}
 
 		void SDF2DRenderPipeline::setLinearBackground(bool enable)
@@ -123,6 +130,16 @@ namespace WeirdEngine
 
 			m_config.linearBackground = enable;
 			syncShaderDefines();
+		}
+
+		void SDF2DRenderPipeline::setTransparentBackground(bool enable)
+		{
+			if (m_config.transparentBackground == enable)
+				return;
+
+			m_config.transparentBackground = enable;
+			syncShaderDefines();
+			updateLitSceneTextureFormat();
 		}
 
 		int SDF2DRenderPipeline::largestPowerOfTwoBelow(int n)
@@ -267,8 +284,9 @@ namespace WeirdEngine
 			m_postProcessDoubleBuffer[1] = &m_postProcessRenderBack;
 
 			m_backgroundTextureFront =
-				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Color);
-			m_backgroundTextureBack = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Color);
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::ColorAlpha);
+			m_backgroundTextureBack =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::ColorAlpha);
 			m_backgroundRenderFront = RenderTarget(false);
 			m_backgroundRenderBack = RenderTarget(false);
 			m_backgroundRenderFront.bindColorTextureToFrameBuffer(m_backgroundTextureFront);
@@ -419,8 +437,9 @@ namespace WeirdEngine
 			glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 			m_backgroundTextureFront =
-				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Color);
-			m_backgroundTextureBack = Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::Color);
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::ColorAlpha);
+			m_backgroundTextureBack =
+				Texture(m_config.renderWidth, m_config.renderHeight, Texture::TextureType::ColorAlpha);
 			m_backgroundRenderFront.bindColorTextureToFrameBuffer(m_backgroundTextureFront);
 			m_backgroundRenderBack.bindColorTextureToFrameBuffer(m_backgroundTextureBack);
 
@@ -428,6 +447,7 @@ namespace WeirdEngine
 
 			m_resetCameraReprojection = true;
 			m_hasMaterialHistory = false;
+			m_hasBackgroundHistory = false;
 		}
 
 		Texture& SDF2DRenderPipeline::render(const vec4* dotData, uint32_t dotCount, const vec4* shapeData,
@@ -1460,35 +1480,35 @@ namespace WeirdEngine
 				switch (bgParams.type)
 				{
 					case BackgroundType::Solid:
-						injectedCode = "vec3 getBackground(vec2 uv, vec2 worldPos) { return u_bgPrimaryColor.rgb; }";
+						injectedCode = "vec4 getBackground(vec2 uv, vec2 worldPos) { return u_bgPrimaryColor; }";
 						break;
 					case BackgroundType::Grid:
-						injectedCode = "vec3 getBackground(vec2 uv, vec2 worldPos) {\n"
+						injectedCode = "vec4 getBackground(vec2 uv, vec2 worldPos) {\n"
 									   "    float zoom = -1.0 * u_camMatrix[3].z;\n"
 									   "    float freq = 0.1 * u_bgScale;\n"
 									   "    float threshold = 2.0 * freq * zoom / u_resolution.y;\n"
 									   "    float gridLine = (fract(freq * worldPos.x) >= threshold && \n"
 									   "                      fract(freq * worldPos.y) >= threshold) ? 1.0 : 0.0;\n"
-									   "    return mix(u_bgPrimaryColor.rgb, u_bgSecondaryColor.rgb, 1.0 - gridLine) * "
-									   "u_bgIntensity;\n"
+									   "    vec4 mixed = mix(u_bgPrimaryColor, u_bgSecondaryColor, 1.0 - gridLine);\n"
+									   "    return vec4(mixed.rgb * u_bgIntensity, mixed.a);\n"
 									   "}";
 						break;
 					case BackgroundType::Checkers:
-						injectedCode = "vec3 getBackground(vec2 uv, vec2 worldPos) {\n"
+						injectedCode = "vec4 getBackground(vec2 uv, vec2 worldPos) {\n"
 									   "    float freq = 0.1 * u_bgScale;\n"
 									   "    vec2 p = floor(freq * worldPos);\n"
 									   "    float check = mod(p.x + p.y, 2.0);\n"
-									   "    return mix(u_bgPrimaryColor.rgb, u_bgSecondaryColor.rgb, check) * "
-									   "u_bgIntensity;\n"
+									   "    vec4 mixed = mix(u_bgPrimaryColor, u_bgSecondaryColor, check);\n"
+									   "    return vec4(mixed.rgb * u_bgIntensity, mixed.a);\n"
 									   "}";
 						break;
 					case BackgroundType::Sky:
-						injectedCode =
-							"vec3 getBackground(vec2 uv, vec2 worldPos) {\n"
-							"    float freq = 0.1 * u_bgScale;\n"
-							"    float t = clamp((worldPos.y * freq + 1.0) * 0.5, 0.0, 1.0);\n"
-							"    return mix(u_bgSecondaryColor.rgb, u_bgPrimaryColor.rgb, t) * u_bgIntensity;\n"
-							"}";
+						injectedCode = "vec4 getBackground(vec2 uv, vec2 worldPos) {\n"
+									   "    float freq = 0.1 * u_bgScale;\n"
+									   "    float t = clamp((worldPos.y * freq + 1.0) * 0.5, 0.0, 1.0);\n"
+									   "    vec4 mixed = mix(u_bgSecondaryColor, u_bgPrimaryColor, t);\n"
+									   "    return vec4(mixed.rgb * u_bgIntensity, mixed.a);\n"
+									   "}";
 						break;
 					case BackgroundType::Custom:
 						injectedCode = bgParams.customShaderCode;
@@ -1524,11 +1544,12 @@ namespace WeirdEngine
 			m_defaultBackgroundShader.setUniform("u_bgScale", bgParams.scale);
 			m_defaultBackgroundShader.setUniform("u_bgIntensity", bgParams.intensity);
 			m_defaultBackgroundShader.setUniform("u_bgParallax", glm::clamp(bgParams.parallax, 0.0f, 1.0f));
-			m_defaultBackgroundShader.setUniform("u_enableBlend", time <= 1.0);
+			m_defaultBackgroundShader.setUniform("u_enableBlend", m_hasBackgroundHistory && time <= 1.0);
 
 			m_renderPlane.draw(m_defaultBackgroundShader);
 			Profiler::get().gpuSync();
 			m_backgroundDoubleBufferIdx = writeIdx;
+			m_hasBackgroundHistory = true;
 		}
 
 		void SDF2DRenderPipeline::applyLighting(const Material2D* materials, const std::vector<Light2D>& lights,

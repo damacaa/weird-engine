@@ -71,13 +71,15 @@ namespace WeirdEngine
 
 		PostProcessPipeline::PostProcessPipeline(const PostProcessSettings& settings, unsigned int renderWidth,
 												 unsigned int renderHeight, unsigned int windowWidth,
-												 unsigned int windowHeight, RenderPlane& renderPlane)
+												 unsigned int windowHeight, RenderPlane& renderPlane,
+												 bool transparentBackground)
 			: m_settings(settings)
 			, m_renderPlane(renderPlane)
 			, m_renderWidth(std::max(1u, renderWidth))
 			, m_renderHeight(std::max(1u, renderHeight))
 			, m_windowWidth(std::max(1u, windowWidth))
 			, m_windowHeight(std::max(1u, windowHeight))
+			, m_transparentBackground(transparentBackground)
 		{
 			m_bloomDownsampleShader =
 				Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "postprocess/bloom_downsample.frag");
@@ -260,12 +262,13 @@ namespace WeirdEngine
 				{"VIGNETTE", m_settings.enableVignette && m_settings.vignetteIntensity > 1e-4f},
 				{"DITHERING", m_settings.enableDithering},
 				{"DEBUG_SHOW_BLOOM_MASK", m_debugShowBloomMask},
+				{"TRANSPARENT_BACKGROUND", m_transparentBackground},
 			};
 
-			uint8_t nextMask = 0;
+			uint16_t nextMask = 0;
 			for (size_t i = 0; i < std::size(defines); ++i)
 			{
-				const uint8_t bit = static_cast<uint8_t>(1u << i);
+				const uint16_t bit = static_cast<uint16_t>(1u << i);
 				const bool enabled = defines[i].second;
 				if (enabled)
 					nextMask |= bit;

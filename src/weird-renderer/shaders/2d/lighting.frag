@@ -601,15 +601,21 @@ void main()
 #endif
 
 	// 4. Lossless passthrough for UI pipeline outside UI shapes (avoids double tone-mapping)
-	vec3 rawBgSample = texture(t_backgroundTexture, screenUV).rgb;
+	vec4 rawBgTex = texture(t_backgroundTexture, screenUV);
+	vec3 rawBgSample = rawBgTex.rgb;
+#ifdef TRANSPARENT_BACKGROUND
+	float bgAlpha = clamp(rawBgTex.a, 0.0, 1.0);
+#else
+	float bgAlpha = 1.0;
+#endif
 #ifdef UI_PIPELINE
 	if (shapeFactor <= 1e-4 &&
 		(u_ambienOcclusionStrength <= 1e-4 || max(blendedSignedIso, 0.0) * isoToScreenH >= u_ambienOcclusionRadius * 0.001))
 	{
 #ifdef HDR_OUTPUT
-		FragColor = vec4(decodeBackground(rawBgSample), 1.0);
+		FragColor = vec4(decodeBackground(rawBgSample), bgAlpha);
 #else
-		FragColor = vec4(rawBgSample, 1.0);
+		FragColor = vec4(rawBgSample, bgAlpha);
 #endif
 		return;
 	}
@@ -626,9 +632,9 @@ void main()
 	if (shapeFactor <= 1e-4)
 	{
 #ifdef HDR_OUTPUT
-		FragColor = vec4(max(shadedBg, vec3(0.0)), 1.0);
+		FragColor = vec4(max(shadedBg, vec3(0.0)), bgAlpha);
 #else
-		FragColor = vec4(bgToSRGB(shadedBg), 1.0);
+		FragColor = vec4(bgToSRGB(shadedBg), bgAlpha);
 #endif
 		return;
 	}
@@ -795,9 +801,13 @@ void main()
 
 	// 9. Transparent refraction & rim optics (alpha < 1.0 only)
 	vec3 finalShapeLinear = liquidBody;
+	float shapeAlpha = 1.0;
 	if (isGlass)
 	{
 		vec3 refrLitBg;
+#ifdef TRANSPARENT_BACKGROUND
+		float refrBgAlpha = bgAlpha;
+#endif
 #ifdef REFRACTION
 		float ior = mix(1.42, 1.56, glassness);
 		vec3 refrRay = refract(vec3(0.0, 0.0, -1.0), normal3D, 1.0 / ior);
@@ -808,6 +818,9 @@ void main()
 		vec2 uvG = clamp(screenUV + refrOffset, 0.001, 0.999);
 		vec2 uvR = clamp(screenUV + refrOffset * (1.0 - disp), 0.001, 0.999);
 		vec2 uvB = clamp(screenUV + refrOffset * (1.0 + disp), 0.001, 0.999);
+#ifdef TRANSPARENT_BACKGROUND
+		refrBgAlpha = clamp(texture(t_backgroundTexture, uvG).a, 0.0, 1.0);
+#endif
 
 		float blurRadH = (0.0008 + roughness * roughness * 0.015) * (0.3 + 0.7 * glassness);
 #ifdef UI_PIPELINE
@@ -861,7 +874,7 @@ void main()
 		vec3 beerTint = exp(-(vec3(1.0) - albedoLinear) * (0.88 + 0.28 * thickNorm) * (0.18 + 1.45 * alpha));
 		vec3 liftedBg = refrLitBg * (1.0 + 0.08 * glassness);
 		liftedBg = max(mix(vec3(luma(liftedBg)), liftedBg, 1.0 + 0.14 * glassness), vec3(0.0));
-		vec3 transmitted = liftedBg * beerTint + albedoLinear * (0.045 * glassness * (0.85 + 0.15 * thickNorm));
+		vec3 glassTint = albedoLinear * (0.045 * glassness * (0.85 + 0.15 * thickNorm));
 
 		float fresnelGlass = mix(0.02, 1.0, pow(1.0 - clamp(normal3D.z, 0.0, 1.0), 2.8));
 		float rimBand = 1.0 - smoothstep(0.0, max(bevelH * 0.2, 2.0 * pxH), innerDepthH);
@@ -872,21 +885,35 @@ void main()
 		// Keep the directly lit bevel edge at full opacity (Fresnel-like solid lit rim)
 		float frontLit = clamp(max(acc.frontRim.r, max(acc.frontRim.g, acc.frontRim.b)), 0.0, 1.0);
 		float baseAlpha = smoothstep(0.0, 1.0, pow(alpha, 1.12));
-		vec3 glassMix = mix(transmitted, liquidBody, mix(baseAlpha, 1.0, rimBand * frontLit));
-
-		glassMix *= 1.0 - thinHairline * 0.06 * glassness * (1.0 - clamp(luma(acc.frontRim), 0.0, 1.0) * 0.75);
+		float rimOpaque = mix(baseAlpha, 1.0, rimBand * frontLit);
+		float hairlineDim = 1.0 - thinHairline * 0.06 * glassness * (1.0 - clamp(luma(acc.frontRim), 0.0, 1.0) * 0.75);
 
 		vec3 satMat = mix(albedoLinear, pow(max(albedoLinear, vec3(0.02)), vec3(0.60)), 0.45);
 		float glossMod = (1.0 - roughness * 0.52) * glassness;
 
 		// Crisp specular catchlights and subtle Fresnel accents
 		const float BORDER_VALUE = 0.5;
-		glassMix += BORDER_VALUE * (acc.frontRim * 0.78) * (rimBand * glossMod);
-		glassMix += satMat * (acc.frontRim * 0.42) * (fresnelGlass * glossMod);
-		glassMix += (BORDER_VALUE * 0.75) * satMat * (acc.oppRim * 0.55) * ((0.52 * innerBand + 0.34 * rimBand) * glossMod);
-		glassMix += mix(satMat, vec3(1.0), 0.32) * 0.18 * ((0.78 * thinHairline + 0.08 * fresnelGlass) * glossMod);
+		vec3 glassHighlights = vec3(0.0);
+		glassHighlights += BORDER_VALUE * (acc.frontRim * 0.78) * (rimBand * glossMod);
+		glassHighlights += satMat * (acc.frontRim * 0.42) * (fresnelGlass * glossMod);
+		glassHighlights +=
+			(BORDER_VALUE * 0.75) * satMat * (acc.oppRim * 0.55) * ((0.52 * innerBand + 0.34 * rimBand) * glossMod);
+		glassHighlights += mix(satMat, vec3(1.0), 0.32) * 0.18 * ((0.78 * thinHairline + 0.08 * fresnelGlass) * glossMod);
 
-		finalShapeLinear = glassMix;
+		vec3 transmitted = liftedBg * beerTint
+#ifdef TRANSPARENT_BACKGROUND
+						   * refrBgAlpha
+#endif
+						   + glassTint;
+		vec3 glassPremul = mix(transmitted, liquidBody, rimOpaque) * hairlineDim + glassHighlights;
+#ifdef TRANSPARENT_BACKGROUND
+		float highlightAlpha = clamp(max(glassHighlights.r, max(glassHighlights.g, glassHighlights.b)), 0.0, 1.0);
+		float ownGlassAlpha = clamp(rimOpaque + 0.045 * glassness + highlightAlpha, 0.0, 1.0);
+		shapeAlpha = ownGlassAlpha + refrBgAlpha * (1.0 - ownGlassAlpha);
+		finalShapeLinear = (shapeAlpha > 1e-5) ? (glassPremul / shapeAlpha) : vec3(0.0);
+#else
+		finalShapeLinear = glassPremul;
+#endif
 	}
 
 	// 10. Emissive material self-illumination
@@ -894,18 +921,45 @@ void main()
 	{
 		float coreHot = mix(0.88, 1.20, smoothstep(0.0, max(bevelH * 0.85, 0.004), innerDepthH));
 		float glassBoost = mix(1.55 + 0.55 * (1.0 - normal3D.z), 1.0, alpha);
-		finalShapeLinear += albedoLinear * (emission * coreHot * glassBoost);
+		vec3 emissiveAdd = albedoLinear * (emission * coreHot * glassBoost);
+#ifdef TRANSPARENT_BACKGROUND
+		if (shapeAlpha < 0.999)
+		{
+			float emA = clamp(max(emissiveAdd.r, max(emissiveAdd.g, emissiveAdd.b)), 0.0, 1.0);
+			float newAlpha = clamp(shapeAlpha + emA * (1.0 - shapeAlpha), 0.0, 1.0);
+			vec3 premul = finalShapeLinear * shapeAlpha + emissiveAdd;
+			shapeAlpha = newAlpha;
+			finalShapeLinear = (shapeAlpha > 1e-5) ? (premul / shapeAlpha) : vec3(0.0);
+		}
+		else
+#endif
+		{
+			finalShapeLinear += emissiveAdd;
+		}
 	}
 
 	// 11. Antialiased composite & HDR soft-shoulder tone mapping
+#ifdef TRANSPARENT_BACKGROUND
+	float outAlpha = mix(bgAlpha, shapeAlpha, shapeFactor);
+	vec3 composedPremul = mix(shadedBg * bgAlpha, finalShapeLinear * shapeAlpha, shapeFactor);
+	vec3 composedLinear = (outAlpha > 1e-5) ? max(composedPremul / outAlpha, vec3(0.0)) : vec3(0.0);
+#else
+	float outAlpha = 1.0;
 	vec3 composedLinear = max(mix(shadedBg, finalShapeLinear, shapeFactor), vec3(0.0));
+#endif
 #ifdef HDR_OUTPUT
-	FragColor = vec4(composedLinear, 1.0);
+	FragColor = vec4(composedLinear, outAlpha);
 #else
 	vec3 finalSRGB = toSRGB(softToneMap(composedLinear));
 #ifdef UI_PIPELINE
-	finalSRGB = mix(toSRGB(clamp(shadedBg, 0.0, 1.0)), finalSRGB, shapeFactor);
+	vec3 bgSRGB = toSRGB(clamp(shadedBg, 0.0, 1.0));
+#ifdef TRANSPARENT_BACKGROUND
+	vec3 shapeSRGB = toSRGB(softToneMap(max(finalShapeLinear, vec3(0.0))));
+	finalSRGB = (outAlpha > 1e-5) ? (mix(bgSRGB * bgAlpha, shapeSRGB * shapeAlpha, shapeFactor) / outAlpha) : vec3(0.0);
+#else
+	finalSRGB = mix(bgSRGB, finalSRGB, shapeFactor);
 #endif
-	FragColor = vec4(clamp(finalSRGB, 0.0, 1.0), 1.0);
+#endif
+	FragColor = vec4(clamp(finalSRGB, 0.0, 1.0), outAlpha);
 #endif
 }

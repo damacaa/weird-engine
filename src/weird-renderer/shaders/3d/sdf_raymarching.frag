@@ -174,6 +174,9 @@ uniform int u_loadedObjects;
 uniform int u_shapeCount;
 uniform int u_frameCounter;
 uniform int u_rayBounces;
+#ifdef TRANSPARENT_BACKGROUND
+uniform float u_backgroundAlpha;
+#endif
 
 uniform mat4 u_camMatrix;
 uniform mat4 u_viewProjection;
@@ -1223,7 +1226,7 @@ float linearizeGBufferDepth(float d)
 	return (2.0 * u_near * u_far) / (u_far + u_near - z_n * (u_far - u_near));
 }
 
-vec4 render(in vec2 uv, ivec2 pixelCoord, inout uint state)
+vec4 render(in vec2 uv, ivec2 pixelCoord, inout uint state, out bool outHitSurface)
 {
 	// Ray origin
 	vec3 ro = -u_camMatrix[3].xyz;
@@ -1359,6 +1362,7 @@ vec4 render(in vec2 uv, ivec2 pixelCoord, inout uint state)
 		col = hitSurface ? hitAlbedo * 0.15 : fallbackSky;
 	}
 
+	outHitSurface = hitSurface;
 	return vec4(col, finalDepth);
 }
 
@@ -1386,7 +1390,8 @@ void main()
 #endif
 
 	uv.x *= aspectRatio;
-	vec4 data = render(uv, pixelCoord, state);
+	bool hitSurface = false;
+	vec4 data = render(uv, pixelCoord, state, hitSurface);
 	vec3 col = data.xyz;
 	gl_FragDepth = data.w;
 
@@ -1400,14 +1405,26 @@ void main()
 		col *= 3.0 / maxComp;
 	}
 
+#ifdef TRANSPARENT_BACKGROUND
+	float outAlpha = hitSurface ? 1.0 : clamp(u_backgroundAlpha, 0.0, 1.0);
+#else
+	float outAlpha = 1.0;
+#endif
 #ifdef PATH_TRACING
 	if (u_frameCounter > 0)
 	{
 		vec4 prevColor = texelFetch(t_previousColor, pixelCoord, 0);
 		float weight = 1.0 / float(u_frameCounter + 1);
+#ifdef TRANSPARENT_BACKGROUND
+		float accumAlpha = mix(prevColor.a, outAlpha, weight);
+		vec3 accumPremul = mix(prevColor.rgb * prevColor.a, col * outAlpha, weight);
+		outAlpha = accumAlpha;
+		col = (accumAlpha > 1e-5) ? (accumPremul / accumAlpha) : vec3(0.0);
+#else
 		col = mix(prevColor.xyz, col, weight);
+#endif
 	}
 #endif
 
-	FragColor = vec4(col, 1.0); // output linear radiance for accumulation
+	FragColor = vec4(col, outAlpha); // output linear radiance for accumulation
 }

@@ -44,10 +44,15 @@ void main()
 	{
 		// Pass 0: 4-tap exact 2x2 box prefilter + Karis anti-firefly weighting.
 		// Sampling at +/-0.5 texels lands on all 4 source texel centers even with GL_NEAREST.
-		vec3 s0 = prefilter(texture(t_srcTexture, v_texCoord + vec2(-0.5 * x,  0.5 * y)).rgb);
-		vec3 s1 = prefilter(texture(t_srcTexture, v_texCoord + vec2( 0.5 * x,  0.5 * y)).rgb);
-		vec3 s2 = prefilter(texture(t_srcTexture, v_texCoord + vec2(-0.5 * x, -0.5 * y)).rgb);
-		vec3 s3 = prefilter(texture(t_srcTexture, v_texCoord + vec2( 0.5 * x, -0.5 * y)).rgb);
+		// Weight by alpha so transparent background pixels never emit phantom bloom.
+		vec4 t0 = texture(t_srcTexture, v_texCoord + vec2(-0.5 * x,  0.5 * y));
+		vec4 t1 = texture(t_srcTexture, v_texCoord + vec2( 0.5 * x,  0.5 * y));
+		vec4 t2 = texture(t_srcTexture, v_texCoord + vec2(-0.5 * x, -0.5 * y));
+		vec4 t3 = texture(t_srcTexture, v_texCoord + vec2( 0.5 * x, -0.5 * y));
+		vec3 s0 = prefilter(t0.rgb * clamp(t0.a, 0.0, 1.0));
+		vec3 s1 = prefilter(t1.rgb * clamp(t1.a, 0.0, 1.0));
+		vec3 s2 = prefilter(t2.rgb * clamp(t2.a, 0.0, 1.0));
+		vec3 s3 = prefilter(t3.rgb * clamp(t3.a, 0.0, 1.0));
 
 		float w0 = karisWeight(s0);
 		float w1 = karisWeight(s1);

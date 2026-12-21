@@ -59,6 +59,7 @@ namespace WeirdEngine
 				bool debugShapeTiles = false;
 				bool enableHdrOutput = false;
 				bool linearBackground = false;
+				bool transparentBackground = false;
 				float ballK;
 				float ambienOcclusionRadius;
 				float ambienOcclusionStrength;
@@ -98,6 +99,7 @@ namespace WeirdEngine
 			}
 			void setHdrOutput(bool enable);
 			void setLinearBackground(bool enable);
+			void setTransparentBackground(bool enable);
 			bool isHdrOutputActive() const
 			{
 				return m_config.enableHdrOutput && !isDebugViewActive();
@@ -119,6 +121,7 @@ namespace WeirdEngine
 			unsigned int m_materialBlendIterations;
 
 			bool m_hasMaterialHistory = false;
+			bool m_hasBackgroundHistory = false;
 
 			Shader m_shapeShader;
 			Shader m_distanceShader;
@@ -239,6 +242,7 @@ namespace WeirdEngine
 			bool shouldRunJfa() const;
 			void syncShaderDefines();
 			void allocateLitSceneTexture();
+			void updateLitSceneTextureFormat();
 
 			ShapeTileGridInfo buildShapeTileGrid(const Shape2DAABB* shapeBounds, uint32_t shapeCount,
 												 const Camera& camera);

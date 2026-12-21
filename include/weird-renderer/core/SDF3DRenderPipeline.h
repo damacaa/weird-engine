@@ -34,6 +34,7 @@ namespace WeirdEngine
 				float maxRayDistance = 1000.0f;
 				bool enableAntialiasing = true;
 				bool enableHdrOutput = false;
+				bool transparentBackground = false;
 			};
 
 			SDF3DRenderPipeline(const Config& config, RenderPlane& renderPlane);
@@ -55,7 +56,8 @@ namespace WeirdEngine
 			// GBuffer textures come from MeshRenderPipeline and allow the shader to composite
 			// mesh surfaces with SDF lighting (SDFs cast light on meshes; meshes don't affect SDFs).
 			void render(vec4* shapeData, uint32_t dataSize, uint32_t shapeCount, const std::vector<Light>& lights,
-						const Camera& camera, double time, const GBuffer& gbuffer, const Material3D* materials);
+						const Camera& camera, double time, const GBuffer& gbuffer, const Material3D* materials,
+						float backgroundAlpha = 1.0f);
 
 			RenderTarget& getRenderTarget();
 			Texture& getOutputTexture();
@@ -67,6 +69,7 @@ namespace WeirdEngine
 			void setAntialiasing(bool enable);
 			void setPathTracer(bool enable);
 			void setHdrOutput(bool enable);
+			void setTransparentBackground(bool enable);
 
 			Config& getConfig()
 			{
@@ -94,6 +97,7 @@ namespace WeirdEngine
 
 			glm::mat4 m_oldCameraMatrix;
 			int m_frameCounter;
+			float m_lastBackgroundAlpha = 1.0f;
 
 			std::array<MaterialPattern, 16> m_lastMaterialPatterns{};
 			std::array<std::string, 16> m_lastMaterialCustomCodes{};

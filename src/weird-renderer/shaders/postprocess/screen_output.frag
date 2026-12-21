@@ -49,9 +49,10 @@ uniform float u_surfaceBlurSigmaColor;
 
 // Bilateral filter: blurs flat regions while preserving edges.
 // Spatial sigma is derived from the radius so the kernel falls off naturally.
-vec3 surfaceBlur(sampler2D tex, vec2 uv, vec2 texelSize)
+vec4 surfaceBlur(sampler2D tex, vec2 uv, vec2 texelSize)
 {
-	vec3 center = texture(tex, uv).rgb;
+	vec4 centerSample = texture(tex, uv);
+	vec3 center = centerSample.rgb;
 	vec3 result = vec3(0.0);
 	float totalWeight = 0.0;
 
@@ -76,17 +77,17 @@ vec3 surfaceBlur(sampler2D tex, vec2 uv, vec2 texelSize)
 			totalWeight += w;
 		}
 	}
-	return result / max(totalWeight, 1e-5);
+	return vec4(result / max(totalWeight, 1e-5), centerSample.a);
 }
 #endif
 
-vec3 sampleBaseColor(vec2 uv)
+vec4 sampleBaseColor(vec2 uv)
 {
 #ifdef SURFACE_BLUR
 	vec2 texelSize = 1.0 / max(u_renderResolution, vec2(1.0));
 	return surfaceBlur(t_colorTexture, uv, texelSize);
 #else
-	return texture(t_colorTexture, uv).rgb;
+	return texture(t_colorTexture, uv);
 #endif
 }
 
@@ -96,23 +97,31 @@ void main()
 
 #ifdef DEBUG_SHOW_BLOOM_MASK
 	vec3 col = vec3(0.0);
+	float baseAlpha = 1.0;
 #elif defined(CHROMATIC_ABERRATION)
 	vec2 centered = screenUV - vec2(0.5);
 	float dist2 = dot(centered, centered);
 	vec2 caOffset = centered * (u_chromaticAberrationIntensity * dist2 * 4.0);
+	vec4 centerSample = sampleBaseColor(screenUV);
 	vec3 col;
 	col.r = sampleBaseColor(clamp(screenUV + caOffset, 0.0, 1.0)).r;
-	col.g = sampleBaseColor(screenUV).g;
+	col.g = centerSample.g;
 	col.b = sampleBaseColor(clamp(screenUV - caOffset, 0.0, 1.0)).b;
+	float baseAlpha = clamp(centerSample.a, 0.0, 1.0);
 #else
-	vec3 col = sampleBaseColor(screenUV);
+	vec4 baseSample = sampleBaseColor(screenUV);
+	vec3 col = baseSample.rgb;
+	float baseAlpha = clamp(baseSample.a, 0.0, 1.0);
 #endif
 
 #ifdef HDR_INPUT
-	vec3 bloom = max(texture(t_bloomTexture, screenUV).rgb, vec3(0.0));
-	col = max(col, vec3(0.0)) + bloom * u_bloomIntensity;
+	vec3 bloomTerm = max(texture(t_bloomTexture, screenUV).rgb, vec3(0.0)) * u_bloomIntensity;
+	col = max(col, vec3(0.0)) + bloomTerm;
 	col *= u_exposure;
 	col = toSRGB(softToneMap(col));
+#ifdef TRANSPARENT_BACKGROUND
+	vec3 bloomSRGB = toSRGB(softToneMap(bloomTerm * u_exposure));
+#endif
 #endif
 
 #ifdef DEBUG_SHOW_BLOOM_MASK
@@ -142,17 +151,34 @@ void main()
 #endif
 
 #ifdef DITHERING
-	// Map fragment coordinates to render resolution space for consistent dithering
-	vec2 renderCoord = gl_FragCoord.xy * (u_renderResolution / max(u_resolution, vec2(1.0)));
-	int x = int(renderCoord.x);
-	int y = int(renderCoord.y);
+#ifdef TRANSPARENT_BACKGROUND
+	if (baseAlpha > 1e-4)
+#endif
+	{
+		// Map fragment coordinates to render resolution space for consistent dithering
+		vec2 renderCoord = gl_FragCoord.xy * (u_renderResolution / max(u_resolution, vec2(1.0)));
+		int x = int(renderCoord.x);
+		int y = int(renderCoord.y);
 
-	col += u_ditheringSpread * getBayer4(x, y);
+		col += u_ditheringSpread * getBayer4(x, y);
 
-	vec3 levels = vec3(u_ditheringColorCount);
+		vec3 levels = vec3(u_ditheringColorCount);
 
-	col = floor(col * levels + 0.5) / levels;
+		col = floor(col * levels + 0.5) / levels;
+	}
 #endif
 
+#ifdef TRANSPARENT_BACKGROUND
+	col = clamp(col, 0.0, 1.0);
+#ifdef HDR_INPUT
+	float bloomAlpha = clamp(max(bloomSRGB.r, max(bloomSRGB.g, bloomSRGB.b)), 0.0, 1.0);
+	float outAlpha = clamp(baseAlpha + bloomAlpha * (1.0 - baseAlpha), 0.0, 1.0);
+	vec3 premul = mix(bloomSRGB, col, baseAlpha);
+	FragColor = vec4(clamp(premul, 0.0, outAlpha), outAlpha);
+#else
+	FragColor = vec4(col * baseAlpha, baseAlpha);
+#endif
+#else
 	FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+#endif
 }

@@ -275,6 +275,12 @@ namespace WeirdEngine
 								setWindowDecorations(windowDecorations);
 							}
 
+							bool alwaysOnTop = isAlwaysOnTop();
+							if (ImGui::Checkbox("Always On Top", &alwaysOnTop))
+							{
+								setAlwaysOnTop(alwaysOnTop);
+							}
+
 							bool transparentBg = m_transparentBackground;
 #ifndef _WIN32
 							const bool canToggleTransparent =

@@ -34,6 +34,7 @@ namespace WeirdEngine
 			bool fullscreen = false, vSyncEnabled = true;
 			bool enableWindowDecorations = true;
 			bool transparentBackground = false;
+			bool alwaysOnTop = false;
 			bool disableRenderingWhenUnfocused = false;
 			float distanceSampleScale = 0.5f, internalResolutionScale = 1.0f, refreshRate = 60.0f;
 			float worldDistanceOverscan = 0.1f;

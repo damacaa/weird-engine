@@ -54,6 +54,15 @@ namespace WeirdEngine
 				return m_transparentBackground;
 			}
 			void setTransparentBackground(bool enabled);
+			bool isAlwaysOnTop() const
+			{
+				return m_window && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_ALWAYS_ON_TOP) != 0;
+			}
+			void setAlwaysOnTop(bool enabled)
+			{
+				if (m_window)
+					SDL_SetWindowAlwaysOnTop(m_window, enabled);
+			}
 
 		private:
 			Texture& renderScene(Scene& scene, const double time, const double delta);

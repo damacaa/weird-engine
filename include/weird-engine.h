@@ -337,6 +337,10 @@ namespace WeirdEngine
 			{
 				displaySettings.transparentBackground = true;
 			}
+			else if (arg == "--always-on-top")
+			{
+				displaySettings.alwaysOnTop = true;
+			}
 			else if (arg == "--no-render-unfocused")
 			{
 				displaySettings.disableRenderingWhenUnfocused = true;

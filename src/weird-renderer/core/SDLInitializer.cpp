@@ -109,6 +109,11 @@ namespace WeirdEngine
 					windowFlags |= SDL_WINDOW_TRANSPARENT;
 				}
 
+				if (settings.alwaysOnTop)
+				{
+					windowFlags |= SDL_WINDOW_ALWAYS_ON_TOP;
+				}
+
 				if (settings.fullscreen)
 				{
 					windowFlags |= SDL_WINDOW_FULLSCREEN;

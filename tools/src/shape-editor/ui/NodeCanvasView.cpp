@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "imnodes.h"
+#include "shape-editor/services/NodeClipboard.h"
 #include "shape-editor/ui/EditorTheme.h"
 #include "shape-editor/ui/MenuBarView.h"
 #include <imgui.h>
@@ -277,6 +278,24 @@ namespace WeirdEngine::Tools::ShapeEd
 			}
 		}
 
+		// 5b. Copy / paste shortcuts
+		const ImGuiIO& io = ImGui::GetIO();
+		if (!modalBlocking && io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.WantTextInput)
+		{
+			if (ImGui::IsKeyPressed(ImGuiKey_C, false))
+			{
+				NodeClipboard::copySelection(graph);
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_V, false))
+			{
+				std::optional<ImVec2> anchor;
+				if (ImNodes::IsEditorHovered())
+					anchor = ImGui::GetMousePos();
+				if (NodeClipboard::paste(graph, anchor))
+					canvasEdited = true;
+			}
+		}
+
 		// 6. Right-click context popup on canvas for quick node spawning
 		static ImVec2 s_contextMenuMousePos(0.0f, 0.0f);
 		int hoveredNode = -1;
@@ -307,13 +326,22 @@ namespace WeirdEngine::Tools::ShapeEd
 			{
 				mousePos = ImGui::GetMousePosOnOpeningCurrentPopup();
 			}
+			if (ImGui::MenuItem("Copy", "Ctrl+C", false, NodeClipboard::hasSelection()))
+			{
+				NodeClipboard::copySelection(graph);
+			}
+			if (ImGui::MenuItem("Paste", "Ctrl+V", false, NodeClipboard::canPaste()))
+			{
+				if (NodeClipboard::paste(graph, mousePos))
+					canvasEdited = true;
+			}
+			ImGui::Separator();
 			MenuBarView::renderAddNodeMenu(graph, mousePos, canvasEdited);
 			ImGui::EndPopup();
 		}
 		ImGui::PopStyleVar(4);
 
 		// 7. Shortcut: Ctrl+L to trigger Auto Layout
-		const ImGuiIO& io = ImGui::GetIO();
 		if (!modalBlocking && io.KeyCtrl && !io.KeyAlt && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_L, false))
 		{
 			graph.autoLayout();

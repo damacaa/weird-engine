@@ -2,6 +2,7 @@
 
 #include "imnodes.h"
 #include "shape-editor/model/NodeGraphPresets.h"
+#include "shape-editor/services/NodeClipboard.h"
 #include <algorithm>
 #include <filesystem>
 #include <imgui.h>
@@ -203,6 +204,17 @@ namespace WeirdEngine::Tools::ShapeEd
 				if (ImGui::MenuItem("Redo", "Ctrl+Shift+Z / Ctrl+Y", false, canRedo) && undoHooks && undoHooks->onRedo)
 				{
 					undoHooks->onRedo();
+				}
+				ImGui::Separator();
+				if (ImGui::MenuItem("Copy", "Ctrl+C", false, NodeClipboard::hasSelection()))
+				{
+					NodeClipboard::copySelection(graph);
+				}
+				if (ImGui::MenuItem("Paste", "Ctrl+V", false, NodeClipboard::canPaste()) &&
+					NodeClipboard::paste(graph, std::nullopt))
+				{
+					outDirty = true;
+					hasUnsavedChanges = true;
 				}
 				ImGui::Separator();
 				if (ImGui::MenuItem("Auto Layout Nodes", "Ctrl+L"))

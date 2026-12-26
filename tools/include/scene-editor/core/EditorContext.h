@@ -2,6 +2,7 @@
 
 #include "scene-editor/core/EditorTypes.h"
 #include "scene-editor/EditorProject.h"
+#include "shared/ShapeInspectorWidget.h"
 #include "UnsavedChangesPrompt.h"
 #include "weird-engine/ecs/Entity.h"
 #include "weird-engine/ecs/Registry.h"
@@ -149,6 +150,7 @@ namespace WeirdEngine::Tools::SceneEd
 		Entity layerEditEntity = INVALID_ENTITY;
 		int layerEditValue = 0;
 		int multiSelectShapeLayer = 0;
+		Shared::ShapeInspectorState shapeInspectorState;
 
 		// Materials editor state
 		bool selectMaterialsTab = false;
@@ -161,12 +163,26 @@ namespace WeirdEngine::Tools::SceneEd
 		char newShapeNameBuf[64] = "NewShape";
 		bool openNewClusterModal = false;
 		bool openNewShapeModal = false;
+		bool openConvertGroupToClusterModal = false;
+		uint32_t convertGroupTargetId = 0;
+		char convertGroupClusterNameBuf[64] = "";
+		bool convertGroupReplaceInScene = true;
+		bool convertGroupOpenInEditor = false;
+
+		// Missing asset detection & repair
+		std::vector<MissingAssetEntry> missingAssets;
+		std::vector<MissingShapeAssetRef> missingShapeAssetRefs;
+		bool openMissingAssetsModal = false;
+		bool relinkReloadClusters = true;
 
 		// File dialog states
 		std::mutex fileMutex;
 		std::string pendingLoadScenePath;
 		std::string pendingSaveScenePath;
 		bool pendingSaveSceneCancelled = false;
+		MissingAssetKind pendingBrowseAssetKind = MissingAssetKind::Cluster;
+		std::string pendingBrowseOriginalPath;
+		std::string pendingBrowsePickedPath;
 		Tools::UnsavedChangesPrompt unsavedPrompt;
 
 		// Asset hot-reloading

@@ -43,4 +43,28 @@ namespace WeirdEngine::Tools::SceneEd
 		std::vector<vec2> restOffsets;
 		std::vector<float> restRotations;
 	};
+
+	enum class MissingAssetKind
+	{
+		Cluster,
+		CustomShape
+	};
+
+	struct MissingShapeAssetRef
+	{
+		Entity entity = INVALID_ENTITY;
+		bool isUIShape = false;
+		std::string assetPath;
+	};
+
+	struct MissingAssetEntry
+	{
+		MissingAssetKind kind = MissingAssetKind::Cluster;
+		std::string assetPath;
+		std::vector<uint32_t> affectedClusterIds;
+		std::vector<Entity> affectedEntities;
+		std::vector<std::string> affectedLabels;
+		std::string selectedReplacementPath;
+		bool isAutoSuggested = false;
+	};
 } // namespace WeirdEngine::Tools::SceneEd

@@ -84,12 +84,29 @@ namespace WeirdEngine::Tools::SceneEd
 		bool reloadCustomShape(const std::string& assetPath);
 		void notifyShapeReloaded(ShapeId id);
 
+		// Missing assets detection & repair
+		void refreshMissingAssets(bool recomputeSuggestions = false);
+		size_t getMissingAssetCount() const;
+		bool isClusterAssetMissing(uint32_t clusterId) const;
+		std::string getMissingShapeAssetPath(Entity e, bool isUIShape = false) const;
+		void requestOpenMissingAssetsModal();
+		void openBrowseMissingAssetDialog(MissingAssetKind kind, const std::string& originalAssetPath);
+		bool relinkMissingAsset(MissingAssetKind kind, const std::string& originalAssetPath,
+								const std::string& newAssetPath, bool reloadClusters = true);
+		int relinkAllSuggestedMissingAssets(bool reloadClusters = true);
+		bool unlinkMissingAsset(MissingAssetKind kind, const std::string& originalAssetPath);
+
 		// Grouping
 		EditorGroup* findGroup(uint32_t gId);
 		EditorGroup& createGroup(const std::string& name = "New Group");
 		void groupSelected();
 		void ungroupSelected();
 		bool canGroupSelected() const;
+		bool canConvertGroupToCluster(uint32_t gId) const;
+		void requestConvertGroupToCluster(uint32_t gId);
+		std::filesystem::path resolveUniqueClusterAssetPath(std::string name) const;
+		std::filesystem::path convertGroupToCluster(uint32_t gId, const std::string& clusterName,
+													bool replaceInScene = true);
 		bool isEntityInAnyGroup(Entity e) const;
 		bool isClusterInAnyGroup(uint32_t cId) const;
 		void addEntityToGroup(uint32_t gId, Entity e);
@@ -151,6 +168,7 @@ namespace WeirdEngine::Tools::SceneEd
 			std::vector<EditorGroup> groups;
 			uint32_t nextGroupId = 1;
 			std::unordered_map<uint32_t, ClusterRestData> clusterRestData;
+			std::vector<MissingShapeAssetRef> missingShapeAssetRefs;
 			float playGravity = -9.8f;
 			float playDamping = 0.001f;
 			bool sceneUpdatedFromAssets = false;
@@ -175,6 +193,7 @@ namespace WeirdEngine::Tools::SceneEd
 
 		static void SDLCALL onOpenSceneCallback(void* userdata, const char* const* filelist, int filter);
 		static void SDLCALL onSaveSceneCallback(void* userdata, const char* const* filelist, int filter);
+		static void SDLCALL onBrowseMissingAssetCallback(void* userdata, const char* const* filelist, int filter);
 
 		EditorContext& m_ctx;
 		Tools::UndoHistory<SceneUndoState> m_undoHistory;

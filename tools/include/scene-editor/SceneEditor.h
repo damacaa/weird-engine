@@ -26,6 +26,8 @@ namespace WeirdEngine
 
 	private:
 		void renderLeftPanel();
+		void renderConvertGroupModal();
+		void renderMissingAssetsModal();
 		void saveSessionState();
 		void restoreSessionState();
 

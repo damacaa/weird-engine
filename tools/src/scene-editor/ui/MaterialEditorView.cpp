@@ -1,4 +1,5 @@
 #include "scene-editor/ui/MaterialEditorView.h"
+#include "shared/ShapeEditorUtils.h"
 
 #include "weird-engine.h"
 #include "weird-renderer/components/SDFRenderer.h"
@@ -13,64 +14,18 @@ namespace WeirdEngine::Tools::SceneEd
 {
 	std::string MaterialEditorView::getMaterialName(uint16_t id, const EditorContext& ctx)
 	{
-		if (id >= 16)
-			id = 15;
-		const auto& mat = ctx.services->materials2D().get(id);
-		if (!mat.name.empty())
-			return "[" + std::to_string(id) + "] " + mat.name;
-		return "Material " + std::to_string(id);
+		return Shared::getMaterialName(id, ctx.services->materials2D());
 	}
 
 	bool MaterialEditorView::renderMaterialSelector(const char* label, uint16_t& currentMat, const EditorContext& ctx)
 	{
-		bool changed = false;
-		uint16_t safeId = currentMat < 16 ? currentMat : 15;
-		const auto& curMat = ctx.services->materials2D().get(safeId);
-
-		ImGui::PushID(label);
-		ImGui::ColorButton("##cur_swatch", ImVec4(curMat.color.r, curMat.color.g, curMat.color.b, curMat.color.a),
-						   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(18.0f, 18.0f));
-		ImGui::SameLine();
-
-		std::string comboPreview = getMaterialName(safeId, ctx);
-		if (ImGui::BeginCombo(label, comboPreview.c_str()))
-		{
-			for (int i = 0; i < 16; ++i)
-			{
-				ImGui::PushID(i);
-				const auto& m = ctx.services->materials2D().get(static_cast<uint16_t>(i));
-				ImGui::ColorButton("##combo_swatch", ImVec4(m.color.r, m.color.g, m.color.b, m.color.a),
-								   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
-								   ImVec2(14.0f, 14.0f));
-				ImGui::SameLine();
-				bool isSel = (safeId == static_cast<uint16_t>(i));
-				if (ImGui::Selectable(getMaterialName(static_cast<uint16_t>(i), ctx).c_str(), isSel))
-				{
-					currentMat = static_cast<uint16_t>(i);
-					changed = true;
-				}
-				if (isSel)
-				{
-					ImGui::SetItemDefaultFocus();
-				}
-				ImGui::PopID();
-			}
-			ImGui::EndCombo();
-		}
-		ImGui::PopID();
-		return changed;
+		return Shared::renderMaterialSelector(label, currentMat, ctx.services->materials2D());
 	}
 
 	bool MaterialEditorView::renderMaterialSelector(const char* label, unsigned int& currentMat,
 													const EditorContext& ctx)
 	{
-		uint16_t m = static_cast<uint16_t>(currentMat);
-		if (renderMaterialSelector(label, m, ctx))
-		{
-			currentMat = static_cast<unsigned int>(m);
-			return true;
-		}
-		return false;
+		return Shared::renderMaterialSelector(label, currentMat, ctx.services->materials2D());
 	}
 
 	void MaterialEditorView::reassignClusterMaterial(ClusterInstance& cluster, uint16_t sourceMat, uint16_t targetMat,

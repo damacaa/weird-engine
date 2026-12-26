@@ -209,5 +209,7 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			m_sceneOps.reloadClustersFromAsset(assetPath);
 		}
+
+		m_sceneOps.refreshMissingAssets(false);
 	}
 } // namespace WeirdEngine::Tools::SceneEd

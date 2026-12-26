@@ -1,5 +1,6 @@
 #include "scene-editor/ui/ViewportInteraction.h"
 #include "scene-editor/services/SceneOperations.h"
+#include "shared/ShapeEditorUtils.h"
 #include "ToolsSession.h"
 #include "UndoHistory.h"
 
@@ -1286,86 +1287,42 @@ namespace WeirdEngine::Tools::SceneEd
 				ImGui::Separator();
 			}
 
-			ImGui::TextDisabled("Create at (%.2f, %.2f)", spawnPos.x, spawnPos.y);
-			ImGui::Separator();
-
-			// 1. Primitives
-			if (ImGui::BeginMenu("Primitives"))
-			{
-				if (ImGui::MenuItem("Circle"))
-				{
-					sceneOps.spawnDefaultShape(DefaultShapes::Circle, spawnPos);
-				}
-				if (ImGui::MenuItem("Box"))
-				{
-					sceneOps.spawnDefaultShape(DefaultShapes::Box, spawnPos);
-				}
-				if (ImGui::MenuItem("Triangle"))
-				{
-					sceneOps.spawnDefaultShape(DefaultShapes::Triangle, spawnPos);
-				}
-				if (ImGui::MenuItem("Line"))
-				{
-					sceneOps.spawnDefaultShape(DefaultShapes::Line, spawnPos);
-				}
-				if (ImGui::MenuItem("Ramp"))
-				{
-					sceneOps.spawnDefaultShape(DefaultShapes::Ramp, spawnPos);
-				}
-				if (ImGui::MenuItem("SineWave"))
-				{
-					sceneOps.spawnDefaultShape(DefaultShapes::SineWave, spawnPos);
-				}
-				if (ImGui::MenuItem("Star"))
-				{
-					sceneOps.spawnDefaultShape(DefaultShapes::Star, spawnPos);
-				}
-				ImGui::EndMenu();
-			}
-
-			// 2. Clusters (From Assets)
-			const auto& clusterAssets = ctx.project.getClusters();
-			if (ImGui::BeginMenu("Clusters"))
-			{
-				if (clusterAssets.empty())
-				{
-					ImGui::TextDisabled("No cluster assets in project");
-				}
-				else
-				{
-					for (const auto& ca : clusterAssets)
-					{
-						const char* label = !ca.relativePath.empty() ? ca.relativePath.c_str() : ca.fileName.c_str();
-						if (ImGui::MenuItem(label))
-						{
-							sceneOps.spawnCluster(ca.fullPath.string(), spawnPos);
-						}
-					}
-				}
-				ImGui::EndMenu();
-			}
-
-			// 3. Custom Shapes (From Assets)
+			std::vector<Shared::CustomShapeMenuEntry> customShapeEntries;
 			const auto& shapeAssets = ctx.project.getCustomShapes();
-			if (ImGui::BeginMenu("Custom Shapes"))
+			customShapeEntries.reserve(shapeAssets.size());
+			for (const auto& sa : shapeAssets)
 			{
-				if (shapeAssets.empty())
-				{
-					ImGui::TextDisabled("No custom shape assets in project");
-				}
-				else
-				{
-					for (const auto& sa : shapeAssets)
-					{
-						const char* label = !sa.relativePath.empty() ? sa.relativePath.c_str() : sa.fileName.c_str();
-						if (ImGui::MenuItem(label))
-						{
-							sceneOps.spawnCustomShape(sa.fullPath.string(), spawnPos);
-						}
-					}
-				}
-				ImGui::EndMenu();
+				customShapeEntries.push_back(
+					{!sa.relativePath.empty() ? sa.relativePath : sa.fileName, sa.fullPath.string()});
 			}
+
+			Shared::renderShapeCreationMenuItems(
+				spawnPos, customShapeEntries, [&](ShapeId shapeId) { sceneOps.spawnDefaultShape(shapeId, spawnPos); },
+				[&](const std::string& fullPath) { sceneOps.spawnCustomShape(fullPath, spawnPos); }, nullptr,
+				[&]()
+				{
+					const auto& clusterAssets = ctx.project.getClusters();
+					if (ImGui::BeginMenu("Clusters"))
+					{
+						if (clusterAssets.empty())
+						{
+							ImGui::TextDisabled("No cluster assets in project");
+						}
+						else
+						{
+							for (const auto& ca : clusterAssets)
+							{
+								const char* label =
+									!ca.relativePath.empty() ? ca.relativePath.c_str() : ca.fileName.c_str();
+								if (ImGui::MenuItem(label))
+								{
+									sceneOps.spawnCluster(ca.fullPath.string(), spawnPos);
+								}
+							}
+						}
+						ImGui::EndMenu();
+					}
+				});
 
 			ImGui::EndPopup();
 		}

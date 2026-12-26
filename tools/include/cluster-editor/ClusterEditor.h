@@ -3,6 +3,7 @@
 #include <weird-engine.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -18,13 +19,21 @@
 
 #include <SDL3/SDL_dialog.h>
 
+#include "shared/ShapeBindingInspectorWidget.h"
+#include "shared/ShapeEditorUtils.h"
+#include "shared/ShapeInspectorWidget.h"
 #include "ToolsSession.h"
 #include "UndoHistory.h"
 #include "UnsavedChangesPrompt.h"
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/math/Default2DSDFs.h"
+#include "weird-engine/SceneSerializer.h"
+#include "weird-engine/systems/Shape2DPacking.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-physics/components/DistanceConstraint.h"
 #include "weird-physics/components/Spring.h"
 #include "weird-physics/SimulationID.h"
+#include <chrono>
 #include <filesystem>
 #include <glm/gtx/norm.hpp>
 
@@ -49,22 +58,31 @@ namespace WeirdEngine::Tools
 		ServiceProvider* m_tempSvc = nullptr;
 
 	private:
-		enum class DragMode
+		enum class LeftAction
 		{
 			None,
-			Ball,
-			Camera
+			DragBalls,
+			DragLink,
+			DragShape,
+			BoxSelect,
+			PaintStroke
 		};
 
 		enum class ToolMode
 		{
-			Add,
-			Spring,
-			Distance,
-			Modify,
-			Remove,
-			TagEditor,
-			Material
+			Select = 0,
+			Add = 1,
+			Spring = 2,
+			Distance = 3,
+			Paint = 4
+		};
+
+		enum class SideTab : int
+		{
+			Inspector = 0,
+			Shapes = 1,
+			Links = 2,
+			Cluster = 3
 		};
 
 		enum class GridMode
@@ -80,18 +98,19 @@ namespace WeirdEngine::Tools
 			Distance
 		};
 
-		enum class RemoveTarget
-		{
-			Auto,
-			Balls,
-			Links
-		};
-
 		enum class LinkFilterMode
 		{
 			All,
 			Springs,
 			Distance
+		};
+
+		struct DraggedBallEntry
+		{
+			Entity entity = INVALID_ENTITY;
+			vec2 startPos{0.0f};
+			bool wasFixed = false;
+			bool keepFixed = false;
 		};
 
 		struct BallInfo
@@ -111,15 +130,29 @@ namespace WeirdEngine::Tools
 			Entity constraintEntity = INVALID_ENTITY;
 		};
 
+		static constexpr uint16_t BOUNDARY_LAYER = 65530;
+
 		std::vector<BallInfo> m_balls;
 		std::vector<DistanceLink> m_links;
+		std::vector<Entity> m_shapes;
+		Entity m_selectedShape = INVALID_ENTITY;
+		Entity m_boundaryOutside = INVALID_ENTITY;
+		Entity m_boundaryInside = INVALID_ENTITY;
 		std::vector<Entity> m_selectedLinkConstraints;
 
-		Entity m_draggedBall = static_cast<Entity>(-1);
-		SimulationID m_draggedSimulationId = INVALID_SIMULATION_ID;
+		Shared::ShapeInspectorState m_shapeInspectorState;
+		Shared::ShapeBindingPickRequest m_bindingPick;
+		int m_newBuiltinShapeType = 0;
+		char m_shapeNameBuf[64] = {};
+		Entity m_shapeNameEntity = INVALID_ENTITY;
+		std::chrono::steady_clock::time_point m_lastShapePollTime = std::chrono::steady_clock::now();
+
+		std::vector<Entity> m_selectedBalls;
+		std::vector<DraggedBallEntry> m_draggedBalls;
 		Entity m_constraintStartBall = static_cast<Entity>(-1);
 		Entity m_draggedLinkConstraint = static_cast<Entity>(-1);
 		Entity m_uiHoveredLink = static_cast<Entity>(-1);
+		Entity m_uiHoveredShape = INVALID_ENTITY;
 		float m_linkDragStartX = 0.0f;
 		float m_linkDragStartDist = 0.0f;
 		bool m_modifyPressPending = false;
@@ -127,8 +160,15 @@ namespace WeirdEngine::Tools
 		Entity m_modifyPressedLink = static_cast<Entity>(-1);
 		float m_modifyPressMouseX = 0.0f;
 		float m_modifyPressMouseY = 0.0f;
-		bool m_keepFixedAfterDrag = false;
 		bool m_rightWasDown = false;
+		bool m_rightDidDrag = false;
+		vec2 m_rightPressMousePx{0.0f};
+		vec2 m_rightPressWorldPos{0.0f};
+		bool m_openViewportContextMenu = false;
+		vec2 m_contextMenuWorldPos{0.0f};
+		std::vector<Shared::CustomShapeMenuEntry> m_cachedCustomShapeEntries;
+		bool m_hasPendingCustomShapePos = false;
+		vec2 m_pendingCustomShapePos{0.0f};
 		bool m_middleWasDown = false;
 		bool m_gravityEnabled = true;
 		bool m_isSimulating = false;
@@ -139,43 +179,38 @@ namespace WeirdEngine::Tools
 		{
 			std::vector<BallInfo> balls;
 			std::vector<DistanceLink> links;
-			Entity tagSelectedEntity = static_cast<Entity>(-1);
+			std::vector<Entity> shapes;
+			std::vector<Entity> selectedBalls;
+			Entity selectedShape = INVALID_ENTITY;
 			std::unordered_map<Entity, std::string> names;
 			std::unordered_map<Entity, std::vector<std::string>> tags;
 		};
 
-		struct UndoBallState
-		{
-			vec2 position = vec2(0.0f);
-			unsigned int materialId = 1;
-			bool isFixed = false;
-			std::string name;
-			std::vector<std::string> tags;
-		};
-
-		struct UndoLinkState
-		{
-			size_t indexA = 0;
-			size_t indexB = 0;
-			LinkType type = LinkType::Spring;
-			float restDistance = 1.0f;
-			float stiffness = SPRING_STIFFNESS;
-		};
-
 		struct ClusterUndoState
 		{
-			std::vector<UndoBallState> balls;
-			std::vector<UndoLinkState> links;
-			int selectedBallIndex = -1;
+			nlohmann::json sceneJson;
+			std::vector<size_t> selectedBallIndices;
+			int selectedShapeIndex = -1;
 			std::vector<size_t> selectedLinkIndices;
 		};
 
 		UndoHistory<ClusterUndoState> m_undoHistory;
 		ClusterUndoState m_pendingBallDragUndo;
 		bool m_hasPendingBallDragUndo = false;
-		vec2 m_dragStartBallPos = vec2(0.0f);
-		bool m_wasFixedBeforeDrag = false;
+		bool m_dragHasMoved = false;
+		vec2 m_dragStartMouseWorld{0.0f};
+		vec2 m_dragPrimaryOffset{0.0f};
 		bool m_resizedLinksDuringBallDrag = false;
+		Entity m_draggedShape = INVALID_ENTITY;
+		float m_dragShapeStartParams[8] = {};
+		ClusterUndoState m_pendingShapeDragUndo;
+		bool m_hasPendingShapeDragUndo = false;
+		bool m_draggingBoundShapeHint = false;
+		vec2 m_boxSelectStartWorld{0.0f};
+		vec2 m_boxSelectCurrentWorld{0.0f};
+		std::vector<Entity> m_boxSelectBaseBalls;
+		ClusterUndoState m_pendingPaintUndo;
+		bool m_paintChangedAny = false;
 		ClusterUndoState m_pendingLinkDragUndo;
 		bool m_hasPendingLinkDragUndo = false;
 		ClusterUndoState m_uiDragUndoState;
@@ -186,11 +221,12 @@ namespace WeirdEngine::Tools
 		ClusterSnapshotState m_manualSnapshot;
 		bool m_hasManualSnapshot = false;
 		GridMode m_grid = GridMode::Off;
-		DragMode m_dragMode = DragMode::None;
-		RemoveTarget m_removeTarget = RemoveTarget::Auto;
+		LeftAction m_leftAction = LeftAction::None;
 		int m_selectedMaterial = 1;
 
-		ToolMode m_toolMode = ToolMode::Add;
+		ToolMode m_toolMode = ToolMode::Select;
+		SideTab m_activeSideTab = SideTab::Inspector;
+		int m_requestedSideTab = -1;
 
 		// ImGui editor UI state
 		char m_fileNameBuf[128] = "cluster";
@@ -225,14 +261,10 @@ namespace WeirdEngine::Tools
 		std::mutex m_fileMutex;
 		std::string m_pendingLoadPath;
 		std::string m_pendingSavePath;
+		std::string m_pendingCustomShapePath;
 		bool m_pendingSaveCancelled = false;
 		bool m_pendingNewCluster = false;
 		UnsavedChangesPrompt m_unsavedPrompt;
-
-		// Tag editor state
-		Entity m_tagSelectedEntity = static_cast<Entity>(-1);
-		Entity m_tagCircleOuter = static_cast<Entity>(-1);
-		Entity m_tagCircleInner = static_cast<Entity>(-1);
 
 		// Relaxation state
 		bool m_isRelaxing = false;
@@ -276,10 +308,26 @@ namespace WeirdEngine::Tools
 		static constexpr float CAMERA_MIN_DISTANCE = 5.0f;
 		static constexpr float CAMERA_MAX_DISTANCE = 300.0f;
 		static constexpr float CAMERA_ZOOM_STEP = 0.12f;
-		static constexpr float TAG_OUTER_RADIUS = 30.0f;
-		static constexpr float TAG_INNER_RADIUS = 25.0f;
-		static constexpr int TAG_RING_LAYER = 8;
-		static constexpr float PANEL_WIDTH = 300.0f;
+		static constexpr float PANEL_WIDTH = 340.0f;
+		static constexpr float TOP_BAR_HEIGHT = 38.0f;
+		static constexpr float BOTTOM_BAR_HEIGHT = 38.0f;
+
+		float viewportWidth() const
+		{
+			const int winW = Display::width > 0 ? Display::width : 1280;
+			return (std::max)(1.0f, static_cast<float>(winW) - PANEL_WIDTH);
+		}
+
+		float viewportTop() const
+		{
+			return m_menuBarHeight + TOP_BAR_HEIGHT;
+		}
+
+		float viewportBottom() const
+		{
+			const int winH = Display::height > 0 ? Display::height : 800;
+			return (std::max)(viewportTop() + 1.0f, static_cast<float>(winH) - BOTTOM_BAR_HEIGHT);
+		}
 
 		static bool isValidEntityId(Entity e)
 		{
@@ -313,19 +361,23 @@ namespace WeirdEngine::Tools
 			}
 
 			{
-				Entity outside = m_tempSvc->shapes().addShape({.shapeId = DefaultShapes::Circle,
-															   .variables = {0.0f, 0.0f, 3000.0f},
-															   .material = 0,
-															   .combination = CombinationType::Addition});
+				m_boundaryOutside = m_tempSvc->shapes().addShape({.shapeId = DefaultShapes::Circle,
+																  .variables = {0.0f, 0.0f, 3000.0f},
+																  .material = 0,
+																  .combination = CombinationType::Addition,
+																  .layer = BOUNDARY_LAYER});
 
-				Entity inside = m_tempSvc->shapes().addShape({.shapeId = DefaultShapes::Box,
-															  .variables = {0.0f, 0.0f, 20.0f, 20.0f},
-															  .material = 0,
-															  .combination = CombinationType::Subtraction});
+				m_boundaryInside = m_tempSvc->shapes().addShape({.shapeId = DefaultShapes::Box,
+																 .variables = {0.0f, 0.0f, 20.0f, 20.0f},
+																 .material = 0,
+																 .combination = CombinationType::Subtraction,
+																 .layer = BOUNDARY_LAYER});
 
-				m_tempSvc->serialization().blacklistEntity(outside);
-				m_tempSvc->serialization().blacklistEntity(inside);
+				m_tempSvc->serialization().blacklistEntity(m_boundaryOutside);
+				m_tempSvc->serialization().blacklistEntity(m_boundaryInside);
 			}
+
+			syncResourceBasePath();
 
 			ToolLaunchRequest req = ToolsSession::getInstance().consumeClusterLaunchRequest();
 			switch (req.mode)
@@ -349,7 +401,14 @@ namespace WeirdEngine::Tools
 					const auto& saved = ToolsSession::getInstance().clusterState();
 					if (saved.hasState)
 					{
-						m_toolMode = static_cast<ToolMode>(saved.toolMode);
+						if (saved.toolMode >= 0 && saved.toolMode <= static_cast<int>(ToolMode::Paint))
+						{
+							m_toolMode = static_cast<ToolMode>(saved.toolMode);
+						}
+						else
+						{
+							m_toolMode = ToolMode::Select;
+						}
 						m_grid = static_cast<GridMode>(saved.gridMode);
 						m_selectedMaterial = saved.selectedMaterial;
 						m_gravityEnabled = saved.gravityEnabled;
@@ -399,7 +458,7 @@ namespace WeirdEngine::Tools
 
 			auto& state = ToolsSession::getInstance().clusterState();
 			state.hasState = true;
-			state.hasEntities = !m_balls.empty();
+			state.hasEntities = !m_balls.empty() || !m_shapes.empty();
 			state.currentFilePath = m_currentFilePath;
 			state.suppressRecentForCurrentFile = m_suppressRecentForCurrentFile;
 			state.isDirty = isClusterDirty();
@@ -433,6 +492,18 @@ namespace WeirdEngine::Tools
 			pollFileActions();
 			ToolsSession::getInstance().projectRunner().update();
 
+			{
+				auto now = std::chrono::steady_clock::now();
+				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastShapePollTime).count() >= 250)
+				{
+					m_lastShapePollTime = now;
+					if (m_tempSvc->shapes().pollCustomShapesChanged())
+					{
+						m_tempSvc->render().forceShaderRefresh2D();
+					}
+				}
+			}
+
 			const bool modalBlocking =
 				m_unsavedPrompt.isOpenOrPending() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 			if (modalBlocking)
@@ -456,14 +527,12 @@ namespace WeirdEngine::Tools
 				toggleSimulation();
 			}
 
-			if (!wantText && !ctrlHeld)
+			if (!wantText && !ImGui::IsAnyItemActive() && !ctrlHeld)
 			{
-				const Input::KeyCode toolKeys[7] = {Input::Num1, Input::Num2, Input::Num3, Input::Num4,
-													Input::Num5, Input::Num6, Input::Num7};
-				const ToolMode keyModes[7] = {ToolMode::Add,	 ToolMode::Spring, ToolMode::Distance,
-											  ToolMode::Modify,	 ToolMode::Remove, ToolMode::TagEditor,
-											  ToolMode::Material};
-				for (int i = 0; i < 7; ++i)
+				const Input::KeyCode toolKeys[5] = {Input::Num1, Input::Num2, Input::Num3, Input::Num4, Input::Num5};
+				const ToolMode keyModes[5] = {ToolMode::Select, ToolMode::Add, ToolMode::Spring, ToolMode::Distance,
+											  ToolMode::Paint};
+				for (int i = 0; i < 5; ++i)
 				{
 					if (m_tempSvc->input().getKeyDown(toolKeys[i]))
 					{
@@ -473,27 +542,53 @@ namespace WeirdEngine::Tools
 
 				if (m_tempSvc->input().getKeyDown(Input::Esc))
 				{
-					if (isValidEntityId(m_constraintStartBall))
+					if (m_bindingPick.active)
+					{
+						m_bindingPick = {};
+					}
+					else if (isValidEntityId(m_constraintStartBall))
 					{
 						m_constraintStartBall = static_cast<Entity>(-1);
 					}
-					else if (isValidEntityId(m_tagSelectedEntity))
+					else if (m_leftAction == LeftAction::BoxSelect)
 					{
-						clearTagSelection();
+						m_selectedBalls = m_boxSelectBaseBalls;
+						m_boxSelectBaseBalls.clear();
+						m_leftAction = LeftAction::None;
 					}
-					else if (!m_selectedLinkConstraints.empty())
+					else if (hasAnySelection())
 					{
-						clearLinkSelection();
+						clearAllSelection();
+					}
+					else if (m_toolMode != ToolMode::Select)
+					{
+						setToolMode(ToolMode::Select);
 					}
 				}
 
-				if (m_tempSvc->input().getKeyDown(Input::F) && m_dragMode != DragMode::Ball)
+				if (m_tempSvc->input().getKeyDown(Input::P))
 				{
-					toggleFixHoveredOrSelectedBall();
+					togglePinSelectedOrHovered();
+				}
+
+				if (m_tempSvc->input().getKeyDown(Input::F))
+				{
+					frameCluster();
+				}
+
+				if (m_tempSvc->input().getKeyDown(Input::G))
+				{
+					const int next = (static_cast<int>(m_grid) + 1) % 3;
+					m_grid = static_cast<GridMode>(next);
+				}
+
+				if (m_leftAction == LeftAction::None && !m_isRotatingDrag && m_tempSvc->input().getKeyDown(Input::X))
+				{
+					handleDeleteKey();
 				}
 			}
 
-			if (!wantText &&
+			if (!wantText && !ImGui::IsAnyItemActive() && m_leftAction == LeftAction::None && !m_isRotatingDrag &&
 				(m_tempSvc->input().getKeyDown(Input::Delete) || m_tempSvc->input().getKeyDown(Input::Backspace)))
 			{
 				handleDeleteKey();
@@ -507,15 +602,12 @@ namespace WeirdEngine::Tools
 
 			handleCameraInput();
 			handleRightMouseInput();
-			handleLeftClickInput();
-			handleLeftReleaseInput();
-			handleLinkInteraction();
+			handleLeftMouseInput();
 			if (m_isRelaxing)
 			{
 				stepRelaxation(m_tempSvc->time().deltaTime());
 			}
-			pruneLinkSelection();
-			updateTagEditor();
+			pruneSelections();
 			removeFallenBalls();
 		}
 
@@ -533,7 +625,7 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			const bool allowUndo = !m_isRotatingDrag && m_dragMode == DragMode::None;
+			const bool allowUndo = !m_isSimulating && !m_isRotatingDrag && m_leftAction == LeftAction::None;
 			switch (pollUndoShortcut(allowUndo))
 			{
 				case UndoShortcutAction::Undo:
@@ -564,6 +656,11 @@ namespace WeirdEngine::Tools
 			{
 				requestNewCluster();
 			}
+			else if (!io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_A, false) && !ImGui::IsAnyItemActive())
+			{
+				selectAllBalls();
+				requestSideTab(SideTab::Inspector);
+			}
 		}
 
 		void onCustomUI(Registry& registry, ServiceProvider& services) override
@@ -573,7 +670,10 @@ namespace WeirdEngine::Tools
 
 			renderMenuBar();
 			handleImGuiShortcuts();
+			renderModeToolbar();
+			renderBottomBar();
 			renderSidePanel();
+			renderViewportContextMenu();
 			renderControlsWindow();
 			renderSceneOverlay();
 			renderUnsavedChangesModal();
@@ -664,12 +764,31 @@ namespace WeirdEngine::Tools
 					{
 						redo();
 					}
+					ImGui::Separator();
+					if (ImGui::MenuItem("Select All Dots", "Ctrl+A", false, !m_balls.empty()))
+					{
+						selectAllBalls();
+						requestSideTab(SideTab::Inspector);
+					}
+					if (ImGui::MenuItem("Deselect", "Esc", false, hasAnySelection()))
+					{
+						clearAllSelection();
+					}
+					if (ImGui::MenuItem("Delete Selected", "Del / X", false, hasAnySelection()))
+					{
+						handleDeleteKey();
+					}
+					ImGui::Separator();
+					if (ImGui::MenuItem("Toggle Pin Selected", "P", false, !m_selectedBalls.empty()))
+					{
+						togglePinSelectedOrHovered();
+					}
 					ImGui::EndMenu();
 				}
 
 				if (ImGui::BeginMenu("View"))
 				{
-					if (ImGui::MenuItem("Frame Cluster"))
+					if (ImGui::MenuItem("Frame Cluster", "F"))
 					{
 						frameCluster();
 					}
@@ -680,6 +799,19 @@ namespace WeirdEngine::Tools
 						camTransform.position.z = 35.0f;
 						m_tempRegistry->setComponentDirty(camTransform);
 						centerCameraOnSceneView();
+					}
+					ImGui::Separator();
+					if (ImGui::MenuItem("Grid: Off", nullptr, m_grid == GridMode::Off))
+					{
+						m_grid = GridMode::Off;
+					}
+					if (ImGui::MenuItem("Grid: Square", nullptr, m_grid == GridMode::Square))
+					{
+						m_grid = GridMode::Square;
+					}
+					if (ImGui::MenuItem("Grid: Hex", nullptr, m_grid == GridMode::Hex))
+					{
+						m_grid = GridMode::Hex;
 					}
 					ImGui::EndMenu();
 				}
@@ -743,152 +875,269 @@ namespace WeirdEngine::Tools
 			ImGui::PopStyleColor();
 		}
 
-		void renderToolsSection()
+		void renderModeToolbar()
 		{
-			if (!ImGui::CollapsingHeader("Tools", ImGuiTreeNodeFlags_DefaultOpen))
+			const float viewW = viewportWidth();
+			ImGui::SetNextWindowPos(ImVec2(0.0f, m_menuBarHeight), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(viewW, TOP_BAR_HEIGHT), ImGuiCond_Always);
+
+			const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+										   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+										   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+										   ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavFocus;
+
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
+			ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.14f, 0.14f, 0.155f, 1.0f));
+
+			if (ImGui::Begin("##ClusterModeToolbar", nullptr, flags))
 			{
-				return;
-			}
-
-			const char* labels[] = {"Add [1]",	  "Spring [2]", "Distance [3]", "Modify [4]",
-									"Remove [5]", "Tag [6]",	"Material [7]"};
-			const ToolMode modes[] = {ToolMode::Add,	ToolMode::Spring,	 ToolMode::Distance, ToolMode::Modify,
-									  ToolMode::Remove, ToolMode::TagEditor, ToolMode::Material};
-
-			const float spacing = ImGui::GetStyle().ItemSpacing.x;
-			const float buttonWidth = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
-
-			for (int i = 0; i < 7; ++i)
-			{
-				if (i % 2 != 0)
+				struct ToolDef
 				{
-					ImGui::SameLine();
-				}
+					const char* label;
+					ToolMode mode;
+					ImVec4 activeColor;
+					const char* tooltip;
+				};
+				static constexpr ToolDef tools[5] = {
+					{"Select [1]", ToolMode::Select, ImVec4(0.18f, 0.52f, 0.72f, 1.0f),
+					 "Select & move dots, links, or shapes. Drag empty space to box-select. Shift+click for "
+					 "multi-select."},
+					{"Add Dot [2]", ToolMode::Add, ImVec4(0.20f, 0.58f, 0.36f, 1.0f),
+					 "Click to spawn a dot with the active material."},
+					{"Spring [3]", ToolMode::Spring, ImVec4(0.72f, 0.45f, 0.14f, 1.0f),
+					 "Click A then B (or drag A -> B) to create a spring link."},
+					{"Distance [4]", ToolMode::Distance, ImVec4(0.16f, 0.50f, 0.68f, 1.0f),
+					 "Click A then B (or drag A -> B) to create a rigid distance constraint."},
+					{"Paint [5]", ToolMode::Paint, ImVec4(0.56f, 0.30f, 0.68f, 1.0f),
+					 "Click or drag across dots to paint them with the active material."},
+				};
 
-				const bool selected = (m_toolMode == modes[i]);
-				ImGui::PushID(i);
-				if (selected)
-				{
-					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.55f, 0.65f, 1.0f));
-				}
-				if (ImGui::Button(labels[i], ImVec2(buttonWidth, 26.0f)))
-				{
-					setToolMode(modes[i]);
-				}
-				if (selected)
-				{
-					ImGui::PopStyleColor();
-				}
-				ImGui::PopID();
-			}
-
-			if (m_toolMode == ToolMode::Remove)
-			{
-				ImGui::Spacing();
-				ImGui::TextDisabled("Remove Target:");
-				const char* targetLabels[] = {"Auto", "Balls", "Links"};
-				const RemoveTarget targetValues[] = {RemoveTarget::Auto, RemoveTarget::Balls, RemoveTarget::Links};
-				const float thirdWidth = (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f;
-				for (int i = 0; i < 3; ++i)
+				for (int i = 0; i < 5; ++i)
 				{
 					if (i > 0)
 					{
 						ImGui::SameLine();
 					}
-					const bool active = (m_removeTarget == targetValues[i]);
-					if (active)
+					const bool selected = (m_toolMode == tools[i].mode);
+					if (selected)
 					{
-						ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.25f, 0.25f, 1.0f));
+						ImGui::PushStyleColor(ImGuiCol_Button, tools[i].activeColor);
+						ImGui::PushStyleColor(ImGuiCol_ButtonHovered, tools[i].activeColor);
 					}
-					if (ImGui::Button(targetLabels[i], ImVec2(thirdWidth, 22.0f)))
+					if (ImGui::Button(tools[i].label, ImVec2(0.0f, 26.0f)))
 					{
-						m_removeTarget = targetValues[i];
+						setToolMode(tools[i].mode);
 					}
-					if (active)
+					if (selected)
 					{
-						ImGui::PopStyleColor();
+						ImGui::PopStyleColor(2);
+					}
+					if (ImGui::IsItemHovered())
+					{
+						ImGui::SetTooltip("%s", tools[i].tooltip);
 					}
 				}
-			}
 
-			switch (m_toolMode)
-			{
-				case ToolMode::Add:
-					ImGui::TextDisabled("Click to spawn a ball (F toggles pin).");
-					break;
-				case ToolMode::Spring:
-				case ToolMode::Distance:
-					ImGui::TextDisabled("Click or drag ball A -> B. Esc/RMB cancels.");
-					break;
-				case ToolMode::Modify:
-					ImGui::TextDisabled("Click link to select (Shift = multi); drag sideways for distance.");
-					break;
-				case ToolMode::Remove:
-					if (m_removeTarget == RemoveTarget::Auto)
+				ImGui::SameLine(0.0f, 16.0f);
+				const vec4 activeCol =
+					m_tempSvc->materials2D().get(static_cast<uint16_t>((std::clamp)(m_selectedMaterial, 0, 15))).color;
+				if (ImGui::ColorButton("##ToolbarMatBtn", ImVec4(activeCol.x, activeCol.y, activeCol.z, 1.0f),
+									   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
+									   ImVec2(26.0f, 26.0f)))
+				{
+					ImGui::OpenPopup("##ToolbarMaterialPopup");
+				}
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("Active Material %d (click to pick)", m_selectedMaterial);
+				}
+				if (ImGui::BeginPopup("##ToolbarMaterialPopup"))
+				{
+					ImGui::TextDisabled("Active Material (%d)", m_selectedMaterial);
+					ImGui::Separator();
+					const float sw = 26.0f;
+					for (int i = 0; i < 16; ++i)
 					{
-						ImGui::TextDisabled("Click ball core or link span (Shift = links only).");
+						if (i % 4 != 0)
+						{
+							ImGui::SameLine();
+						}
+						ImGui::PushID(i);
+						const bool sel = (m_selectedMaterial == i);
+						const vec4 c = m_tempSvc->materials2D().get(static_cast<uint16_t>(i)).color;
+						if (sel)
+						{
+							ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.5f);
+							ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+						}
+						if (ImGui::ColorButton("##sw", ImVec4(c.x, c.y, c.z, 1.0f),
+											   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
+											   ImVec2(sw, sw)))
+						{
+							m_selectedMaterial = i;
+							ImGui::CloseCurrentPopup();
+						}
+						if (sel)
+						{
+							ImGui::PopStyleColor();
+							ImGui::PopStyleVar();
+						}
+						if (ImGui::IsItemHovered())
+						{
+							ImGui::SetTooltip("Material %d", i);
+						}
+						ImGui::PopID();
 					}
-					else if (m_removeTarget == RemoveTarget::Balls)
+					ImGui::EndPopup();
+				}
+
+				const float gridControlW = 122.0f;
+				const float rightX = (std::max)(ImGui::GetCursorPosX() + 12.0f, viewW - gridControlW - 10.0f);
+				ImGui::SameLine(rightX);
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextDisabled("Grid");
+				ImGui::SameLine(0.0f, 6.0f);
+				ImGui::SetNextItemWidth(82.0f);
+				const char* gridItems[] = {"Off", "Square", "Hex"};
+				int gridIndex = static_cast<int>(m_grid);
+				if (ImGui::Combo("##ToolbarGrid", &gridIndex, gridItems, IM_ARRAYSIZE(gridItems)))
+				{
+					m_grid = static_cast<GridMode>(gridIndex);
+				}
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("Cycle Grid Snap [G]");
+				}
+			}
+			ImGui::End();
+
+			ImGui::PopStyleColor();
+			ImGui::PopStyleVar(3);
+		}
+
+		void renderBottomBar()
+		{
+			const float viewW = viewportWidth();
+			ImGui::SetNextWindowPos(ImVec2(0.0f, viewportBottom()), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(viewW, BOTTOM_BAR_HEIGHT), ImGuiCond_Always);
+
+			const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+										   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+										   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+										   ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavFocus;
+
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
+			ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.14f, 0.14f, 0.15f, 1.0f));
+
+			if (ImGui::Begin("##ClusterBottomBar", nullptr, flags))
+			{
+				char hintBuf[192]{};
+				if (m_bindingPick.active)
+				{
+					const bool pickingB =
+						(m_bindingPick.slotIndex == -1 && m_bindingPick.presetEntityA != INVALID_ENTITY) ||
+						(m_bindingPick.slotIndex >= 0 && m_bindingPick.targetSlotAB == 1);
+					std::snprintf(hintBuf, sizeof(hintBuf),
+								  pickingB ? "Binding pick: click Dot B (Esc / RMB cancels)"
+										   : "Binding pick: click Dot A (Esc / RMB cancels)");
+				}
+				else if (isValidEntityId(m_constraintStartBall))
+				{
+					std::snprintf(hintBuf, sizeof(hintBuf), "Click or release on target dot (Esc / RMB cancels)");
+				}
+				else if (m_toolMode == ToolMode::Select)
+				{
+					if (!m_selectedBalls.empty())
 					{
-						ImGui::TextDisabled("Click a ball to delete it and attached links.");
+						std::snprintf(hintBuf, sizeof(hintBuf),
+									  "%zu dot(s) selected  |  Drag move  |  Del/X delete  |  P pin  |  RMB/MMB pan",
+									  m_selectedBalls.size());
+					}
+					else if (!m_selectedLinkConstraints.empty())
+					{
+						std::snprintf(hintBuf, sizeof(hintBuf),
+									  "%zu link(s) selected  |  Drag sideways dist  |  Del/X delete  |  RMB/MMB pan",
+									  m_selectedLinkConstraints.size());
+					}
+					else if (isValidEntityId(m_selectedShape))
+					{
+						std::snprintf(hintBuf, sizeof(hintBuf),
+									  "1 shape selected  |  Drag move (unbound)  |  Del/X delete  |  RMB/MMB pan");
 					}
 					else
 					{
-						ImGui::TextDisabled("Click a spring or distance link to delete it.");
+						std::snprintf(hintBuf, sizeof(hintBuf),
+									  "LMB select/drag/box  |  RMB click menu  |  RMB/MMB drag pan  |  Wheel zoom");
 					}
-					break;
-				case ToolMode::TagEditor:
-					ImGui::TextDisabled("Left click a ball to inspect/edit name & tags.");
-					break;
-				case ToolMode::Material:
-					ImGui::TextDisabled("Click a ball to paint with the selected material.");
-					break;
-			}
-		}
-
-		void renderOptionsSection()
-		{
-			if (!ImGui::CollapsingHeader("Options", ImGuiTreeNodeFlags_DefaultOpen))
-			{
-				return;
-			}
-
-			const float buttonWidth = ImGui::GetContentRegionAvail().x;
-			if (m_isSimulating)
-			{
-				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.3f, 0.2f, 1.0f));
-				if (ImGui::Button("Pause (Space)", ImVec2(buttonWidth, 26.0f)))
-				{
-					toggleSimulation();
 				}
-				ImGui::PopStyleColor();
-			}
-			else
-			{
-				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.3f, 1.0f));
-				if (ImGui::Button("Play (Space)", ImVec2(buttonWidth, 26.0f)))
+				else if (m_toolMode == ToolMode::Add)
 				{
-					toggleSimulation();
+					std::snprintf(hintBuf, sizeof(hintBuf), "LMB spawn dot (mat %d)  |  RMB/MMB pan  |  Wheel zoom",
+								  m_selectedMaterial);
 				}
-				ImGui::PopStyleColor();
-			}
+				else if (m_toolMode == ToolMode::Spring || m_toolMode == ToolMode::Distance)
+				{
+					std::snprintf(hintBuf, sizeof(hintBuf),
+								  "LMB click or drag dot A -> B  |  Esc/RMB cancel  |  RMB/MMB pan");
+				}
+				else if (m_toolMode == ToolMode::Paint)
+				{
+					std::snprintf(hintBuf, sizeof(hintBuf), "LMB click or drag to paint dots (mat %d)  |  RMB/MMB pan",
+								  m_selectedMaterial);
+				}
 
-			if (ImGui::Checkbox("Gravity", &m_gravityEnabled) && m_isSimulating && m_tempSvc != nullptr)
-			{
-				m_tempSvc->physics().setGravity(m_gravityEnabled ? m_playGravity : 0.0f);
-			}
+				const float rightGroupW = 210.0f;
+				const float maxHintW = (std::max)(80.0f, viewW - rightGroupW - 24.0f);
+				ImGui::AlignTextToFramePadding();
+				if (m_bindingPick.active || isValidEntityId(m_constraintStartBall))
+				{
+					ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "%s", hintBuf);
+				}
+				else
+				{
+					ImGui::PushTextWrapPos(maxHintW);
+					ImGui::TextDisabled("%s", hintBuf);
+					ImGui::PopTextWrapPos();
+				}
 
-			const char* gridItems[] = {"Off", "Square", "Hex"};
-			int gridIndex = static_cast<int>(m_grid);
-			if (ImGui::Combo("Grid Snap", &gridIndex, gridItems, IM_ARRAYSIZE(gridItems)))
-			{
-				m_grid = static_cast<GridMode>(gridIndex);
+				ImGui::SameLine((std::max)(ImGui::GetCursorPosX() + 12.0f, viewW - rightGroupW - 10.0f));
+				if (ImGui::Checkbox("Gravity", &m_gravityEnabled) && m_isSimulating && m_tempSvc != nullptr)
+				{
+					m_tempSvc->physics().setGravity(m_gravityEnabled ? m_playGravity : 0.0f);
+				}
+				ImGui::SameLine(0.0f, 12.0f);
+				if (m_isSimulating)
+				{
+					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.3f, 0.2f, 1.0f));
+					if (ImGui::Button("Pause (Space)", ImVec2(120.0f, 26.0f)))
+					{
+						toggleSimulation();
+					}
+					ImGui::PopStyleColor();
+				}
+				else
+				{
+					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.3f, 1.0f));
+					if (ImGui::Button("Play (Space)", ImVec2(120.0f, 26.0f)))
+					{
+						toggleSimulation();
+					}
+					ImGui::PopStyleColor();
+				}
 			}
+			ImGui::End();
+
+			ImGui::PopStyleColor();
+			ImGui::PopStyleVar(3);
 		}
 
 		void renderClustersSection()
 		{
-			if (!ImGui::CollapsingHeader("Clusters", ImGuiTreeNodeFlags_DefaultOpen))
+			if (!ImGui::CollapsingHeader("Layout & Relaxation", ImGuiTreeNodeFlags_DefaultOpen))
 			{
 				return;
 			}
@@ -927,7 +1176,7 @@ namespace WeirdEngine::Tools
 				ImGui::EndDisabled();
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 				{
-					ImGui::SetTooltip("Pick a grid shape in Options first.");
+					ImGui::SetTooltip("Enable Grid Snap in the top toolbar (or press G) first.");
 				}
 			}
 
@@ -1022,7 +1271,6 @@ namespace WeirdEngine::Tools
 						m_isRotatingDrag = true;
 						m_isRelaxing = false;
 						m_relaxationVelocities.clear();
-						invalidatePlaySnapshotIfSimulating();
 					}
 				}
 				if (m_isRotatingDrag)
@@ -1130,10 +1378,35 @@ namespace WeirdEngine::Tools
 			}
 		}
 
+		void renderEmptyInspector()
+		{
+			ImGui::Spacing();
+			ImGui::TextDisabled("Nothing selected");
+			ImGui::Separator();
+			ImGui::TextWrapped(
+				"Use Select [1] to click dots, links, or shapes. Drag empty space to box-select dots, and press "
+				"Delete / Backspace / X to remove the selection.");
+			ImGui::Spacing();
+			ImGui::TextDisabled("Dots: %zu   Links: %zu   Shapes: %zu", m_balls.size(), m_links.size(),
+								m_shapes.size());
+			ImGui::Spacing();
+			const float spacing = ImGui::GetStyle().ItemSpacing.x;
+			const float halfW = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
+			if (ImGui::Button("Frame Cluster [F]", ImVec2(halfW, 24.0f)))
+			{
+				frameCluster();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Shapes Tab", ImVec2(halfW, 24.0f)))
+			{
+				requestSideTab(SideTab::Shapes);
+			}
+		}
+
 		void renderSidePanel()
 		{
-			int winW = Display::width > 0 ? Display::width : 1280;
-			int winH = Display::height > 0 ? Display::height : 800;
+			const int winW = Display::width > 0 ? Display::width : 1280;
+			const int winH = Display::height > 0 ? Display::height : 800;
 
 			const float panelH = (std::max)(0.0f, static_cast<float>(winH) - m_menuBarHeight);
 
@@ -1142,7 +1415,8 @@ namespace WeirdEngine::Tools
 
 			const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
 										   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-										   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNavFocus;
+										   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNavFocus |
+										   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -1151,36 +1425,198 @@ namespace WeirdEngine::Tools
 
 			if (ImGui::Begin("##ClusterPanel", nullptr, flags))
 			{
-				renderToolsSection();
-				ImGui::Spacing();
-				renderOptionsSection();
-				ImGui::Spacing();
-				renderClustersSection();
-				ImGui::Spacing();
-				renderMaterialsSection();
-				ImGui::Spacing();
-				renderTagSection();
-				ImGui::Spacing();
-				renderSelectedLinkSection();
-				ImGui::Spacing();
-				renderLinksSection();
-				ImGui::Spacing();
-				renderStatsSection();
+				m_uiHoveredLink = static_cast<Entity>(-1);
+				m_uiHoveredShape = INVALID_ENTITY;
+
+				if (ImGui::BeginTabBar("##ClusterSideTabs"))
+				{
+					auto tabFlagsFor = [&](SideTab tab) -> ImGuiTabItemFlags
+					{
+						if (m_requestedSideTab == static_cast<int>(tab))
+						{
+							m_requestedSideTab = -1;
+							return ImGuiTabItemFlags_SetSelected;
+						}
+						return 0;
+					};
+
+					if (ImGui::BeginTabItem("Inspector###InspectorTab", nullptr, tabFlagsFor(SideTab::Inspector)))
+					{
+						m_activeSideTab = SideTab::Inspector;
+						if (ImGui::BeginChild("##InspectorTabScroll", ImVec2(0.0f, 0.0f), false))
+						{
+							if (!m_selectedBalls.empty())
+							{
+								renderSelectedBallsInspector();
+							}
+							else if (!m_selectedLinkConstraints.empty())
+							{
+								renderSelectedLinkInspector();
+							}
+							else if (isValidEntityId(m_selectedShape) &&
+									 m_tempRegistry->isEntityAlive(m_selectedShape) &&
+									 m_tempRegistry->hasComponent<Shape>(m_selectedShape))
+							{
+								renderSelectedShapeInspector();
+							}
+							else
+							{
+								renderEmptyInspector();
+							}
+						}
+						ImGui::EndChild();
+						ImGui::EndTabItem();
+					}
+
+					char shapesTabLabel[48]{};
+					std::snprintf(shapesTabLabel, sizeof(shapesTabLabel), "Shapes (%zu)###ShapesTab", m_shapes.size());
+					if (ImGui::BeginTabItem(shapesTabLabel, nullptr, tabFlagsFor(SideTab::Shapes)))
+					{
+						m_activeSideTab = SideTab::Shapes;
+						if (ImGui::BeginChild("##ShapesTabScroll", ImVec2(0.0f, 0.0f), false))
+						{
+							renderShapesTab();
+						}
+						ImGui::EndChild();
+						ImGui::EndTabItem();
+					}
+
+					char linksTabLabel[48]{};
+					std::snprintf(linksTabLabel, sizeof(linksTabLabel), "Links (%zu)###LinksTab", m_links.size());
+					if (ImGui::BeginTabItem(linksTabLabel, nullptr, tabFlagsFor(SideTab::Links)))
+					{
+						m_activeSideTab = SideTab::Links;
+						if (ImGui::BeginChild("##LinksTabScroll", ImVec2(0.0f, 0.0f), false))
+						{
+							renderLinksTab();
+						}
+						ImGui::EndChild();
+						ImGui::EndTabItem();
+					}
+
+					if (ImGui::BeginTabItem("Cluster###ClusterTab", nullptr, tabFlagsFor(SideTab::Cluster)))
+					{
+						m_activeSideTab = SideTab::Cluster;
+						if (ImGui::BeginChild("##ClusterTabScroll", ImVec2(0.0f, 0.0f), false))
+						{
+							renderClustersSection();
+							ImGui::Spacing();
+							renderMaterialsSection();
+							ImGui::Spacing();
+							renderStatsSection();
 #ifdef __EMSCRIPTEN__
-				ImGui::Spacing();
-				renderWebFileSection();
+							ImGui::Spacing();
+							renderWebFileSection();
 #endif
+						}
+						ImGui::EndChild();
+						ImGui::EndTabItem();
+					}
+
+					ImGui::EndTabBar();
+				}
 			}
 			ImGui::End();
 
 			ImGui::PopStyleColor();
 			ImGui::PopStyleVar(3);
 
-			// Frame the interactive scene view on the left so the layout is obvious.
-			ImGui::GetForegroundDrawList()->AddRect(
-				ImVec2(1.0f, m_menuBarHeight + 1.0f),
-				ImVec2(static_cast<float>(winW) - PANEL_WIDTH - 1.0f, static_cast<float>(winH) - 1.0f),
-				IM_COL32(60, 60, 66, 255));
+			// Frame the interactive viewport between top/bottom toolbars and the right panel.
+			ImGui::GetForegroundDrawList()->AddRect(ImVec2(1.0f, viewportTop() + 1.0f),
+													ImVec2(viewportWidth() - 1.0f, viewportBottom() - 1.0f),
+													IM_COL32(60, 60, 66, 255));
+		}
+
+		void renderViewportContextMenu()
+		{
+			if (m_openViewportContextMenu)
+			{
+				m_cachedCustomShapeEntries =
+					Shared::collectProjectCustomShapes(ToolsSession::getInstance().getActiveProjectRoot());
+				ImGui::OpenPopup("ClusterViewportContextMenu");
+				m_openViewportContextMenu = false;
+			}
+
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 4.0f));
+			if (ImGui::BeginPopup("ClusterViewportContextMenu"))
+			{
+				vec2 spawnPos = m_contextMenuWorldPos;
+				if (gridEnabled())
+				{
+					spawnPos = (m_grid == GridMode::Hex) ? nearestHexCellCenter(spawnPos)
+														 : vec2(std::round(spawnPos.x / GRID_CELL) * GRID_CELL,
+																std::round(spawnPos.y / GRID_CELL) * GRID_CELL);
+				}
+
+				if (hasAnySelection())
+				{
+					if (!m_selectedBalls.empty())
+					{
+						if (ImGui::MenuItem("Toggle Pin Selected", "P"))
+						{
+							togglePinSelectedOrHovered();
+						}
+						if (m_selectedBalls.size() == 2 && !linkExists(m_selectedBalls[0], m_selectedBalls[1]))
+						{
+							if (ImGui::MenuItem("Connect with Spring"))
+							{
+								addConstraintLink(m_selectedBalls[0], m_selectedBalls[1], LinkType::Spring);
+							}
+							if (ImGui::MenuItem("Connect with Distance"))
+							{
+								addConstraintLink(m_selectedBalls[0], m_selectedBalls[1], LinkType::Distance);
+							}
+						}
+					}
+					if (ImGui::MenuItem("Delete Selected", "Del / X"))
+					{
+						handleDeleteKey();
+					}
+					if (ImGui::MenuItem("Deselect", "Esc"))
+					{
+						clearAllSelection();
+					}
+					ImGui::Separator();
+				}
+
+				Shared::renderShapeCreationMenuItems(
+					spawnPos, m_cachedCustomShapeEntries,
+					[&](ShapeId shapeId)
+					{
+						const Entity created = addBuiltinShape(shapeId, &spawnPos);
+						if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector &&
+							m_activeSideTab != SideTab::Shapes)
+						{
+							requestSideTab(SideTab::Inspector);
+						}
+					},
+					[&](const std::string& fullPath)
+					{
+						const Entity created = addCustomShape(fullPath, &spawnPos);
+						if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector &&
+							m_activeSideTab != SideTab::Shapes)
+						{
+							requestSideTab(SideTab::Inspector);
+						}
+					},
+					[&]()
+					{
+						m_hasPendingCustomShapePos = true;
+						m_pendingCustomShapePos = spawnPos;
+						openCustomShapeDialog();
+					},
+					[&]()
+					{
+						if (ImGui::MenuItem("Dot"))
+						{
+							spawnBallAt(spawnPos);
+						}
+					});
+
+				ImGui::EndPopup();
+			}
+			ImGui::PopStyleVar(2);
 		}
 
 		void renderControlsWindow()
@@ -1190,36 +1626,33 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			ImGui::SetNextWindowSize(ImVec2(430.0f, 390.0f), ImGuiCond_FirstUseEver);
-			ImGui::SetNextWindowPos(ImVec2(40.0f, m_menuBarHeight + 40.0f), ImGuiCond_FirstUseEver);
+			ImGui::SetNextWindowSize(ImVec2(450.0f, 380.0f), ImGuiCond_FirstUseEver);
+			ImGui::SetNextWindowPos(ImVec2(40.0f, viewportTop() + 24.0f), ImGuiCond_FirstUseEver);
 			if (ImGui::Begin("Cluster Editor - Controls", &m_showControls))
 			{
-				ImGui::TextWrapped("Left click applies the active tool (1-7 switches tools):");
-				ImGui::BulletText("1 Add: click to spawn a ball with the selected material");
-				ImGui::BulletText("2 Spring / 3 Distance: click A then B, or drag A -> B (Esc/RMB cancels)");
-				ImGui::BulletText(
-					"4 Modify: click a link to select & edit exactly; drag sideways for distance (Shift = fine)");
-				ImGui::BulletText("5 Remove: delete balls or links (Auto / Balls / Links; Shift = links only)");
-				ImGui::BulletText("6 Tag: left click a ball to inspect/edit name, tags, and pin state");
-				ImGui::BulletText("7 Material: click a ball to repaint it");
+				ImGui::TextWrapped("Top toolbar switches tools (1-5):");
+				ImGui::BulletText("1 Select: click dot, link, or shape; drag to move; drag empty space to box-select "
+								  "(Shift = multi-select)");
+				ImGui::BulletText("  - Dragging a link sideways adjusts its rest distance (Shift = fine)");
+				ImGui::BulletText("  - Hold Ctrl while dragging dots (or enable Grid Snap) to resize attached links");
+				ImGui::BulletText("2 Add Dot: click to spawn a dot with the active material");
+				ImGui::BulletText("3 Spring / 4 Distance: click A then B, or drag A -> B (Esc / RMB cancels)");
+				ImGui::BulletText("5 Paint: click or drag across dots to repaint them");
 				ImGui::Separator();
-				ImGui::BulletText("Delete / Backspace: delete hovered target, selected link(s), or selected ball");
-				ImGui::BulletText("F: pin / unpin hovered or selected ball (or hold during right-drag)");
-				ImGui::BulletText("Esc: cancel pending link, or clear ball / link selection");
+				ImGui::BulletText("Delete / Backspace / X: delete selected dot(s), link(s), or shape");
+				ImGui::BulletText("P: pin / unpin selected dot(s) (or hovered dot; works during drag)");
+				ImGui::BulletText("Ctrl+A: select all dots");
+				ImGui::BulletText("F: frame cluster in viewport");
+				ImGui::BulletText("G: cycle grid snap (Off / Square / Hex)");
+				ImGui::BulletText("Esc: cancel pick/link/box-select, clear selection, or return to Select");
 				ImGui::Separator();
-				ImGui::TextWrapped(
-					"Right click always drags: hold over a ball to move it (preserving pin state), "
-					"or over empty space to pan the camera. Hold Ctrl during ball drag to update attached "
-					"constraint distances to match.");
-				ImGui::TextWrapped("Middle mouse drag pans the camera; mouse wheel zooms.");
-				ImGui::Separator();
-				ImGui::TextWrapped(
-					"With grid snapping on (or while holding Ctrl during right-drag), moved atoms update "
-					"their links to the new distance.");
+				ImGui::TextWrapped("Right-click drag or middle-click drag pans the camera; mouse wheel zooms. "
+								   "A quick right-click cancels a pending link or binding pick, or opens the "
+								   "create/edit context menu.");
 				ImGui::Separator();
 				ImGui::BulletText("Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y): undo / redo");
 				ImGui::BulletText("Ctrl+N / Ctrl+O / Ctrl+S: new / open / save .weirdcluster");
-				ImGui::BulletText("Space: play / pause physics simulation (Q: exit tool)");
+				ImGui::BulletText("Space: play / pause physics simulation  |  Q: back to previous editor");
 			}
 			ImGui::End();
 		}
@@ -1343,14 +1776,14 @@ namespace WeirdEngine::Tools
 		void renderSceneOverlay()
 		{
 			ImDrawList* drawList = ImGui::GetBackgroundDrawList();
-			drawList->PushClipRect(
-				ImVec2(0.0f, m_menuBarHeight),
-				ImVec2(static_cast<float>(Display::width) - PANEL_WIDTH, static_cast<float>(Display::height)), true);
+			drawList->PushClipRect(ImVec2(0.0f, viewportTop()), ImVec2(viewportWidth(), viewportBottom()), true);
 			renderGridOverlay(drawList);
 			renderLinksOverlay(drawList);
+			renderSelectionOverlay(drawList);
 			renderFixedPinsOverlay(drawList);
 			renderPendingConstraintOverlay(drawList);
 			renderToolHoverOverlay(drawList);
+			renderBindingOverlay(drawList);
 			renderBallDragOverlay(drawList);
 			renderRotatePivotOverlay(drawList);
 			renderStiffnessLegendOverlay(drawList);
@@ -1363,16 +1796,232 @@ namespace WeirdEngine::Tools
 			return (m_tempSvc != nullptr && m_tempSvc->input().getKey(Input::LeftCtrl)) || ImGui::GetIO().KeyCtrl;
 		}
 
-		void renderBallDragOverlay(ImDrawList* drawList) const
+		bool isShiftHeld() const
 		{
-			if (m_dragMode != DragMode::Ball || !isCtrlHeld())
+			return (m_tempSvc != nullptr && m_tempSvc->input().getKey(Input::LeftShift)) || ImGui::GetIO().KeyShift;
+		}
+
+		static vec2 rotateShapeLocalToWorld(vec2 center, vec2 local, float angle)
+		{
+			if (angle == 0.0f)
+			{
+				return center + local;
+			}
+			const float c = std::cos(angle);
+			const float s = std::sin(angle);
+			return vec2(center.x + c * local.x + s * local.y, center.y - s * local.x + c * local.y);
+		}
+
+		void drawShapeOutlineOverlay(ImDrawList* drawList, const Transform& cam, Entity e, ImU32 color,
+									 float thickness) const
+		{
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr || !m_tempRegistry->isEntityAlive(e) ||
+				!m_tempRegistry->hasComponent<Shape>(e))
 			{
 				return;
 			}
-			const float rightEdge = static_cast<float>(Display::width) - PANEL_WIDTH - 155.0f;
-			drawTextPill(drawList, ImVec2((std::max)(12.0f, rightEdge), m_menuBarHeight + 10.0f),
-						 IM_COL32(18, 34, 44, 220), IM_COL32(85, 200, 240, 220), IM_COL32(210, 242, 255, 255),
-						 "Resize Links (Ctrl)");
+
+			const auto& s = m_tempRegistry->getComponent<Shape>(e);
+			auto toPx = [&](vec2 w) -> ImVec2 { return worldToImGuiScreen(cam, w); };
+			auto drawPoly = [&](vec2 center, const vec2* verts, size_t count, float angle)
+			{
+				if (count > 8)
+				{
+					return;
+				}
+				std::array<ImVec2, 8> pts{};
+				for (size_t i = 0; i < count; ++i)
+				{
+					pts[i] = toPx(rotateShapeLocalToWorld(center, verts[i], angle));
+				}
+				drawList->AddPolyline(pts.data(), static_cast<int>(count), color, ImDrawFlags_Closed, thickness);
+			};
+
+			switch (s.distanceFieldId)
+			{
+				case DefaultShapes::Circle:
+				{
+					const vec2 c(s.parameters[DefaultShapes::Circle::PosX], s.parameters[DefaultShapes::Circle::PosY]);
+					const float extra = (std::max)(0.0f, s.parameters[DefaultShapes::Circle::OutlineThickness]);
+					const float r = std::abs(s.parameters[DefaultShapes::Circle::Radius]) + extra;
+					const ImVec2 cp = toPx(c);
+					const float rp = (std::max)(3.0f, std::abs(toPx(c + vec2(r, 0.0f)).x - cp.x));
+					drawList->AddCircle(cp, rp + 2.0f, color, 0, thickness);
+					return;
+				}
+				case DefaultShapes::Box:
+				{
+					const vec2 c(s.parameters[DefaultShapes::Box::PosX], s.parameters[DefaultShapes::Box::PosY]);
+					const float outline = (std::max)(0.0f, s.parameters[DefaultShapes::Box::OutlineThickness]);
+					const float hx = std::abs(s.parameters[DefaultShapes::Box::SizeX]) + outline;
+					const float hy = std::abs(s.parameters[DefaultShapes::Box::SizeY]) + outline;
+					const float angle = s.parameters[DefaultShapes::Box::Angle];
+					const vec2 verts[4] = {{-hx, -hy}, {hx, -hy}, {hx, hy}, {-hx, hy}};
+					drawPoly(c, verts, 4, angle);
+					return;
+				}
+				case DefaultShapes::Triangle:
+				{
+					const vec2 c(s.parameters[DefaultShapes::Triangle::PosX],
+								 s.parameters[DefaultShapes::Triangle::PosY]);
+					const float w = s.parameters[DefaultShapes::Triangle::Width];
+					const float h = s.parameters[DefaultShapes::Triangle::Height];
+					const float angle = s.parameters[DefaultShapes::Triangle::Angle];
+					const float expand = (std::max)(0.0f, s.parameters[DefaultShapes::Triangle::OutlineThickness]);
+					const float hSign = (h >= 0.0f) ? 1.0f : -1.0f;
+					const float hw = std::abs(w) * 0.5f + expand;
+					const float bot = -h / 3.0f - hSign * expand * 0.85f;
+					const float top = (2.0f * h) / 3.0f + hSign * expand * 1.15f;
+					const vec2 verts[3] = {{-hw, bot}, {hw, bot}, {0.0f, top}};
+					drawPoly(c, verts, 3, angle);
+					return;
+				}
+				case DefaultShapes::Ramp:
+				{
+					const vec2 c(s.parameters[DefaultShapes::Ramp::PosX], s.parameters[DefaultShapes::Ramp::PosY]);
+					const float wi = s.parameters[DefaultShapes::Ramp::Width];
+					const float he = s.parameters[DefaultShapes::Ramp::Height];
+					const float sk = s.parameters[DefaultShapes::Ramp::Skew];
+					const float angle = s.parameters[DefaultShapes::Ramp::Angle];
+					const vec2 verts[4] = {{-wi, -sk - he}, {wi, sk - he}, {wi, sk + he}, {-wi, -sk + he}};
+					drawPoly(c, verts, 4, angle);
+					return;
+				}
+				case DefaultShapes::Line:
+				{
+					const ImVec2 p0 = toPx(
+						vec2(s.parameters[DefaultShapes::Line::StartX], s.parameters[DefaultShapes::Line::StartY]));
+					const ImVec2 p1 =
+						toPx(vec2(s.parameters[DefaultShapes::Line::EndX], s.parameters[DefaultShapes::Line::EndY]));
+					drawList->AddLine(p0, p1, color, thickness + 0.5f);
+					drawList->AddCircleFilled(p0, 3.5f, color);
+					drawList->AddCircleFilled(p1, 3.5f, color);
+					return;
+				}
+				case DefaultShapes::SineWave:
+				{
+					const ImVec2 pCenter = toPx(vec2(cam.position.x, s.parameters[DefaultShapes::SineWave::Offset]));
+					drawList->AddLine(ImVec2(0.0f, pCenter.y), ImVec2(viewportWidth(), pCenter.y), color, thickness);
+					return;
+				}
+				case DefaultShapes::Star:
+				{
+					const vec2 c(s.parameters[DefaultShapes::Star::PosX], s.parameters[DefaultShapes::Star::PosY]);
+					const float r = s.parameters[DefaultShapes::Star::Radius];
+					const float disp = s.parameters[DefaultShapes::Star::Displacement];
+					const float points = s.parameters[DefaultShapes::Star::Points];
+					const float speed = s.parameters[DefaultShapes::Star::Speed];
+					const float tNow = m_tempSvc->time().time();
+					constexpr int kSteps = 64;
+					constexpr float kTwoPi = 6.28318530718f;
+					std::array<ImVec2, kSteps> pts{};
+					for (int i = 0; i < kSteps; ++i)
+					{
+						const float theta = kTwoPi * (static_cast<float>(i) / static_cast<float>(kSteps));
+						const float rad = (std::max)(0.05f, r - disp * std::sin(points * theta - speed * tNow));
+						pts[i] = toPx(c + vec2(std::cos(theta) * rad, std::sin(theta) * rad));
+					}
+					drawList->AddPolyline(pts.data(), kSteps, color, ImDrawFlags_Closed, thickness);
+					return;
+				}
+				default:
+				{
+					vec2 pos(s.parameters[0], s.parameters[1]);
+					if (const auto* customData = m_tempSvc->shapes().getCustomShapeData(s.distanceFieldId))
+					{
+						int px = -1;
+						int py = -1;
+						bool hasNamed = false;
+						Shared::findCustomShapePositionIndices(*customData, px, py, hasNamed);
+						if (px != -1 && py != -1)
+						{
+							pos = vec2(s.parameters[px], s.parameters[py]);
+						}
+					}
+					const ImVec2 cp = toPx(pos);
+					drawList->AddCircle(cp, 10.0f, color, 0, thickness);
+					drawList->AddLine(ImVec2(cp.x - 14.0f, cp.y), ImVec2(cp.x + 14.0f, cp.y), color, thickness);
+					drawList->AddLine(ImVec2(cp.x, cp.y - 14.0f), ImVec2(cp.x, cp.y + 14.0f), color, thickness);
+					return;
+				}
+			}
+		}
+
+		void renderSelectionOverlay(ImDrawList* drawList)
+		{
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
+			{
+				return;
+			}
+			const auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
+			const float ballPx = (std::max)(4.0f, BALL_WORLD_RADIUS / worldPerPixel());
+
+			// Selected dots
+			for (Entity e : m_selectedBalls)
+			{
+				if (!isValidEntityId(e) || !hasTransform(e))
+				{
+					continue;
+				}
+				const auto& t = m_tempRegistry->getComponent<Transform>(e);
+				const ImVec2 c = worldToImGuiScreen(cam, vec2(t.position.x, t.position.y));
+				drawList->AddCircle(c, ballPx + 4.5f, IM_COL32(12, 16, 22, 200), 0, 4.0f);
+				drawList->AddCircle(c, ballPx + 4.5f, IM_COL32(95, 205, 255, 245), 0, 2.2f);
+			}
+
+			// Hovered shape outline (UI list hover or viewport hover in Select mode)
+			Entity hoverShape = m_uiHoveredShape;
+			if (!isValidEntityId(hoverShape) && m_toolMode == ToolMode::Select && m_leftAction == LeftAction::None &&
+				!m_bindingPick.active && isMouseInViewport())
+			{
+				Entity hb = INVALID_ENTITY;
+				int hl = -1;
+				Entity hs = INVALID_ENTITY;
+				pickViewportTarget(hb, hl, hs);
+				hoverShape = hs;
+			}
+			if (isValidEntityId(hoverShape) && hoverShape != m_selectedShape)
+			{
+				drawShapeOutlineOverlay(drawList, cam, hoverShape, IM_COL32(255, 230, 110, 195), 1.6f);
+			}
+
+			// Selected shape outline
+			if (isValidEntityId(m_selectedShape))
+			{
+				drawShapeOutlineOverlay(drawList, cam, m_selectedShape, IM_COL32(95, 205, 255, 235), 2.0f);
+			}
+
+			// Box-select marquee
+			if (m_leftAction == LeftAction::BoxSelect)
+			{
+				const ImVec2 p0 = worldToImGuiScreen(cam, m_boxSelectStartWorld);
+				const ImVec2 p1 = worldToImGuiScreen(cam, m_boxSelectCurrentWorld);
+				if (std::hypot(p1.x - p0.x, p1.y - p0.y) >= 4.0f)
+				{
+					const ImVec2 rMin((std::min)(p0.x, p1.x), (std::min)(p0.y, p1.y));
+					const ImVec2 rMax((std::max)(p0.x, p1.x), (std::max)(p0.y, p1.y));
+					drawList->AddRectFilled(rMin, rMax, IM_COL32(80, 165, 255, 42));
+					drawList->AddRect(rMin, rMax, IM_COL32(105, 190, 255, 230), 0.0f, 0, 1.5f);
+				}
+			}
+		}
+
+		void renderBallDragOverlay(ImDrawList* drawList) const
+		{
+			if (m_leftAction == LeftAction::DragBalls && m_dragHasMoved && isCtrlHeld())
+			{
+				const float rightEdge = viewportWidth() - 155.0f;
+				drawTextPill(drawList, ImVec2((std::max)(12.0f, rightEdge), viewportTop() + 10.0f),
+							 IM_COL32(18, 34, 44, 220), IM_COL32(85, 200, 240, 220), IM_COL32(210, 242, 255, 255),
+							 "Resize Links (Ctrl)");
+			}
+			else if (m_leftAction == LeftAction::DragShape && m_draggingBoundShapeHint)
+			{
+				const ImVec2 mp = ImGui::GetIO().MousePos;
+				drawTextPill(drawList, ImVec2(mp.x + 14.0f, mp.y - 24.0f), IM_COL32(42, 30, 14, 230),
+							 IM_COL32(240, 185, 70, 230), IM_COL32(255, 235, 185, 255),
+							 "Driven by bindings (move bound dot)");
+			}
 		}
 
 		void renderRotatePivotOverlay(ImDrawList* drawList) const
@@ -1528,9 +2177,18 @@ namespace WeirdEngine::Tools
 					continue;
 				}
 
-				const bool isPinned = (b.entity == m_draggedBall)
-										  ? m_keepFixedAfterDrag
-										  : m_tempRegistry->getComponent<RigidBody2D>(b.entity).isFixed;
+				bool isPinned = m_tempRegistry->getComponent<RigidBody2D>(b.entity).isFixed;
+				if (m_leftAction == LeftAction::DragBalls)
+				{
+					for (const auto& entry : m_draggedBalls)
+					{
+						if (entry.entity == b.entity)
+						{
+							isPinned = entry.keepFixed;
+							break;
+						}
+					}
+				}
 				if (!isPinned)
 				{
 					continue;
@@ -1652,23 +2310,27 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			Entity modifyHoverConstraint = static_cast<Entity>(-1);
-			if (m_modifyDragActive && isValidEntityId(m_draggedLinkConstraint))
+			Entity hoverConstraint = static_cast<Entity>(-1);
+			if (m_leftAction == LeftAction::DragLink && m_modifyDragActive && isValidEntityId(m_draggedLinkConstraint))
 			{
-				modifyHoverConstraint = m_draggedLinkConstraint;
+				hoverConstraint = m_draggedLinkConstraint;
 			}
-			else if (m_toolMode == ToolMode::Modify && m_dragMode == DragMode::None && isMouseInViewport())
+			else if (m_toolMode == ToolMode::Select && m_leftAction == LeftAction::None && !m_bindingPick.active &&
+					 isMouseInViewport())
 			{
-				const int idx = pickLinkAtMouse();
-				if (idx >= 0)
+				Entity hb = INVALID_ENTITY;
+				int hl = -1;
+				Entity hs = INVALID_ENTITY;
+				pickViewportTarget(hb, hl, hs);
+				if (hl >= 0 && hl < static_cast<int>(m_links.size()))
 				{
-					modifyHoverConstraint = m_links[static_cast<size_t>(idx)].constraintEntity;
+					hoverConstraint = m_links[static_cast<size_t>(hl)].constraintEntity;
 				}
 			}
 
 			const auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
 			const float worldPerPx = worldPerPixel();
-			const bool isModifyMode = (m_toolMode == ToolMode::Modify);
+			const bool isSelectMode = (m_toolMode == ToolMode::Select);
 			const bool hasSelection = !m_selectedLinkConstraints.empty();
 
 			std::vector<size_t> selectedIndices;
@@ -1678,7 +2340,7 @@ namespace WeirdEngine::Tools
 			{
 				const DistanceLink& link = m_links[i];
 				const bool isHovered =
-					(link.constraintEntity == m_uiHoveredLink) || (link.constraintEntity == modifyHoverConstraint);
+					(link.constraintEntity == m_uiHoveredLink) || (link.constraintEntity == hoverConstraint);
 				const bool isSelected = isLinkSelected(link.constraintEntity);
 
 				if (isHovered)
@@ -1691,18 +2353,18 @@ namespace WeirdEngine::Tools
 				}
 				else
 				{
-					drawLinkSegment(drawList, cam, link, worldPerPx, isModifyMode, false, false, hasSelection);
+					drawLinkSegment(drawList, cam, link, worldPerPx, isSelectMode, false, false, hasSelection);
 				}
 			}
 
 			for (size_t idx : selectedIndices)
 			{
-				drawLinkSegment(drawList, cam, m_links[idx], worldPerPx, isModifyMode, true, false, hasSelection);
+				drawLinkSegment(drawList, cam, m_links[idx], worldPerPx, isSelectMode, true, false, hasSelection);
 			}
 			for (size_t idx : hoveredIndices)
 			{
 				const DistanceLink& link = m_links[idx];
-				drawLinkSegment(drawList, cam, link, worldPerPx, isModifyMode, isLinkSelected(link.constraintEntity),
+				drawLinkSegment(drawList, cam, link, worldPerPx, isSelectMode, isLinkSelected(link.constraintEntity),
 								true, hasSelection);
 			}
 		}
@@ -1714,15 +2376,15 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			const float winH = static_cast<float>(Display::height);
-			const float panelRight = static_cast<float>(Display::width) - PANEL_WIDTH;
-			if (winH < m_menuBarHeight + 80.0f || panelRight < 280.0f)
+			const float viewBottom = viewportBottom();
+			const float viewW = viewportWidth();
+			if (viewBottom - viewportTop() < 80.0f || viewW < 280.0f)
 			{
 				return;
 			}
 
 			const float x0 = 12.0f;
-			const float y0 = winH - 38.0f;
+			const float y0 = viewBottom - 36.0f;
 			const float w = 260.0f;
 			const float h = 26.0f;
 
@@ -1792,13 +2454,13 @@ namespace WeirdEngine::Tools
 
 		void renderToolHoverOverlay(ImDrawList* drawList)
 		{
-			if (m_tempRegistry == nullptr || m_tempSvc == nullptr || m_dragMode != DragMode::None)
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr || m_bindingPick.active)
 			{
 				return;
 			}
 
-			const bool draggingLink = (m_toolMode == ToolMode::Modify && m_modifyDragActive);
-			if (!isMouseInViewport() && !draggingLink)
+			const bool draggingLink = (m_leftAction == LeftAction::DragLink && m_modifyDragActive);
+			if (!draggingLink && (m_leftAction != LeftAction::None || !isMouseInViewport()))
 			{
 				return;
 			}
@@ -1809,43 +2471,30 @@ namespace WeirdEngine::Tools
 
 			switch (m_toolMode)
 			{
-				case ToolMode::Add:
+				case ToolMode::Select:
 				{
-					const vec2 rawPos = getMouseWorldPosition();
-					const vec2 pos = computeNonOverlappingPlacement(rawPos, rawPos, static_cast<Entity>(-1));
-					const ImVec2 p = worldToImGuiScreen(cam, pos);
-					drawList->AddCircleFilled(p, ballPx,
-											  materialToImColor(static_cast<uint16_t>(m_selectedMaterial), 75));
-					drawList->AddCircle(p, ballPx, materialToImColor(static_cast<uint16_t>(m_selectedMaterial), 220), 0,
-										2.0f);
-					break;
-				}
-				case ToolMode::Spring:
-				case ToolMode::Distance:
-				{
-					const Entity hoverBall = pickBallAtMouse();
-					if (isValidEntityId(hoverBall) && hoverBall != m_constraintStartBall && hasTransform(hoverBall))
+					DistanceLink* target = draggingLink ? findLinkByConstraint(m_draggedLinkConstraint) : nullptr;
+					Entity hoverBall = INVALID_ENTITY;
+					if (target == nullptr && isMouseInViewport())
+					{
+						Entity hb = INVALID_ENTITY;
+						int hl = -1;
+						Entity hs = INVALID_ENTITY;
+						pickViewportTarget(hb, hl, hs);
+						hoverBall = hb;
+						if (hl >= 0 && hl < static_cast<int>(m_links.size()))
+						{
+							target = &m_links[static_cast<size_t>(hl)];
+						}
+					}
+
+					if (isValidEntityId(hoverBall) && !isBallSelected(hoverBall) && hasTransform(hoverBall))
 					{
 						const auto& t = m_tempRegistry->getComponent<Transform>(hoverBall);
 						const ImVec2 c = worldToImGuiScreen(cam, vec2(t.position.x, t.position.y));
-						const ImU32 col = (m_toolMode == ToolMode::Distance) ? IM_COL32(85, 215, 255, 225)
-																			 : IM_COL32(255, 175, 65, 225);
-						drawList->AddCircle(c, ballPx + 4.0f, col, 0, 2.5f);
+						drawList->AddCircle(c, ballPx + 4.0f, IM_COL32(255, 230, 110, 220), 0, 2.0f);
 					}
-					break;
-				}
-				case ToolMode::Modify:
-				{
-					DistanceLink* target = findLinkByConstraint(m_draggedLinkConstraint);
-					if (target == nullptr && isMouseInViewport())
-					{
-						const int idx = pickLinkAtMouse();
-						if (idx >= 0)
-						{
-							target = &m_links[static_cast<size_t>(idx)];
-						}
-					}
-					if (target != nullptr && hasTransform(target->a) && hasTransform(target->b))
+					else if (target != nullptr && hasTransform(target->a) && hasTransform(target->b))
 					{
 						const float k = getLinkStiffness(*target);
 						const float curLen = getLinkCurrentDistance(*target);
@@ -1883,64 +2532,32 @@ namespace WeirdEngine::Tools
 					}
 					break;
 				}
-				case ToolMode::Remove:
+				case ToolMode::Add:
 				{
-					if (m_removeTarget == RemoveTarget::Auto && m_tempSvc->input().getKey(Input::LeftShift))
-					{
-						const float rightEdge = static_cast<float>(Display::width) - PANEL_WIDTH - 135.0f;
-						drawTextPill(drawList, ImVec2((std::max)(12.0f, rightEdge), m_menuBarHeight + 10.0f),
-									 IM_COL32(40, 18, 18, 220), IM_COL32(255, 90, 90, 220),
-									 IM_COL32(255, 195, 195, 255), "Links Only (Shift)");
-					}
-
-					Entity hitBall = static_cast<Entity>(-1);
-					int hitLinkIdx = -1;
-					resolveRemoveTarget(hitBall, hitLinkIdx);
-
-					if (isValidEntityId(hitBall) && hasTransform(hitBall))
-					{
-						const auto& t = m_tempRegistry->getComponent<Transform>(hitBall);
-						const ImVec2 c = worldToImGuiScreen(cam, vec2(t.position.x, t.position.y));
-						const ImU32 red = IM_COL32(255, 70, 70, 240);
-						drawList->AddCircle(c, ballPx + 4.0f, red, 0, 2.8f);
-						const float xSz = (std::clamp)(ballPx * 0.45f, 4.0f, 10.0f);
-						drawList->AddLine(ImVec2(c.x - xSz, c.y - xSz), ImVec2(c.x + xSz, c.y + xSz), red, 2.2f);
-						drawList->AddLine(ImVec2(c.x - xSz, c.y + xSz), ImVec2(c.x + xSz, c.y - xSz), red, 2.2f);
-						drawTextPill(drawList, ImVec2(mouseScreen.x + 14.0f, mouseScreen.y - 22.0f),
-									 IM_COL32(36, 16, 16, 225), red, IM_COL32(255, 220, 220, 255), "Delete Ball");
-					}
-					else if (hitLinkIdx >= 0 && hitLinkIdx < static_cast<int>(m_links.size()))
-					{
-						const DistanceLink& link = m_links[static_cast<size_t>(hitLinkIdx)];
-						if (hasTransform(link.a) && hasTransform(link.b))
-						{
-							const auto& ta = m_tempRegistry->getComponent<Transform>(link.a);
-							const auto& tb = m_tempRegistry->getComponent<Transform>(link.b);
-							const ImVec2 sa = worldToImGuiScreen(cam, vec2(ta.position.x, ta.position.y));
-							const ImVec2 sb = worldToImGuiScreen(cam, vec2(tb.position.x, tb.position.y));
-							const ImVec2 mid((sa.x + sb.x) * 0.5f, (sa.y + sb.y) * 0.5f);
-							const ImU32 red = IM_COL32(255, 70, 70, 240);
-							drawList->AddLine(sa, sb, red, 7.5f);
-							drawList->AddCircleFilled(mid, 5.0f, red);
-							const char* kind = (link.type == LinkType::Distance) ? "Delete Distance" : "Delete Spring";
-							drawTextPill(drawList, ImVec2(mouseScreen.x + 14.0f, mouseScreen.y - 22.0f),
-										 IM_COL32(36, 16, 16, 225), red, IM_COL32(255, 220, 220, 255), kind);
-						}
-					}
+					const vec2 rawPos = getMouseWorldPosition();
+					const vec2 pos = computeNonOverlappingPlacement(rawPos, rawPos, static_cast<Entity>(-1));
+					const ImVec2 p = worldToImGuiScreen(cam, pos);
+					drawList->AddCircleFilled(p, ballPx,
+											  materialToImColor(static_cast<uint16_t>(m_selectedMaterial), 75));
+					drawList->AddCircle(p, ballPx, materialToImColor(static_cast<uint16_t>(m_selectedMaterial), 220), 0,
+										2.0f);
 					break;
 				}
-				case ToolMode::TagEditor:
+				case ToolMode::Spring:
+				case ToolMode::Distance:
 				{
 					const Entity hoverBall = pickBallAtMouse();
-					if (isValidEntityId(hoverBall) && hoverBall != m_tagSelectedEntity && hasTransform(hoverBall))
+					if (isValidEntityId(hoverBall) && hoverBall != m_constraintStartBall && hasTransform(hoverBall))
 					{
 						const auto& t = m_tempRegistry->getComponent<Transform>(hoverBall);
 						const ImVec2 c = worldToImGuiScreen(cam, vec2(t.position.x, t.position.y));
-						drawList->AddCircle(c, ballPx + 4.0f, IM_COL32(110, 220, 235, 220), 0, 2.2f);
+						const ImU32 col = (m_toolMode == ToolMode::Distance) ? IM_COL32(85, 215, 255, 225)
+																			 : IM_COL32(255, 175, 65, 225);
+						drawList->AddCircle(c, ballPx + 4.0f, col, 0, 2.5f);
 					}
 					break;
 				}
-				case ToolMode::Material:
+				case ToolMode::Paint:
 				{
 					const Entity hoverBall = pickBallAtMouse();
 					if (isValidEntityId(hoverBall) && hasTransform(hoverBall))
@@ -1961,9 +2578,8 @@ namespace WeirdEngine::Tools
 			{
 				return;
 			}
-			const char* text = m_hasPlaySnapshot ? "SIMULATING  |  Space: Pause & Rewind"
-												 : "SIMULATING (Edited)  |  Space: Pause (Edits Kept)";
-			drawTextPill(drawList, ImVec2(12.0f, m_menuBarHeight + 10.0f), IM_COL32(45, 26, 14, 225),
+			const char* text = "SIMULATING (Preview)  |  Space: Pause & Rewind";
+			drawTextPill(drawList, ImVec2(12.0f, viewportTop() + 10.0f), IM_COL32(45, 26, 14, 225),
 						 IM_COL32(235, 130, 50, 235), IM_COL32(255, 230, 200, 255), text);
 		}
 
@@ -2041,8 +2657,6 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			invalidatePlaySnapshotIfSimulating();
-
 			const Entity oldConstraintEnt = link.constraintEntity;
 			if (m_draggedLinkConstraint == oldConstraintEnt)
 			{
@@ -2098,8 +2712,112 @@ namespace WeirdEngine::Tools
 			m_syncedLinkSelCount = 0;
 		}
 
+		bool isBallSelected(Entity e) const
+		{
+			if (!isValidEntityId(e))
+			{
+				return false;
+			}
+			return std::find(m_selectedBalls.begin(), m_selectedBalls.end(), e) != m_selectedBalls.end();
+		}
+
+		Entity primarySelectedBall() const
+		{
+			return m_selectedBalls.empty() ? static_cast<Entity>(-1) : m_selectedBalls.front();
+		}
+
+		bool hasAnySelection() const
+		{
+			return !m_selectedBalls.empty() || !m_selectedLinkConstraints.empty() || isValidEntityId(m_selectedShape);
+		}
+
+		void requestSideTab(SideTab tab)
+		{
+			m_requestedSideTab = static_cast<int>(tab);
+		}
+
+		void clearBallSelection()
+		{
+			m_selectedBalls.clear();
+			m_tagBufferEntity = static_cast<Entity>(-1);
+			m_tagBuf[0] = '\0';
+			m_newTagBuf[0] = '\0';
+		}
+
+		void clearShapeSelection()
+		{
+			m_selectedShape = INVALID_ENTITY;
+			m_shapeNameEntity = INVALID_ENTITY;
+		}
+
+		void clearAllSelection()
+		{
+			clearBallSelection();
+			clearLinkSelection();
+			clearShapeSelection();
+		}
+
+		void selectSingleBall(Entity e)
+		{
+			clearLinkSelection();
+			clearShapeSelection();
+			clearBallSelection();
+			if (isValidEntityId(e) && hasTransform(e))
+			{
+				m_selectedBalls.push_back(e);
+			}
+		}
+
+		void toggleBallSelection(Entity e)
+		{
+			if (!isValidEntityId(e) || !hasTransform(e))
+			{
+				return;
+			}
+			clearLinkSelection();
+			clearShapeSelection();
+			auto it = std::find(m_selectedBalls.begin(), m_selectedBalls.end(), e);
+			if (it != m_selectedBalls.end())
+			{
+				m_selectedBalls.erase(it);
+				if (m_tagBufferEntity == e)
+				{
+					m_tagBufferEntity = static_cast<Entity>(-1);
+				}
+			}
+			else
+			{
+				m_selectedBalls.push_back(e);
+			}
+		}
+
+		void selectAllBalls()
+		{
+			clearLinkSelection();
+			clearShapeSelection();
+			clearBallSelection();
+			m_selectedBalls.reserve(m_balls.size());
+			for (const auto& b : m_balls)
+			{
+				if (isValidEntityId(b.entity) && hasTransform(b.entity))
+				{
+					m_selectedBalls.push_back(b.entity);
+				}
+			}
+		}
+
+		void selectShape(Entity shapeEnt)
+		{
+			clearBallSelection();
+			clearLinkSelection();
+			m_selectedShape = shapeEnt;
+			m_shapeNameEntity = INVALID_ENTITY;
+		}
+
 		void selectSingleLink(Entity constraintEntity)
 		{
+			clearBallSelection();
+			clearShapeSelection();
 			clearLinkSelection();
 			if (isValidEntityId(constraintEntity) && findLinkByConstraint(constraintEntity) != nullptr)
 			{
@@ -2113,6 +2831,8 @@ namespace WeirdEngine::Tools
 			{
 				return;
 			}
+			clearBallSelection();
+			clearShapeSelection();
 			auto it = std::find(m_selectedLinkConstraints.begin(), m_selectedLinkConstraints.end(), constraintEntity);
 			if (it != m_selectedLinkConstraints.end())
 			{
@@ -2122,6 +2842,36 @@ namespace WeirdEngine::Tools
 			{
 				m_selectedLinkConstraints.push_back(constraintEntity);
 			}
+		}
+
+		void pruneSelections()
+		{
+			m_selectedBalls.erase(std::remove_if(m_selectedBalls.begin(), m_selectedBalls.end(), [this](Entity ent)
+												 { return !isValidEntityId(ent) || !hasTransform(ent); }),
+								  m_selectedBalls.end());
+			pruneLinkSelection();
+			if (isValidEntityId(m_selectedShape) &&
+				(m_tempRegistry == nullptr || !m_tempRegistry->isEntityAlive(m_selectedShape) ||
+				 !m_tempRegistry->hasComponent<Shape>(m_selectedShape)))
+			{
+				clearShapeSelection();
+			}
+		}
+
+		void deleteSelectedBalls()
+		{
+			pruneSelections();
+			if (m_selectedBalls.empty() || m_tempRegistry == nullptr)
+			{
+				return;
+			}
+			pushUndoState();
+			const std::vector<Entity> targets = m_selectedBalls;
+			for (Entity e : targets)
+			{
+				removeBall(e);
+			}
+			clearBallSelection();
 		}
 
 		void pruneLinkSelection()
@@ -2190,36 +2940,154 @@ namespace WeirdEngine::Tools
 			clearLinkSelection();
 		}
 
-		void renderTagSection()
+		void renderSelectedBallsInspector()
 		{
-			if (!ImGui::CollapsingHeader("Selected Ball", ImGuiTreeNodeFlags_DefaultOpen))
+			pruneSelections();
+			if (m_selectedBalls.empty())
 			{
+				renderEmptyInspector();
 				return;
 			}
 
-			if (!isValidEntityId(m_tagSelectedEntity) || !hasTransform(m_tagSelectedEntity))
+			if (m_selectedBalls.size() > 1)
 			{
-				m_tagSelectedEntity = static_cast<Entity>(-1);
-				ImGui::TextWrapped("No ball selected. Pick Tag [6] and left-click a ball to select it.");
+				size_t pinnedCount = 0;
+				for (Entity e : m_selectedBalls)
+				{
+					if (isBallFixed(e))
+					{
+						++pinnedCount;
+					}
+				}
+				ImGui::Text("%zu dots selected", m_selectedBalls.size());
+				ImGui::TextDisabled("%zu pinned, %zu free", pinnedCount, m_selectedBalls.size() - pinnedCount);
+				ImGui::Separator();
+
+				const float spacing = ImGui::GetStyle().ItemSpacing.x;
+				const float halfW = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
+				if (ImGui::Button("Pin All [P]", ImVec2(halfW, 24.0f)))
+				{
+					pushUndoState();
+					for (Entity e : m_selectedBalls)
+					{
+						if (m_tempRegistry->hasComponent<RigidBody2D>(e))
+						{
+							auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+							rb.isFixed = true;
+							m_tempRegistry->setComponentDirty(rb);
+						}
+					}
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Unpin All", ImVec2(halfW, 24.0f)))
+				{
+					pushUndoState();
+					for (Entity e : m_selectedBalls)
+					{
+						if (m_tempRegistry->hasComponent<RigidBody2D>(e))
+						{
+							auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+							rb.isFixed = false;
+							m_tempRegistry->setComponentDirty(rb);
+						}
+					}
+				}
+
+				ImGui::Spacing();
+				unsigned int batchMat = static_cast<unsigned int>((std::clamp)(m_selectedMaterial, 0, 15));
+				if (m_tempRegistry->hasComponent<Dot>(m_selectedBalls.front()))
+				{
+					batchMat = m_tempRegistry->getComponent<Dot>(m_selectedBalls.front()).materialId;
+				}
+				if (Shared::renderMaterialSelector("Material", batchMat, m_tempSvc->materials2D()))
+				{
+					pushUndoState();
+					for (Entity e : m_selectedBalls)
+					{
+						if (m_tempRegistry->hasComponent<Dot>(e))
+						{
+							auto& dot = m_tempRegistry->getComponent<Dot>(e);
+							dot.materialId = batchMat;
+						}
+					}
+					m_selectedMaterial = static_cast<int>(batchMat);
+				}
+
+				if (m_selectedBalls.size() == 2 && !linkExists(m_selectedBalls[0], m_selectedBalls[1]))
+				{
+					ImGui::Spacing();
+					ImGui::SeparatorText("Connect Selected Pair");
+					if (ImGui::Button("+ Spring", ImVec2(halfW, 24.0f)))
+					{
+						addConstraintLink(m_selectedBalls[0], m_selectedBalls[1], LinkType::Spring);
+					}
+					ImGui::SameLine();
+					if (ImGui::Button("+ Distance", ImVec2(halfW, 24.0f)))
+					{
+						addConstraintLink(m_selectedBalls[0], m_selectedBalls[1], LinkType::Distance);
+					}
+				}
+
+				ImGui::Spacing();
+				ImGui::Separator();
+				char delLabel[48]{};
+				std::snprintf(delLabel, sizeof(delLabel), "Delete %zu Dots [Del]", m_selectedBalls.size());
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f, 0.2f, 0.2f, 1.0f));
+				if (ImGui::Button(delLabel, ImVec2(halfW, 24.0f)))
+				{
+					deleteSelectedBalls();
+					return;
+				}
+				ImGui::PopStyleColor();
+				ImGui::SameLine();
+				if (ImGui::Button("Deselect", ImVec2(halfW, 24.0f)))
+				{
+					clearBallSelection();
+				}
 				return;
 			}
 
-			if (m_tagBufferEntity != m_tagSelectedEntity)
+			const Entity sel = m_selectedBalls.front();
+			if (m_tagBufferEntity != sel)
 			{
-				m_tagBufferEntity = m_tagSelectedEntity;
-				const std::string currentName = m_tempSvc->names().getEntityName(m_tagSelectedEntity);
+				m_tagBufferEntity = sel;
+				const std::string currentName = m_tempSvc->names().getEntityName(sel);
 				std::snprintf(m_tagBuf, sizeof(m_tagBuf), "%s", currentName.c_str());
 				m_newTagBuf[0] = '\0';
 			}
 
-			const SimulationID simId = getSimulationId(m_tagSelectedEntity);
-			ImGui::Text("Ball: entity %u (#%u)", static_cast<unsigned int>(m_tagSelectedEntity), simId.id);
+			const SimulationID simId = getSimulationId(sel);
+			ImGui::Text("Dot: entity %u (#%u)", static_cast<unsigned int>(sel), simId.id);
+			ImGui::Separator();
 
-			if (m_tempRegistry->hasComponent<RigidBody2D>(m_tagSelectedEntity))
+			if (hasTransform(sel))
 			{
-				auto& rb = m_tempRegistry->getComponent<RigidBody2D>(m_tagSelectedEntity);
+				auto& t = m_tempRegistry->getComponent<Transform>(sel);
+				float pos[2] = {t.position.x, t.position.y};
+				if (ImGui::DragFloat2("Position", pos, 0.05f, -500.0f, 500.0f, "%.3f"))
+				{
+					if (!m_hasUiDragUndo)
+					{
+						m_uiDragUndoState = captureUndoState();
+						m_hasUiDragUndo = true;
+					}
+					t.position.x = pos[0];
+					t.position.y = pos[1];
+					m_tempRegistry->setComponentDirty(t);
+					ShapeBindingSystem::update(*m_tempRegistry);
+				}
+				if (ImGui::IsItemDeactivatedAfterEdit() && m_hasUiDragUndo)
+				{
+					commitUndoState(m_uiDragUndoState);
+					m_hasUiDragUndo = false;
+				}
+			}
+
+			if (m_tempRegistry->hasComponent<RigidBody2D>(sel))
+			{
+				auto& rb = m_tempRegistry->getComponent<RigidBody2D>(sel);
 				bool pinned = rb.isFixed;
-				if (ImGui::Checkbox("Pinned (Fixed) [F]", &pinned))
+				if (ImGui::Checkbox("Pinned (Fixed) [P]", &pinned))
 				{
 					pushUndoState();
 					rb.isFixed = pinned;
@@ -2227,23 +3095,16 @@ namespace WeirdEngine::Tools
 				}
 			}
 
-			if (m_tempRegistry->hasComponent<Dot>(m_tagSelectedEntity))
+			if (m_tempRegistry->hasComponent<Dot>(sel))
 			{
-				auto& dot = m_tempRegistry->getComponent<Dot>(m_tagSelectedEntity);
-				const vec4 col = m_tempSvc->materials2D().get(static_cast<uint16_t>(dot.materialId)).color;
-				ImGui::ColorButton("##selectedMatSwatch", ImVec4(col.x, col.y, col.z, 1.0f),
-								   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
-								   ImVec2(18.0f, 18.0f));
-				ImGui::SameLine();
-				ImGui::Text("Material %u", dot.materialId);
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Apply Selected"))
+				auto& dot = m_tempRegistry->getComponent<Dot>(sel);
+				unsigned int mat = dot.materialId;
+				if (Shared::renderMaterialSelector("Material", mat, m_tempSvc->materials2D()))
 				{
-					const unsigned int nextMat = static_cast<unsigned int>(m_selectedMaterial);
-					if (dot.materialId != nextMat)
+					if (dot.materialId != mat)
 					{
 						pushUndoState();
-						dot.materialId = nextMat;
+						dot.materialId = mat;
 					}
 				}
 			}
@@ -2253,43 +3114,46 @@ namespace WeirdEngine::Tools
 			ImGui::SetNextItemWidth(-1.0f);
 			const bool submittedName = ImGui::InputTextWithHint("##name", "name (e.g. head, hand)", m_tagBuf,
 																sizeof(m_tagBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+			const bool blurredName = ImGui::IsItemDeactivatedAfterEdit();
 
-			const float buttonWidth = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-			const bool applyName = ImGui::Button("Apply Name", ImVec2(buttonWidth, 0.0f)) || submittedName;
+			const float spacing = ImGui::GetStyle().ItemSpacing.x;
+			const float buttonWidth = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
+			const bool applyName =
+				ImGui::Button("Apply Name", ImVec2(buttonWidth, 0.0f)) || submittedName || blurredName;
 			ImGui::SameLine();
 			const bool removeName = ImGui::Button("Clear Name", ImVec2(buttonWidth, 0.0f));
 
 			if (applyName)
 			{
 				const std::string newName(m_tagBuf);
-				const std::string oldName = m_tempSvc->names().getEntityName(m_tagSelectedEntity);
+				const std::string oldName = m_tempSvc->names().getEntityName(sel);
 				if (newName != oldName)
 				{
 					pushUndoState();
 					if (newName.empty())
 					{
-						m_tempSvc->names().removeName(m_tagSelectedEntity);
+						m_tempSvc->names().removeName(sel);
 					}
 					else
 					{
-						m_tempSvc->names().setName(m_tagSelectedEntity, newName);
+						m_tempSvc->names().setName(sel, newName);
 					}
 				}
 			}
 
 			if (removeName)
 			{
-				if (m_tempSvc->names().hasName(m_tagSelectedEntity))
+				if (m_tempSvc->names().hasName(sel))
 				{
 					pushUndoState();
-					m_tempSvc->names().removeName(m_tagSelectedEntity);
+					m_tempSvc->names().removeName(sel);
 				}
 				m_tagBuf[0] = '\0';
 			}
 
 			// --- Multi-Tags ---
 			ImGui::SeparatorText("Tags");
-			const auto& currentTags = m_tempSvc->tags().getTags(m_tagSelectedEntity);
+			const auto& currentTags = m_tempSvc->tags().getTags(sel);
 			if (currentTags.empty())
 			{
 				ImGui::TextDisabled("No tags attached");
@@ -2310,7 +3174,7 @@ namespace WeirdEngine::Tools
 				if (!tagToRemove.empty())
 				{
 					pushUndoState();
-					m_tempSvc->tags().removeTag(m_tagSelectedEntity, tagToRemove);
+					m_tempSvc->tags().removeTag(sel, tagToRemove);
 				}
 			}
 
@@ -2321,39 +3185,76 @@ namespace WeirdEngine::Tools
 			if ((ImGui::Button("Add Tag", ImVec2(-1.0f, 0.0f)) || submittedTag) && m_newTagBuf[0] != '\0')
 			{
 				const std::string newTag(m_newTagBuf);
-				const auto& tagsNow = m_tempSvc->tags().getTags(m_tagSelectedEntity);
+				const auto& tagsNow = m_tempSvc->tags().getTags(sel);
 				if (std::find(tagsNow.begin(), tagsNow.end(), newTag) == tagsNow.end())
 				{
 					pushUndoState();
-					m_tempSvc->tags().addTag(m_tagSelectedEntity, newTag);
+					m_tempSvc->tags().addTag(sel, newTag);
 				}
 				m_newTagBuf[0] = '\0';
 			}
 
+			// --- Connected Links ---
+			std::vector<size_t> connected;
+			for (size_t i = 0; i < m_links.size(); ++i)
+			{
+				if (m_links[i].a == sel || m_links[i].b == sel)
+				{
+					connected.push_back(i);
+				}
+			}
+			if (!connected.empty())
+			{
+				ImGui::SeparatorText("Connected Links");
+				for (size_t idx : connected)
+				{
+					const DistanceLink& link = m_links[idx];
+					const Entity other = (link.a == sel) ? link.b : link.a;
+					const SimulationID otherSim = (link.a == sel) ? link.simulationIdB : link.simulationIdA;
+					char rowBuf[96]{};
+					std::snprintf(rowBuf, sizeof(rowBuf), "%s %s  d=%.2f##conn%zu",
+								  (link.type == LinkType::Distance) ? "[D]" : "[S]", ballLabel(other, otherSim).c_str(),
+								  link.restDistance, idx);
+					if (ImGui::Selectable(rowBuf, false))
+					{
+						selectSingleLink(link.constraintEntity);
+						return;
+					}
+					if (ImGui::IsItemHovered())
+					{
+						m_uiHoveredLink = link.constraintEntity;
+					}
+				}
+			}
+
 			ImGui::Spacing();
-			const float actionBtnWidth = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+			ImGui::Separator();
+			const float actionBtnWidth = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
 			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.7f, 0.2f, 0.2f, 1.0f));
-			if (ImGui::Button("Delete Ball", ImVec2(actionBtnWidth, 0.0f)))
+			if (ImGui::Button("Delete Dot [Del]", ImVec2(actionBtnWidth, 24.0f)))
 			{
 				pushUndoState();
-				removeBall(m_tagSelectedEntity);
+				removeBall(sel);
+				clearBallSelection();
+				return;
 			}
 			ImGui::PopStyleColor();
 			ImGui::SameLine();
-			if (ImGui::Button("Deselect", ImVec2(actionBtnWidth, 0.0f)))
+			if (ImGui::Button("Deselect", ImVec2(actionBtnWidth, 24.0f)))
 			{
-				clearTagSelection();
+				clearBallSelection();
 			}
 		}
 
-		void renderSelectedLinkSection()
+		void renderSelectedLinkInspector()
 		{
-			if (!ImGui::CollapsingHeader("Selected Link(s)", ImGuiTreeNodeFlags_DefaultOpen))
+			std::vector<size_t> selectedIndices = collectSelectedLinkIndices();
+			if (selectedIndices.empty())
 			{
+				ImGui::TextDisabled("No links selected.");
 				return;
 			}
 
-			std::vector<size_t> selectedIndices = collectSelectedLinkIndices();
 			size_t springCount = 0;
 			size_t distCount = 0;
 			float firstDist = 0.0f;
@@ -2400,69 +3301,24 @@ namespace WeirdEngine::Tools
 				}
 			}
 
-			const bool hasLinks = !m_links.empty();
 			const float spacing = ImGui::GetStyle().ItemSpacing.x;
-			const float batchW = (ImGui::GetContentRegionAvail().x - spacing * 3.0f) * 0.25f;
-
-			if (!hasLinks)
-			{
-				ImGui::BeginDisabled();
-			}
-			if (ImGui::Button("Springs", ImVec2(batchW, 20.0f)))
-			{
-				selectLinksByFilter(LinkFilterMode::Springs);
-				selectedIndices = collectSelectedLinkIndices();
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Dist", ImVec2(batchW, 20.0f)))
-			{
-				selectLinksByFilter(LinkFilterMode::Distance);
-				selectedIndices = collectSelectedLinkIndices();
-			}
-			ImGui::SameLine();
 			const bool canSameK = (springCount > 0);
-			if (!canSameK)
+			if (canSameK)
 			{
-				ImGui::BeginDisabled();
+				if (ImGui::SmallButton("Select Same k"))
+				{
+					selectSpringsBySimilarStiffness(firstK);
+					selectedIndices = collectSelectedLinkIndices();
+				}
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("Select all springs with matching stiffness k");
+				}
+				ImGui::SameLine();
 			}
-			if (ImGui::Button("Same k", ImVec2(batchW, 20.0f)))
-			{
-				selectSpringsBySimilarStiffness(firstK);
-				selectedIndices = collectSelectedLinkIndices();
-			}
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-			{
-				ImGui::SetTooltip("Select all springs with matching stiffness k");
-			}
-			if (!canSameK)
-			{
-				ImGui::EndDisabled();
-			}
-			ImGui::SameLine();
-			const bool hasSel = !selectedIndices.empty();
-			if (!hasSel)
-			{
-				ImGui::BeginDisabled();
-			}
-			if (ImGui::Button("Clear", ImVec2(batchW, 20.0f)))
+			if (ImGui::SmallButton("Deselect"))
 			{
 				clearLinkSelection();
-				selectedIndices.clear();
-			}
-			if (!hasSel)
-			{
-				ImGui::EndDisabled();
-			}
-			if (!hasLinks)
-			{
-				ImGui::EndDisabled();
-			}
-
-			if (selectedIndices.empty())
-			{
-				ImGui::TextWrapped(
-					"No links selected. Pick Modify [4] and click any link (Shift+Click to multi-select), "
-					"or click a row below.");
 				return;
 			}
 
@@ -2764,15 +3620,8 @@ namespace WeirdEngine::Tools
 			ImGui::PopStyleColor();
 		}
 
-		void renderLinksSection()
+		void renderLinksTab()
 		{
-			m_uiHoveredLink = static_cast<Entity>(-1);
-
-			if (!ImGui::CollapsingHeader("Links", ImGuiTreeNodeFlags_DefaultOpen))
-			{
-				return;
-			}
-
 			size_t springCount = 0;
 			for (const DistanceLink& link : m_links)
 			{
@@ -2785,12 +3634,9 @@ namespace WeirdEngine::Tools
 			ImGui::TextDisabled("%zu total (%zu S, %zu D)", m_links.size(), springCount, distCount);
 			if (m_links.empty())
 			{
+				ImGui::Spacing();
+				ImGui::TextDisabled("No links yet. Use Spring [3] or Distance [4] to connect dots.");
 				return;
-			}
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Select Shown"))
-			{
-				selectLinksByFilter(m_linkFilter);
 			}
 
 			const float spacing = ImGui::GetStyle().ItemSpacing.x;
@@ -2809,7 +3655,7 @@ namespace WeirdEngine::Tools
 				{
 					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.48f, 0.58f, 1.0f));
 				}
-				if (ImGui::Button(filterLabels[i], ImVec2(thirdW, 20.0f)))
+				if (ImGui::Button(filterLabels[i], ImVec2(thirdW, 22.0f)))
 				{
 					m_linkFilter = filterModes[i];
 				}
@@ -2819,10 +3665,46 @@ namespace WeirdEngine::Tools
 				}
 			}
 
+			const float quarterW = (ImGui::GetContentRegionAvail().x - spacing * 3.0f) * 0.25f;
+			if (ImGui::Button("Sel Shown", ImVec2(quarterW, 20.0f)))
+			{
+				clearBallSelection();
+				clearShapeSelection();
+				selectLinksByFilter(m_linkFilter);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Springs", ImVec2(quarterW, 20.0f)))
+			{
+				clearBallSelection();
+				clearShapeSelection();
+				selectLinksByFilter(LinkFilterMode::Springs);
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Dist", ImVec2(quarterW, 20.0f)))
+			{
+				clearBallSelection();
+				clearShapeSelection();
+				selectLinksByFilter(LinkFilterMode::Distance);
+			}
+			ImGui::SameLine();
+			const bool hasSel = !m_selectedLinkConstraints.empty();
+			if (!hasSel)
+			{
+				ImGui::BeginDisabled();
+			}
+			if (ImGui::Button("Clear", ImVec2(quarterW, 20.0f)))
+			{
+				clearLinkSelection();
+			}
+			if (!hasSel)
+			{
+				ImGui::EndDisabled();
+			}
+
 			int removeIndex = -1;
 			int clickedIndex = -1;
 
-			ImGui::BeginChild("##LinksList", ImVec2(0.0f, 175.0f), true);
+			ImGui::BeginChild("##LinksList", ImVec2(0.0f, 180.0f), true);
 			for (int i = 0; i < static_cast<int>(m_links.size()); ++i)
 			{
 				const DistanceLink& link = m_links[static_cast<size_t>(i)];
@@ -2909,6 +3791,13 @@ namespace WeirdEngine::Tools
 				removeLinkAt(static_cast<size_t>(removeIndex));
 				m_tempRegistry->freeRemovedComponents();
 			}
+
+			if (!m_selectedLinkConstraints.empty())
+			{
+				ImGui::Spacing();
+				ImGui::Separator();
+				renderSelectedLinkInspector();
+			}
 		}
 
 		void renderWebFileSection()
@@ -2941,7 +3830,7 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			ImGui::Text("Balls: %zu   Links: %zu", m_balls.size(), m_links.size());
+			ImGui::Text("Balls: %zu   Links: %zu   Shapes: %zu", m_balls.size(), m_links.size(), m_shapes.size());
 			ImGui::Text("Gravity: %s", m_gravityEnabled ? "on" : "off");
 			ImGui::Text("Grid: %s", gridModeName());
 			ImGui::TextDisabled("File: %s", m_currentFilePath.empty() ? "(unsaved)" : m_currentFilePath.c_str());
@@ -2975,8 +3864,10 @@ namespace WeirdEngine::Tools
 
 			const float halfW = static_cast<float>(winW) * 0.5f;
 			const float halfH = static_cast<float>(winH) * 0.5f;
-			const float viewCenterX = (static_cast<float>(winW) - PANEL_WIDTH) * 0.5f;
-			const float viewCenterY = m_menuBarHeight + (static_cast<float>(winH) - m_menuBarHeight) * 0.5f;
+			const float viewCenterX = viewportWidth() * 0.5f;
+			const float viewTop = viewportTop();
+			const float viewBottom = viewportBottom();
+			const float viewCenterY = viewTop + (viewBottom - viewTop) * 0.5f;
 			const float bottomUpCenterY = static_cast<float>(winH) - viewCenterY;
 			const float scale = camTransform.position.z / halfH;
 
@@ -3032,11 +3923,10 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			const int winW = Display::width > 0 ? Display::width : 1280;
 			const int winH = Display::height > 0 ? Display::height : 800;
 			const float halfH = static_cast<float>(winH) * 0.5f;
-			const float viewW = (std::max)(120.0f, static_cast<float>(winW) - PANEL_WIDTH);
-			const float viewH = (std::max)(120.0f, static_cast<float>(winH) - m_menuBarHeight);
+			const float viewW = (std::max)(120.0f, viewportWidth());
+			const float viewH = (std::max)(120.0f, viewportBottom() - viewportTop());
 
 			const float spanX = (maxPos.x - minPos.x) + 4.0f;
 			const float spanY = (maxPos.y - minPos.y) + 4.0f;
@@ -3121,6 +4011,10 @@ namespace WeirdEngine::Tools
 				rotated[i] = center + vec2(rel.x * cosA - rel.y * sinA, rel.x * sinA + rel.y * cosA);
 			}
 			writeBallPositionsToECS(rotated);
+			if (m_tempRegistry)
+			{
+				ShapeBindingSystem::update(*m_tempRegistry);
+			}
 		}
 
 		void rotateClusterByDegrees(float angleDeg)
@@ -3137,7 +4031,6 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			invalidatePlaySnapshotIfSimulating();
 			pushUndoState();
 			if (m_isRelaxing)
 			{
@@ -3296,7 +4189,6 @@ namespace WeirdEngine::Tools
 			{
 				pushUndoState();
 			}
-			invalidatePlaySnapshotIfSimulating();
 			if (m_isRelaxing)
 			{
 				m_isRelaxing = false;
@@ -3326,7 +4218,6 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			invalidatePlaySnapshotIfSimulating();
 			pushUndoState();
 
 			if (m_isRelaxing)
@@ -3838,6 +4729,10 @@ namespace WeirdEngine::Tools
 					m_tempRegistry->setComponentDirty(rb);
 				}
 			}
+			if (m_tempRegistry)
+			{
+				ShapeBindingSystem::update(*m_tempRegistry);
+			}
 
 			// 7. Convergence check
 			m_relaxationMaxDrift = maxDrift;
@@ -3908,6 +4803,10 @@ namespace WeirdEngine::Tools
 				rb.velocity = vec2(0.0f);
 				m_tempRegistry->setComponentDirty(rb);
 			}
+			if (m_tempRegistry)
+			{
+				ShapeBindingSystem::update(*m_tempRegistry);
+			}
 		}
 
 		ClusterSnapshotState captureClusterState() const
@@ -3915,7 +4814,9 @@ namespace WeirdEngine::Tools
 			ClusterSnapshotState s;
 			s.balls = m_balls;
 			s.links = m_links;
-			s.tagSelectedEntity = m_tagSelectedEntity;
+			s.shapes = m_shapes;
+			s.selectedBalls = m_selectedBalls;
+			s.selectedShape = m_selectedShape;
 			if (m_tempSvc)
 			{
 				for (const auto& ball : m_balls)
@@ -3930,6 +4831,18 @@ namespace WeirdEngine::Tools
 						s.tags[ball.entity] = tags;
 					}
 				}
+				for (Entity shapeEnt : m_shapes)
+				{
+					if (m_tempSvc->names().hasName(shapeEnt))
+					{
+						s.names[shapeEnt] = m_tempSvc->names().getEntityName(shapeEnt);
+					}
+					const auto& tags = m_tempSvc->tags().getTags(shapeEnt);
+					if (!tags.empty())
+					{
+						s.tags[shapeEnt] = tags;
+					}
+				}
 			}
 			return s;
 		}
@@ -3938,7 +4851,10 @@ namespace WeirdEngine::Tools
 		{
 			m_balls = s.balls;
 			m_links = s.links;
-			m_tagSelectedEntity = s.tagSelectedEntity;
+			m_shapes = s.shapes;
+			m_selectedBalls = s.selectedBalls;
+			m_selectedShape = s.selectedShape;
+			m_bindingPick = {};
 			if (m_tempSvc)
 			{
 				for (const auto& [entity, name] : s.names)
@@ -3955,22 +4871,32 @@ namespace WeirdEngine::Tools
 				}
 			}
 
-			m_draggedBall = static_cast<Entity>(-1);
-			m_draggedSimulationId = INVALID_SIMULATION_ID;
+			if (m_tempRegistry)
+			{
+				ShapeBindingSystem::update(*m_tempRegistry);
+			}
+			m_tempSvc->render().forceShaderRefresh2D();
+
+			m_leftAction = LeftAction::None;
+			m_draggedBalls.clear();
+			m_draggedShape = INVALID_ENTITY;
+			m_draggingBoundShapeHint = false;
+			m_boxSelectBaseBalls.clear();
 			m_constraintStartBall = static_cast<Entity>(-1);
 			m_draggedLinkConstraint = static_cast<Entity>(-1);
 			m_modifyPressPending = false;
 			m_modifyDragActive = false;
 			m_modifyPressedLink = static_cast<Entity>(-1);
-			pruneLinkSelection();
-		}
-
-		void invalidatePlaySnapshotIfSimulating()
-		{
-			if (m_isSimulating)
-			{
-				m_hasPlaySnapshot = false;
-			}
+			m_hasPendingBallDragUndo = false;
+			m_resizedLinksDuringBallDrag = false;
+			m_hasPendingShapeDragUndo = false;
+			m_hasPendingLinkDragUndo = false;
+			m_hasUiDragUndo = false;
+			m_paintChangedAny = false;
+			m_openViewportContextMenu = false;
+			m_hasPendingCustomShapePos = false;
+			resetRotateDragState();
+			pruneSelections();
 		}
 
 		void toggleSimulation()
@@ -3994,6 +4920,39 @@ namespace WeirdEngine::Tools
 
 			if (m_isSimulating)
 			{
+				if (m_leftAction == LeftAction::DragBalls)
+				{
+					for (const auto& entry : m_draggedBalls)
+					{
+						if (m_tempRegistry != nullptr && m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
+						{
+							auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
+							rb.isFixed = entry.keepFixed;
+							m_tempRegistry->setComponentDirty(rb);
+						}
+					}
+					m_draggedBalls.clear();
+				}
+				m_leftAction = LeftAction::None;
+				m_draggedShape = INVALID_ENTITY;
+				m_draggingBoundShapeHint = false;
+				m_boxSelectBaseBalls.clear();
+				m_constraintStartBall = static_cast<Entity>(-1);
+				m_draggedLinkConstraint = static_cast<Entity>(-1);
+				m_modifyPressPending = false;
+				m_modifyDragActive = false;
+				m_modifyPressedLink = static_cast<Entity>(-1);
+				m_bindingPick = {};
+				m_openViewportContextMenu = false;
+				m_hasPendingCustomShapePos = false;
+				m_hasPendingBallDragUndo = false;
+				m_resizedLinksDuringBallDrag = false;
+				m_hasPendingShapeDragUndo = false;
+				m_hasPendingLinkDragUndo = false;
+				m_hasUiDragUndo = false;
+				m_paintChangedAny = false;
+				resetRotateDragState();
+
 				if (m_isRelaxing)
 				{
 					m_isRelaxing = false;
@@ -4002,8 +4961,7 @@ namespace WeirdEngine::Tools
 
 				// Take temporary snapshot before physics simulation
 				m_playSnapshot = captureClusterState();
-				m_tempSvc->serialization().saveSnapshot("temp_cluster_editor.weirdsnap");
-				m_hasPlaySnapshot = true;
+				m_hasPlaySnapshot = m_tempSvc->serialization().saveSnapshot("temp_cluster_editor.weirdsnap");
 
 				m_tempSvc->physics().setGravity(m_gravityEnabled ? m_playGravity : 0.0f);
 				m_tempSvc->physics().setDamping(m_playDamping);
@@ -4011,10 +4969,14 @@ namespace WeirdEngine::Tools
 			}
 			else
 			{
-				m_tempSvc->physics().setGravity(0.0f);
-				m_tempSvc->physics().setDamping(1.0f);
+				vec3 savedCameraPos = m_cameraPosition;
+				const Entity camEnt = m_tempSvc->render().getCameraEntity();
+				if (m_tempRegistry != nullptr && m_tempRegistry->hasComponent<Transform>(camEnt))
+				{
+					savedCameraPos = m_tempRegistry->getComponent<Transform>(camEnt).position;
+				}
 
-				// Revert to snapshot on pause when no structural edits invalidated it
+				// Always revert to the pre-play snapshot on pause
 				if (m_hasPlaySnapshot)
 				{
 					if (m_tempSvc->serialization().loadSnapshot("temp_cluster_editor.weirdsnap"))
@@ -4022,11 +4984,18 @@ namespace WeirdEngine::Tools
 						applyClusterState(m_playSnapshot);
 						Logger::log("[ClusterEditor] Simulation paused (design mode, reverted to snapshot).");
 					}
+					if (m_tempRegistry != nullptr && m_tempRegistry->hasComponent<Transform>(camEnt))
+					{
+						auto& camTransform = m_tempRegistry->getComponent<Transform>(camEnt);
+						camTransform.position = savedCameraPos;
+						m_tempRegistry->setComponentDirty(camTransform);
+						m_cameraPosition = savedCameraPos;
+					}
+					m_hasPlaySnapshot = false;
 				}
-				else
-				{
-					Logger::log("[ClusterEditor] Simulation paused (edits during play kept).");
-				}
+
+				m_tempSvc->physics().setGravity(0.0f);
+				m_tempSvc->physics().setDamping(1.0f);
 			}
 		}
 
@@ -4047,6 +5016,10 @@ namespace WeirdEngine::Tools
 			{
 				return;
 			}
+			if (m_isSimulating)
+			{
+				setSimulation(false);
+			}
 			pushUndoState();
 			if (m_tempSvc->serialization().loadSnapshot("dev.weirdsnap"))
 			{
@@ -4056,12 +5029,12 @@ namespace WeirdEngine::Tools
 
 		bool canUndo() const
 		{
-			return m_undoHistory.canUndo();
+			return !m_isSimulating && m_undoHistory.canUndo();
 		}
 
 		bool canRedo() const
 		{
-			return m_undoHistory.canRedo();
+			return !m_isSimulating && m_undoHistory.canRedo();
 		}
 
 		void clearUndoHistory()
@@ -4082,68 +5055,31 @@ namespace WeirdEngine::Tools
 				return state;
 			}
 
-			std::unordered_map<Entity, size_t> entityToIndex;
-			entityToIndex.reserve(m_balls.size());
+			state.sceneJson = SceneSerializer::serializeToJson(*const_cast<ClusterEditor*>(this), m_currentFilePath);
+			state.sceneJson.erase("camera");
+			state.sceneJson.erase("materials2D");
 
 			for (size_t i = 0; i < m_balls.size(); ++i)
 			{
-				const Entity e = m_balls[i].entity;
-				if (e == m_tagSelectedEntity)
+				if (isBallSelected(m_balls[i].entity))
 				{
-					state.selectedBallIndex = static_cast<int>(state.balls.size());
+					state.selectedBallIndices.push_back(i);
 				}
-
-				UndoBallState bs;
-				if (m_tempRegistry->getComponentArray<Transform>()->hasData(e))
-				{
-					const auto& t = m_tempRegistry->getComponent<Transform>(e);
-					bs.position = vec2(t.position.x, t.position.y);
-				}
-				if (m_tempRegistry->hasComponent<Dot>(e))
-				{
-					bs.materialId = m_tempRegistry->getComponent<Dot>(e).materialId;
-				}
-				if (m_tempRegistry->hasComponent<RigidBody2D>(e))
-				{
-					bs.isFixed = m_tempRegistry->getComponent<RigidBody2D>(e).isFixed;
-				}
-				if (m_tempSvc != nullptr)
-				{
-					if (m_tempSvc->names().hasName(e))
-					{
-						bs.name = m_tempSvc->names().getEntityName(e);
-					}
-					bs.tags = m_tempSvc->tags().getTags(e);
-				}
-
-				entityToIndex[e] = state.balls.size();
-				state.balls.push_back(std::move(bs));
 			}
-
-			state.links.reserve(m_links.size());
-			for (const DistanceLink& link : m_links)
+			for (size_t i = 0; i < m_shapes.size(); ++i)
 			{
-				auto itA = entityToIndex.find(link.a);
-				auto itB = entityToIndex.find(link.b);
-				if (itA == entityToIndex.end() || itB == entityToIndex.end())
+				if (m_shapes[i] == m_selectedShape)
 				{
-					continue;
+					state.selectedShapeIndex = static_cast<int>(i);
+					break;
 				}
-
-				UndoLinkState ls;
-				ls.indexA = itA->second;
-				ls.indexB = itB->second;
-				ls.type = link.type;
-				ls.restDistance = link.restDistance;
-				if (link.type == LinkType::Spring && m_tempRegistry->hasComponent<Spring>(link.constraintEntity))
+			}
+			for (size_t i = 0; i < m_links.size(); ++i)
+			{
+				if (isLinkSelected(m_links[i].constraintEntity))
 				{
-					ls.stiffness = m_tempRegistry->getComponent<Spring>(link.constraintEntity).stiffness;
+					state.selectedLinkIndices.push_back(i);
 				}
-				if (isLinkSelected(link.constraintEntity))
-				{
-					state.selectedLinkIndices.push_back(state.links.size());
-				}
-				state.links.push_back(ls);
 			}
 
 			return state;
@@ -4151,12 +5087,16 @@ namespace WeirdEngine::Tools
 
 		void commitUndoState(const ClusterUndoState& snapshot)
 		{
+			if (m_isSimulating)
+			{
+				return;
+			}
 			m_undoHistory.push(snapshot);
 		}
 
 		void pushUndoState()
 		{
-			if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
+			if (m_isSimulating || m_tempRegistry == nullptr || m_tempSvc == nullptr)
 			{
 				return;
 			}
@@ -4165,7 +5105,7 @@ namespace WeirdEngine::Tools
 
 		void undo()
 		{
-			if (!canUndo() || m_tempRegistry == nullptr || m_tempSvc == nullptr)
+			if (m_isSimulating || !canUndo() || m_tempRegistry == nullptr || m_tempSvc == nullptr)
 			{
 				return;
 			}
@@ -4179,7 +5119,7 @@ namespace WeirdEngine::Tools
 
 		void redo()
 		{
-			if (!canRedo() || m_tempRegistry == nullptr || m_tempSvc == nullptr)
+			if (m_isSimulating || !canRedo() || m_tempRegistry == nullptr || m_tempSvc == nullptr)
 			{
 				return;
 			}
@@ -4243,6 +5183,133 @@ namespace WeirdEngine::Tools
 			return constraintEnt;
 		}
 
+		void syncResourceBasePath(const std::string& hintFilePath = "")
+		{
+			if (m_tempSvc == nullptr)
+			{
+				return;
+			}
+			std::string projectRoot = ToolsSession::getInstance().getActiveProjectRoot();
+			if (projectRoot.empty() && !hintFilePath.empty())
+			{
+				projectRoot = ToolsSession::detectProjectRootFromAssetPath(hintFilePath);
+			}
+			if (!projectRoot.empty())
+			{
+				std::filesystem::path assetsDir = std::filesystem::path(projectRoot) / "assets";
+				std::error_code ec;
+				if (std::filesystem::exists(assetsDir, ec) && std::filesystem::is_directory(assetsDir, ec))
+				{
+					m_tempSvc->resources().setAssetsBasePath(assetsDir.generic_string() + "/");
+				}
+			}
+		}
+
+		void rebuildShapesOrder()
+		{
+			if (m_tempRegistry == nullptr)
+			{
+				return;
+			}
+			std::stable_sort(m_shapes.begin(), m_shapes.end(),
+							 [&](Entity a, Entity b)
+							 {
+								 const bool ha =
+									 m_tempRegistry->isEntityAlive(a) && m_tempRegistry->hasComponent<Shape>(a);
+								 const bool hb =
+									 m_tempRegistry->isEntityAlive(b) && m_tempRegistry->hasComponent<Shape>(b);
+								 if (ha != hb)
+									 return ha;
+								 if (!ha)
+									 return a < b;
+								 const auto& sa = m_tempRegistry->getComponent<Shape>(a);
+								 const auto& sb = m_tempRegistry->getComponent<Shape>(b);
+								 if (sa.layer != sb.layer)
+									 return sa.layer < sb.layer;
+								 return sa.order < sb.order;
+							 });
+		}
+
+		void rebuildTrackedEntitiesFromRegistry()
+		{
+			m_balls.clear();
+			m_links.clear();
+			m_shapes.clear();
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
+			{
+				return;
+			}
+			const Entity camEntity = m_tempSvc->render().getCameraEntity();
+			auto isEditorInternal = [&](Entity e) {
+				return e == camEntity || !m_tempRegistry->isEntityAlive(e) ||
+					   m_tempSvc->serialization().isBlacklisted(e);
+			};
+
+			auto dotArray = m_tempRegistry->getComponentArray<Dot>();
+			auto rbArray = m_tempRegistry->getComponentArray<RigidBody2D>();
+			if (dotArray && rbArray)
+			{
+				for (size_t i = 0; i < rbArray->getSize(); ++i)
+				{
+					Entity e = rbArray->getEntityAtIdx(i);
+					if (isEditorInternal(e) || !dotArray->hasData(e))
+						continue;
+					m_balls.push_back({e, rbArray->getDataAtIdx(i).simulationId});
+				}
+			}
+
+			auto springArray = m_tempRegistry->getComponentArray<Spring>();
+			if (springArray)
+			{
+				for (size_t i = 0; i < springArray->getSize(); ++i)
+				{
+					Entity spEnt = springArray->getEntityAtIdx(i);
+					if (isEditorInternal(spEnt))
+						continue;
+					const auto& sp = springArray->getDataAtIdx(i);
+					if (!hasTransform(sp.entityA) || !hasTransform(sp.entityB))
+						continue;
+					if (!m_tempRegistry->hasComponent<RigidBody2D>(sp.entityA) ||
+						!m_tempRegistry->hasComponent<RigidBody2D>(sp.entityB))
+						continue;
+					m_links.push_back({sp.entityA, sp.entityB, getSimulationId(sp.entityA), getSimulationId(sp.entityB),
+									   sp.restDistance, LinkType::Spring, spEnt});
+				}
+			}
+
+			auto distArray = m_tempRegistry->getComponentArray<DistanceConstraint>();
+			if (distArray)
+			{
+				for (size_t i = 0; i < distArray->getSize(); ++i)
+				{
+					Entity dcEnt = distArray->getEntityAtIdx(i);
+					if (isEditorInternal(dcEnt))
+						continue;
+					const auto& dc = distArray->getDataAtIdx(i);
+					if (!hasTransform(dc.entityA) || !hasTransform(dc.entityB))
+						continue;
+					if (!m_tempRegistry->hasComponent<RigidBody2D>(dc.entityA) ||
+						!m_tempRegistry->hasComponent<RigidBody2D>(dc.entityB))
+						continue;
+					m_links.push_back({dc.entityA, dc.entityB, getSimulationId(dc.entityA), getSimulationId(dc.entityB),
+									   dc.distance, LinkType::Distance, dcEnt});
+				}
+			}
+
+			auto shapeArray = m_tempRegistry->getComponentArray<Shape>();
+			if (shapeArray)
+			{
+				for (size_t i = 0; i < shapeArray->getSize(); ++i)
+				{
+					Entity e = shapeArray->getEntityAtIdx(i);
+					if (isEditorInternal(e))
+						continue;
+					m_shapes.push_back(e);
+				}
+				rebuildShapesOrder();
+			}
+		}
+
 		void destroyClusterEntities()
 		{
 			for (DistanceLink& link : m_links)
@@ -4252,14 +5319,32 @@ namespace WeirdEngine::Tools
 			m_links.clear();
 			m_tempRegistry->freeRemovedComponents();
 
+			for (Entity shapeEnt : m_shapes)
+			{
+				if (m_tempSvc)
+				{
+					m_tempSvc->names().removeName(shapeEnt);
+					m_tempSvc->tags().removeAllTags(shapeEnt);
+				}
+				m_tempRegistry->destroyEntity(shapeEnt);
+			}
+			m_shapes.clear();
+			m_selectedShape = INVALID_ENTITY;
+			m_shapeNameEntity = INVALID_ENTITY;
+			m_bindingPick = {};
+
 			for (const BallInfo& ball : m_balls)
 			{
-				m_tempSvc->names().removeName(ball.entity);
-				m_tempSvc->tags().removeAllTags(ball.entity);
+				if (m_tempSvc)
+				{
+					m_tempSvc->names().removeName(ball.entity);
+					m_tempSvc->tags().removeAllTags(ball.entity);
+				}
 				m_tempRegistry->destroyEntity(ball.entity);
 			}
 			m_balls.clear();
 			m_tempRegistry->freeRemovedComponents();
+			m_tempSvc->render().forceShaderRefresh2D();
 		}
 
 		void applyUndoState(const ClusterUndoState& state)
@@ -4269,97 +5354,67 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			invalidatePlaySnapshotIfSimulating();
-
 			m_isRelaxing = false;
 			m_relaxationStable = false;
 			m_relaxationVelocities.clear();
 
-			m_dragMode = DragMode::None;
-			m_draggedBall = static_cast<Entity>(-1);
-			m_draggedSimulationId = INVALID_SIMULATION_ID;
-			m_keepFixedAfterDrag = false;
+			m_leftAction = LeftAction::None;
+			m_draggedBalls.clear();
+			m_draggedShape = INVALID_ENTITY;
+			m_draggingBoundShapeHint = false;
+			m_boxSelectBaseBalls.clear();
 			m_constraintStartBall = static_cast<Entity>(-1);
 			m_draggedLinkConstraint = static_cast<Entity>(-1);
 			m_uiHoveredLink = static_cast<Entity>(-1);
+			m_uiHoveredShape = INVALID_ENTITY;
 			m_modifyPressPending = false;
 			m_modifyDragActive = false;
 			m_modifyPressedLink = static_cast<Entity>(-1);
 			m_hasPendingBallDragUndo = false;
 			m_resizedLinksDuringBallDrag = false;
+			m_hasPendingShapeDragUndo = false;
 			m_hasPendingLinkDragUndo = false;
 			m_hasUiDragUndo = false;
+			m_paintChangedAny = false;
+			m_bindingPick = {};
 			resetRotateDragState();
-			clearTagSelection();
-			clearLinkSelection();
+			clearAllSelection();
 
 			destroyClusterEntities();
 
-			std::vector<Entity> createdBalls;
-			createdBalls.reserve(state.balls.size());
-
-			for (const UndoBallState& bs : state.balls)
+			if (!state.sceneJson.is_null() && state.sceneJson.is_object())
 			{
-				Entity e = createBallEntity(bs.position, bs.materialId, bs.isFixed);
-				createdBalls.push_back(e);
-				if (e == INVALID_ENTITY)
-				{
-					continue;
-				}
+				std::vector<Entity> loadedEntities;
+				SceneSerializer::loadFromJson(*this, state.sceneJson, m_currentFilePath, nullptr, false,
+											  &loadedEntities);
+			}
 
-				if (!bs.name.empty())
+			rebuildTrackedEntitiesFromRegistry();
+			ShapeBindingSystem::update(*m_tempRegistry);
+			m_tempSvc->render().forceShaderRefresh2D();
+
+			for (size_t idx : state.selectedLinkIndices)
+			{
+				if (idx < m_links.size())
 				{
-					m_tempSvc->names().setName(e, bs.name);
-				}
-				for (const std::string& tag : bs.tags)
-				{
-					m_tempSvc->tags().addTag(e, tag);
+					m_selectedLinkConstraints.push_back(m_links[idx].constraintEntity);
 				}
 			}
 
-			std::unordered_set<size_t> selectedLinkSet(state.selectedLinkIndices.begin(),
-													   state.selectedLinkIndices.end());
-			for (size_t i = 0; i < state.links.size(); ++i)
+			for (size_t idx : state.selectedBallIndices)
 			{
-				const UndoLinkState& ls = state.links[i];
-				if (ls.indexA >= createdBalls.size() || ls.indexB >= createdBalls.size())
+				if (idx < m_balls.size())
 				{
-					continue;
-				}
-				const Entity a = createdBalls[ls.indexA];
-				const Entity b = createdBalls[ls.indexB];
-				if (!isValidEntityId(a) || !isValidEntityId(b) || a == b)
-				{
-					continue;
-				}
-
-				Entity constraintEnt = createConstraintComponentEntity(a, b, ls.type, ls.restDistance, ls.stiffness);
-				if (constraintEnt == INVALID_ENTITY)
-				{
-					continue;
-				}
-
-				const SimulationID idA = getSimulationId(a);
-				const SimulationID idB = getSimulationId(b);
-				m_links.push_back({a, b, idA, idB, ls.restDistance, ls.type, constraintEnt});
-				if (selectedLinkSet.count(i) > 0)
-				{
-					m_selectedLinkConstraints.push_back(constraintEnt);
+					m_selectedBalls.push_back(m_balls[idx].entity);
 				}
 			}
+			m_tagBufferEntity = static_cast<Entity>(-1);
 
-			if (m_toolMode == ToolMode::TagEditor && state.selectedBallIndex >= 0 &&
-				static_cast<size_t>(state.selectedBallIndex) < createdBalls.size())
+			if (state.selectedShapeIndex >= 0 && static_cast<size_t>(state.selectedShapeIndex) < m_shapes.size())
 			{
-				const Entity restoredSel = createdBalls[static_cast<size_t>(state.selectedBallIndex)];
-				if (isValidEntityId(restoredSel))
-				{
-					m_tagSelectedEntity = restoredSel;
-					m_tagBufferEntity = static_cast<Entity>(-1);
-				}
+				m_selectedShape = m_shapes[static_cast<size_t>(state.selectedShapeIndex)];
+				m_shapeNameEntity = INVALID_ENTITY;
 			}
-
-			updateTagEditor();
 		}
 
 		void applyGravitySettings()
@@ -4416,23 +5471,34 @@ namespace WeirdEngine::Tools
 			return true;
 		}
 
-		void resizeLinksForBall(Entity ball)
+		void resizeLinksForBall(Entity ball, const std::unordered_set<Entity>* ignoreOtherSet = nullptr)
 		{
 			bool anyResized = false;
 			for (DistanceLink& link : m_links)
 			{
 				if (link.a == ball || link.b == ball)
 				{
+					const Entity other = (link.a == ball) ? link.b : link.a;
+					if (ignoreOtherSet != nullptr && ignoreOtherSet->count(other) > 0)
+					{
+						continue;
+					}
 					anyResized |= resizeLinkToCurrentDistance(link);
 				}
 			}
 			if (anyResized)
 			{
 				m_syncedLinkDist = -1.0f;
-				invalidatePlaySnapshotIfSimulating();
-				if (ball == m_draggedBall && m_dragMode == DragMode::Ball)
+				if (m_leftAction == LeftAction::DragBalls)
 				{
-					m_resizedLinksDuringBallDrag = true;
+					for (const auto& entry : m_draggedBalls)
+					{
+						if (entry.entity == ball)
+						{
+							m_resizedLinksDuringBallDrag = true;
+							break;
+						}
+					}
 				}
 			}
 		}
@@ -4443,8 +5509,6 @@ namespace WeirdEngine::Tools
 			{
 				return;
 			}
-
-			invalidatePlaySnapshotIfSimulating();
 
 			DistanceLink& link = m_links[index];
 			if (m_draggedLinkConstraint == link.constraintEntity)
@@ -4478,8 +5542,6 @@ namespace WeirdEngine::Tools
 			{
 				return;
 			}
-
-			invalidatePlaySnapshotIfSimulating();
 
 			// 1. Remove all links in m_links connected to this ball
 			for (size_t i = 0; i < m_links.size();)
@@ -4526,6 +5588,13 @@ namespace WeirdEngine::Tools
 			// Process constraint removals in ECS and physics simulation while the ball still exists
 			m_tempRegistry->freeRemovedComponents();
 
+			// Clear any shape parameter bindings pointing at this ball so recycled entity IDs cannot hijack them
+			ShapeBindingSystem::clearReferencesToEntity(*m_tempRegistry, e);
+			if (m_bindingPick.presetEntityA == e)
+			{
+				m_bindingPick.presetEntityA = INVALID_ENTITY;
+			}
+
 			// 3. Remove name and tags
 			if (m_tempSvc)
 			{
@@ -4539,22 +5608,24 @@ namespace WeirdEngine::Tools
 				m_balls.end());
 
 			// 5. Clean up state references
-			if (m_draggedBall == e)
+			m_draggedBalls.erase(std::remove_if(m_draggedBalls.begin(), m_draggedBalls.end(),
+												[e](const DraggedBallEntry& d) { return d.entity == e; }),
+								 m_draggedBalls.end());
+			if (m_leftAction == LeftAction::DragBalls && m_draggedBalls.empty())
 			{
-				m_draggedBall = static_cast<Entity>(-1);
-				m_draggedSimulationId = INVALID_SIMULATION_ID;
-				m_keepFixedAfterDrag = false;
+				m_leftAction = LeftAction::None;
 				m_hasPendingBallDragUndo = false;
 				m_resizedLinksDuringBallDrag = false;
-				m_dragMode = DragMode::None;
 			}
 			if (m_constraintStartBall == e)
 			{
 				m_constraintStartBall = static_cast<Entity>(-1);
 			}
-			if (m_tagSelectedEntity == e)
+			m_selectedBalls.erase(std::remove(m_selectedBalls.begin(), m_selectedBalls.end(), e),
+								  m_selectedBalls.end());
+			if (m_tagBufferEntity == e)
 			{
-				clearTagSelection();
+				m_tagBufferEntity = static_cast<Entity>(-1);
 			}
 			m_relaxationVelocities.erase(e);
 
@@ -4582,24 +5653,28 @@ namespace WeirdEngine::Tools
 
 			destroyClusterEntities();
 
-			m_draggedBall = static_cast<Entity>(-1);
-			m_draggedSimulationId = INVALID_SIMULATION_ID;
+			m_leftAction = LeftAction::None;
+			m_draggedBalls.clear();
+			m_draggedShape = INVALID_ENTITY;
+			m_draggingBoundShapeHint = false;
+			m_boxSelectBaseBalls.clear();
 			m_draggedLinkConstraint = static_cast<Entity>(-1);
 			m_constraintStartBall = static_cast<Entity>(-1);
 			m_uiHoveredLink = static_cast<Entity>(-1);
+			m_uiHoveredShape = INVALID_ENTITY;
 			m_modifyPressPending = false;
 			m_modifyDragActive = false;
 			m_modifyPressedLink = static_cast<Entity>(-1);
 			m_hasPendingBallDragUndo = false;
 			m_resizedLinksDuringBallDrag = false;
+			m_hasPendingShapeDragUndo = false;
 			m_hasPendingLinkDragUndo = false;
 			m_hasUiDragUndo = false;
+			m_paintChangedAny = false;
 			resetRotateDragState();
-			m_keepFixedAfterDrag = false;
-			m_dragMode = DragMode::None;
 			m_rightWasDown = false;
-			clearTagSelection();
-			clearLinkSelection();
+			m_rightDidDrag = false;
+			clearAllSelection();
 			m_currentFilePath.clear();
 			std::snprintf(m_fileNameBuf, sizeof(m_fileNameBuf), "cluster");
 			m_isRelaxing = false;
@@ -4798,15 +5873,27 @@ namespace WeirdEngine::Tools
 #endif
 		}
 
+		void openCustomShapeDialog()
+		{
+#ifndef __EMSCRIPTEN__
+			static SDL_DialogFileFilter filters[1] = {{ "Weird Shape (*.weirdshape)", "weirdshape" }};
+			std::string defaultLoc = getDefaultDialogDirectory();
+			SDL_ShowOpenFileDialog(onOpenCustomShapeCallback, this, nullptr, filters, 1,
+								   defaultLoc.empty() ? nullptr : defaultLoc.c_str(), false);
+#endif
+		}
+
 		void pollFileActions()
 		{
 			std::string loadPath;
 			std::string savePath;
+			std::string customShapePath;
 			bool saveCancelled = false;
 			{
 				std::lock_guard<std::mutex> lock(m_fileMutex);
 				loadPath = std::exchange(m_pendingLoadPath, {});
 				savePath = std::exchange(m_pendingSavePath, {});
+				customShapePath = std::exchange(m_pendingCustomShapePath, {});
 				saveCancelled = std::exchange(m_pendingSaveCancelled, false);
 			}
 
@@ -4814,6 +5901,18 @@ namespace WeirdEngine::Tools
 			{
 				loadCluster(loadPath, true);
 				m_currentFilePath = loadPath;
+			}
+
+			if (!customShapePath.empty())
+			{
+				const Entity created =
+					addCustomShape(customShapePath, m_hasPendingCustomShapePos ? &m_pendingCustomShapePos : nullptr);
+				m_hasPendingCustomShapePos = false;
+				if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector &&
+					m_activeSideTab != SideTab::Shapes)
+				{
+					requestSideTab(SideTab::Inspector);
+				}
 			}
 
 			if (!savePath.empty())
@@ -4828,6 +5927,24 @@ namespace WeirdEngine::Tools
 		}
 
 #ifndef __EMSCRIPTEN__
+		static void SDLCALL onOpenCustomShapeCallback(void* userdata, const char* const* filelist, int filter)
+		{
+			(void)filter;
+			auto* editor = static_cast<ClusterEditor*>(userdata);
+			if (!filelist || !*filelist)
+			{
+				return;
+			}
+
+			std::lock_guard<std::mutex> liveLock(s_liveClusterMutex);
+			if (!isLiveEditor(editor))
+			{
+				return;
+			}
+			std::lock_guard<std::mutex> lock(editor->m_fileMutex);
+			editor->m_pendingCustomShapePath = *filelist;
+		}
+
 		static void SDLCALL onOpenFileCallback(void* userdata, const char* const* filelist, int filter)
 		{
 			(void)filter;
@@ -4935,18 +6052,17 @@ namespace WeirdEngine::Tools
 			}
 		}
 
-		void spawnBallAtMouse()
+		void spawnBallAt(vec2 worldPos)
 		{
 			pushUndoState();
-			invalidatePlaySnapshotIfSimulating();
 
-			auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
-			vec2 world = ECS::Camera::screenPositionToWorldPosition2D(
-				cam, vec2(m_tempSvc->input().getMouseX(), m_tempSvc->input().getMouseY()));
-
-			world = computeNonOverlappingPlacement(world, world, static_cast<Entity>(-1));
-
+			const vec2 world = computeNonOverlappingPlacement(worldPos, worldPos, static_cast<Entity>(-1));
 			createBallEntity(world, static_cast<unsigned int>(m_selectedMaterial), false);
+		}
+
+		void spawnBallAtMouse()
+		{
+			spawnBallAt(getMouseWorldPosition());
 		}
 
 		vec2 getMouseWorldPosition()
@@ -5246,26 +6362,69 @@ namespace WeirdEngine::Tools
 				return false;
 			}
 
-			const float winW = static_cast<float>((std::max)(1, Display::width));
 			const float winH = static_cast<float>((std::max)(1, Display::height));
 			const float mx = m_tempSvc->input().getMouseX();
 			const float myTopLeft = winH - m_tempSvc->input().getMouseY();
-			return mx >= 0.0f && mx < (winW - PANEL_WIDTH) && myTopLeft >= m_menuBarHeight && myTopLeft < winH;
+			return mx >= 0.0f && mx < viewportWidth() && myTopLeft >= viewportTop() && myTopLeft < viewportBottom();
 		}
 
-		void toggleFixHoveredOrSelectedBall()
+		void togglePinSelectedOrHovered()
 		{
-			Entity target = isMouseInViewport() ? pickBallAtMouse() : static_cast<Entity>(-1);
-			if (!isValidEntityId(target))
-			{
-				target = m_tagSelectedEntity;
-			}
-			if (!isValidEntityId(target) || m_tempRegistry == nullptr ||
-				!m_tempRegistry->hasComponent<RigidBody2D>(target))
+			if (m_tempRegistry == nullptr)
 			{
 				return;
 			}
 
+			if (m_leftAction == LeftAction::DragBalls && !m_draggedBalls.empty())
+			{
+				bool allPinned = true;
+				for (const auto& entry : m_draggedBalls)
+				{
+					if (!entry.keepFixed)
+					{
+						allPinned = false;
+						break;
+					}
+				}
+				const bool nextPin = !allPinned;
+				for (auto& entry : m_draggedBalls)
+				{
+					entry.keepFixed = nextPin;
+				}
+				return;
+			}
+
+			if (!m_selectedBalls.empty())
+			{
+				bool allPinned = true;
+				for (Entity e : m_selectedBalls)
+				{
+					if (m_tempRegistry->hasComponent<RigidBody2D>(e) &&
+						!m_tempRegistry->getComponent<RigidBody2D>(e).isFixed)
+					{
+						allPinned = false;
+						break;
+					}
+				}
+				const bool nextPin = !allPinned;
+				pushUndoState();
+				for (Entity e : m_selectedBalls)
+				{
+					if (m_tempRegistry->hasComponent<RigidBody2D>(e))
+					{
+						auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+						rb.isFixed = nextPin;
+						m_tempRegistry->setComponentDirty(rb);
+					}
+				}
+				return;
+			}
+
+			Entity target = isMouseInViewport() ? pickBallAtMouse() : static_cast<Entity>(-1);
+			if (!isValidEntityId(target) || !m_tempRegistry->hasComponent<RigidBody2D>(target))
+			{
+				return;
+			}
 			pushUndoState();
 			auto& rb = m_tempRegistry->getComponent<RigidBody2D>(target);
 			rb.isFixed = !rb.isFixed;
@@ -5332,249 +6491,552 @@ namespace WeirdEngine::Tools
 		void handleRightMouseInput()
 		{
 			const bool rightDown = m_tempSvc->input().getMouseButton(Input::RightClick);
+			const vec2 mousePx(m_tempSvc->input().getMouseX(), m_tempSvc->input().getMouseY());
 
 			if (rightDown && !m_rightWasDown)
 			{
 				if (isMouseInViewport())
 				{
-					m_constraintStartBall = static_cast<Entity>(-1);
-					startRightDrag();
 					m_rightWasDown = true;
+					m_rightDidDrag = false;
+					m_rightPressMousePx = mousePx;
+					m_rightPressWorldPos = getMouseWorldPosition();
 				}
 				return;
 			}
-			else if (rightDown && m_rightWasDown)
+
+			if (rightDown && m_rightWasDown)
 			{
-				updateRightDrag();
-			}
-			else if (!rightDown && m_rightWasDown)
-			{
-				endRightDrag();
-			}
-
-			m_rightWasDown = rightDown;
-		}
-
-		void startRightDrag()
-		{
-			const Entity hit = pickBallAtMouse();
-			const SimulationID simulationId =
-				(hit == static_cast<Entity>(-1)) ? INVALID_SIMULATION_ID : getSimulationId(hit);
-
-			if (hit == static_cast<Entity>(-1) || simulationId == INVALID_SIMULATION_ID)
-			{
-				// Nothing under the cursor: the right button always drags the view.
-				m_dragMode = DragMode::Camera;
-				return;
-			}
-
-			m_dragMode = DragMode::Ball;
-			m_draggedBall = hit;
-			m_draggedSimulationId = simulationId;
-			if (m_isRelaxing)
-			{
-				m_isRelaxing = false;
-				m_relaxationVelocities.clear();
-			}
-
-			auto& rb = m_tempRegistry->getComponent<RigidBody2D>(m_draggedBall);
-			auto& t = m_tempRegistry->getComponent<Transform>(m_draggedBall);
-			m_wasFixedBeforeDrag = rb.isFixed;
-			m_resizedLinksDuringBallDrag = false;
-			m_dragStartBallPos = vec2(t.position.x, t.position.y);
-			m_pendingBallDragUndo = captureUndoState();
-			m_hasPendingBallDragUndo = true;
-
-			m_keepFixedAfterDrag = rb.isFixed;
-			rb.isFixed = true;
-			m_tempRegistry->setComponentDirty(rb);
-
-			const vec2 startPos =
-				computeNonOverlappingPlacement(getMouseWorldPosition(), m_dragStartBallPos, m_draggedBall);
-
-			t.position = vec3(startPos.x, startPos.y, 0.0f);
-			m_tempRegistry->setComponentDirty(t);
-
-			if (gridEnabled() || isCtrlHeld())
-			{
-				resizeLinksForBall(m_draggedBall);
-			}
-		}
-
-		void updateRightDrag()
-		{
-			if (m_dragMode == DragMode::Camera)
-			{
-				panCamera(vec2(m_tempSvc->input().getMouseDeltaXRaw(), -m_tempSvc->input().getMouseDeltaYRaw()));
-				return;
-			}
-
-			if (m_dragMode != DragMode::Ball || m_draggedBall == static_cast<Entity>(-1) ||
-				m_draggedSimulationId == INVALID_SIMULATION_ID)
-				return;
-
-			if (m_tempSvc->input().getKeyDown(Input::F))
-			{
-				m_keepFixedAfterDrag = !m_keepFixedAfterDrag;
-			}
-
-			auto& t = m_tempRegistry->getComponent<Transform>(m_draggedBall);
-			const vec2 previousPosition(t.position.x, t.position.y);
-			const vec2 dragPos =
-				computeNonOverlappingPlacement(getMouseWorldPosition(), previousPosition, m_draggedBall);
-			t.position = vec3(dragPos.x, dragPos.y, 0.0f);
-			m_tempRegistry->setComponentDirty(t);
-
-			if (isCtrlHeld() || (gridEnabled() && glm::length2(dragPos - previousPosition) > 0.0f))
-			{
-				// Snapping or holding Ctrl updates attached constraints to match the moved ball.
-				resizeLinksForBall(m_draggedBall);
-			}
-		}
-
-		void endRightDrag()
-		{
-			if (m_dragMode == DragMode::Ball && m_draggedBall != static_cast<Entity>(-1) &&
-				m_draggedSimulationId != INVALID_SIMULATION_ID)
-			{
-				if (!m_keepFixedAfterDrag)
+				if (glm::length(mousePx - m_rightPressMousePx) > 3.5f)
 				{
-					auto& rb = m_tempRegistry->getComponent<RigidBody2D>(m_draggedBall);
-					rb.isFixed = false;
-					m_tempRegistry->setComponentDirty(rb);
+					m_rightDidDrag = true;
 				}
-
-				if (m_hasPendingBallDragUndo && hasTransform(m_draggedBall))
+				if (!m_middleWasDown)
 				{
-					const auto& t = m_tempRegistry->getComponent<Transform>(m_draggedBall);
-					const bool moved = glm::length2(vec2(t.position.x, t.position.y) - m_dragStartBallPos) > 1e-6f;
-					const bool pinChanged = (m_keepFixedAfterDrag != m_wasFixedBeforeDrag);
-					if (moved || pinChanged || m_resizedLinksDuringBallDrag)
+					panCamera(vec2(m_tempSvc->input().getMouseDeltaXRaw(), -m_tempSvc->input().getMouseDeltaYRaw()));
+				}
+				return;
+			}
+
+			if (!rightDown && m_rightWasDown)
+			{
+				if (!m_rightDidDrag)
+				{
+					if (m_bindingPick.active)
+					{
+						m_bindingPick = {};
+					}
+					else if (isValidEntityId(m_constraintStartBall))
+					{
+						m_constraintStartBall = static_cast<Entity>(-1);
+					}
+					else
+					{
+						m_contextMenuWorldPos = m_rightPressWorldPos;
+						m_openViewportContextMenu = true;
+					}
+				}
+				m_rightWasDown = false;
+				m_rightDidDrag = false;
+			}
+		}
+
+		void handleLeftMouseInput()
+		{
+			const bool freshClick = m_tempSvc->input().getMouseButtonDown(Input::LeftClick) &&
+									!m_tempSvc->input().isUIClick() && isMouseInViewport();
+			const bool leftHeld = m_tempSvc->input().getMouseButton(Input::LeftClick);
+			const bool leftReleased = m_tempSvc->input().getMouseButtonUp(Input::LeftClick);
+			const vec2 mouseWorld = getMouseWorldPosition();
+
+			if (freshClick && m_bindingPick.active)
+			{
+				handleBindingPickClick();
+				return;
+			}
+
+			if (m_toolMode == ToolMode::Add)
+			{
+				if (freshClick)
+				{
+					spawnBallAtMouse();
+				}
+				return;
+			}
+
+			if (m_toolMode == ToolMode::Spring || m_toolMode == ToolMode::Distance)
+			{
+				if (freshClick)
+				{
+					handleConstraintClick();
+				}
+				else if (leftReleased && isValidEntityId(m_constraintStartBall) && !m_tempSvc->input().isUIClick() &&
+						 isMouseInViewport())
+				{
+					const Entity hit = pickBallAtMouse();
+					if (isValidEntityId(hit) && hit != m_constraintStartBall)
+					{
+						const LinkType type =
+							(m_toolMode == ToolMode::Distance) ? LinkType::Distance : LinkType::Spring;
+						addConstraintLink(m_constraintStartBall, hit, type);
+						m_constraintStartBall = static_cast<Entity>(-1);
+					}
+				}
+				return;
+			}
+
+			if (m_toolMode == ToolMode::Paint)
+			{
+				if (freshClick)
+				{
+					m_leftAction = LeftAction::PaintStroke;
+					m_pendingPaintUndo = captureUndoState();
+					m_paintChangedAny = false;
+					paintBallAtMouseNoUndo();
+				}
+				else if (m_leftAction == LeftAction::PaintStroke && leftHeld)
+				{
+					if (isMouseInViewport())
+					{
+						paintBallAtMouseNoUndo();
+					}
+				}
+				else if (m_leftAction == LeftAction::PaintStroke && !leftHeld)
+				{
+					if (m_paintChangedAny)
+					{
+						commitUndoState(m_pendingPaintUndo);
+					}
+					m_paintChangedAny = false;
+					m_leftAction = LeftAction::None;
+				}
+				return;
+			}
+
+			// ToolMode::Select
+			if (freshClick)
+			{
+				Entity hitBall = INVALID_ENTITY;
+				int hitLinkIdx = -1;
+				Entity hitShape = INVALID_ENTITY;
+				pickViewportTarget(hitBall, hitLinkIdx, hitShape);
+
+				if (isValidEntityId(hitBall))
+				{
+					if (isShiftHeld())
+					{
+						toggleBallSelection(hitBall);
+					}
+					else
+					{
+						if (!isBallSelected(hitBall))
+						{
+							selectSingleBall(hitBall);
+						}
+						m_leftAction = LeftAction::DragBalls;
+						m_dragHasMoved = false;
+						m_resizedLinksDuringBallDrag = false;
+						m_dragStartMouseWorld = mouseWorld;
+						m_pendingBallDragUndo = captureUndoState();
+						m_hasPendingBallDragUndo = true;
+						m_draggedBalls.clear();
+						m_draggedBalls.reserve(m_selectedBalls.size());
+						for (Entity e : m_selectedBalls)
+						{
+							if (!hasTransform(e) || !m_tempRegistry->hasComponent<RigidBody2D>(e))
+							{
+								continue;
+							}
+							const auto& t = m_tempRegistry->getComponent<Transform>(e);
+							const auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+							m_draggedBalls.push_back({e, vec2(t.position.x, t.position.y), rb.isFixed, rb.isFixed});
+						}
+						if (m_draggedBalls.size() == 1)
+						{
+							m_dragPrimaryOffset = m_draggedBalls[0].startPos - mouseWorld;
+						}
+						else
+						{
+							m_dragPrimaryOffset = vec2(0.0f);
+						}
+					}
+					if (m_activeSideTab != SideTab::Inspector)
+					{
+						requestSideTab(SideTab::Inspector);
+					}
+				}
+				else if (hitLinkIdx >= 0 && hitLinkIdx < static_cast<int>(m_links.size()))
+				{
+					DistanceLink& picked = m_links[static_cast<size_t>(hitLinkIdx)];
+					m_leftAction = LeftAction::DragLink;
+					m_modifyPressPending = true;
+					m_modifyDragActive = false;
+					m_modifyPressMouseX = m_tempSvc->input().getMouseX();
+					m_modifyPressMouseY = m_tempSvc->input().getMouseY();
+					m_pendingLinkDragUndo = captureUndoState();
+					m_hasPendingLinkDragUndo = true;
+					m_modifyPressedLink = picked.constraintEntity;
+					m_linkDragStartX = m_modifyPressMouseX;
+					m_linkDragStartDist = picked.restDistance;
+				}
+				else if (isValidEntityId(hitShape))
+				{
+					selectShape(hitShape);
+					if (m_activeSideTab != SideTab::Inspector && m_activeSideTab != SideTab::Shapes)
+					{
+						requestSideTab(SideTab::Inspector);
+					}
+					const bool hasBindings = m_tempRegistry->hasComponent<ShapeParamBindings>(hitShape) &&
+											 m_tempRegistry->getComponent<ShapeParamBindings>(hitShape).hasAnyBinding();
+					m_leftAction = LeftAction::DragShape;
+					m_draggedShape = hitShape;
+					m_dragStartMouseWorld = mouseWorld;
+					m_dragHasMoved = false;
+					m_draggingBoundShapeHint = hasBindings;
+					m_hasPendingShapeDragUndo = false;
+					if (!hasBindings && m_tempRegistry->hasComponent<Shape>(hitShape))
+					{
+						const auto& s = m_tempRegistry->getComponent<Shape>(hitShape);
+						std::copy(std::begin(s.parameters), std::end(s.parameters), std::begin(m_dragShapeStartParams));
+						m_pendingShapeDragUndo = captureUndoState();
+						m_hasPendingShapeDragUndo = true;
+					}
+				}
+				else
+				{
+					m_leftAction = LeftAction::BoxSelect;
+					m_boxSelectStartWorld = mouseWorld;
+					m_boxSelectCurrentWorld = mouseWorld;
+					if (isShiftHeld())
+					{
+						m_boxSelectBaseBalls = m_selectedBalls;
+					}
+					else
+					{
+						m_boxSelectBaseBalls.clear();
+						clearAllSelection();
+					}
+				}
+				return;
+			}
+
+			if (m_leftAction == LeftAction::DragBalls)
+			{
+				if (leftHeld)
+				{
+					const float moveDist = glm::length(mouseWorld - m_dragStartMouseWorld);
+					if (!m_dragHasMoved && moveDist >= worldPerPixel() * 2.0f)
+					{
+						m_dragHasMoved = true;
+						if (m_isRelaxing)
+						{
+							m_isRelaxing = false;
+							m_relaxationVelocities.clear();
+						}
+						for (const auto& entry : m_draggedBalls)
+						{
+							if (m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
+							{
+								auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
+								rb.isFixed = true;
+								m_tempRegistry->setComponentDirty(rb);
+							}
+						}
+					}
+
+					if (m_dragHasMoved && !m_draggedBalls.empty())
+					{
+						if (m_draggedBalls.size() == 1)
+						{
+							const Entity ent = m_draggedBalls[0].entity;
+							if (hasTransform(ent))
+							{
+								auto& t = m_tempRegistry->getComponent<Transform>(ent);
+								const vec2 prev(t.position.x, t.position.y);
+								const vec2 next =
+									computeNonOverlappingPlacement(mouseWorld + m_dragPrimaryOffset, prev, ent);
+								t.position = vec3(next.x, next.y, 0.0f);
+								m_tempRegistry->setComponentDirty(t);
+								if (isCtrlHeld() || (gridEnabled() && glm::length2(next - prev) > 0.0f))
+								{
+									resizeLinksForBall(ent);
+								}
+							}
+						}
+						else
+						{
+							vec2 delta = mouseWorld - m_dragStartMouseWorld;
+							if (gridEnabled())
+							{
+								const vec2 anchor = m_draggedBalls[0].startPos + delta;
+								if (m_grid == GridMode::Hex)
+								{
+									delta = nearestHexCellCenter(anchor) - m_draggedBalls[0].startPos;
+								}
+								else
+								{
+									const vec2 snapped(std::round(anchor.x / GRID_CELL) * GRID_CELL,
+													   std::round(anchor.y / GRID_CELL) * GRID_CELL);
+									delta = snapped - m_draggedBalls[0].startPos;
+								}
+							}
+							std::unordered_set<Entity> draggedSet;
+							if (isCtrlHeld() || gridEnabled())
+							{
+								draggedSet.reserve(m_draggedBalls.size());
+								for (const auto& entry : m_draggedBalls)
+								{
+									draggedSet.insert(entry.entity);
+								}
+							}
+							for (const auto& entry : m_draggedBalls)
+							{
+								if (hasTransform(entry.entity))
+								{
+									auto& t = m_tempRegistry->getComponent<Transform>(entry.entity);
+									t.position = vec3(entry.startPos.x + delta.x, entry.startPos.y + delta.y, 0.0f);
+									m_tempRegistry->setComponentDirty(t);
+								}
+								if (m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
+								{
+									auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
+									rb.velocity = vec2(0.0f);
+									m_tempRegistry->setComponentDirty(rb);
+								}
+							}
+							if (!draggedSet.empty())
+							{
+								for (const auto& entry : m_draggedBalls)
+								{
+									resizeLinksForBall(entry.entity, &draggedSet);
+								}
+							}
+						}
+						ShapeBindingSystem::update(*m_tempRegistry);
+					}
+				}
+				else
+				{
+					bool anyMoved = false;
+					bool anyPinChanged = false;
+					for (const auto& entry : m_draggedBalls)
+					{
+						if (m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
+						{
+							auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
+							rb.isFixed = entry.keepFixed;
+							m_tempRegistry->setComponentDirty(rb);
+						}
+						if (entry.keepFixed != entry.wasFixed)
+						{
+							anyPinChanged = true;
+						}
+						if (hasTransform(entry.entity))
+						{
+							const auto& t = m_tempRegistry->getComponent<Transform>(entry.entity);
+							if (glm::length2(vec2(t.position.x, t.position.y) - entry.startPos) > 1e-6f)
+							{
+								anyMoved = true;
+							}
+						}
+					}
+					if (m_hasPendingBallDragUndo && (anyMoved || anyPinChanged || m_resizedLinksDuringBallDrag))
 					{
 						commitUndoState(m_pendingBallDragUndo);
 					}
+					m_hasPendingBallDragUndo = false;
+					m_resizedLinksDuringBallDrag = false;
+					m_dragHasMoved = false;
+					m_draggedBalls.clear();
+					m_leftAction = LeftAction::None;
 				}
-				m_hasPendingBallDragUndo = false;
-				m_resizedLinksDuringBallDrag = false;
-
-				m_draggedBall = static_cast<Entity>(-1);
-				m_draggedSimulationId = INVALID_SIMULATION_ID;
-				m_keepFixedAfterDrag = false;
-			}
-
-			m_dragMode = DragMode::None;
-		}
-
-		void handleLeftClickInput()
-		{
-			if (!m_tempSvc->input().getMouseButtonDown(Input::LeftClick) || m_tempSvc->input().isUIClick() ||
-				!isMouseInViewport())
-			{
 				return;
 			}
 
-			switch (m_toolMode)
+			if (m_leftAction == LeftAction::DragLink)
 			{
-				case ToolMode::Add:
-					spawnBallAtMouse();
-					break;
-				case ToolMode::Spring:
-				case ToolMode::Distance:
-					handleConstraintClick();
-					break;
-				case ToolMode::Remove:
-					handleRemoveClick();
-					break;
-				case ToolMode::Modify:
-					// Link distance dragging is handled by handleLinkInteraction().
-					break;
-				case ToolMode::TagEditor:
-					selectTagEntity();
-					break;
-				case ToolMode::Material:
-					paintBallAtMouse();
-					break;
-			}
-		}
+				if (!leftHeld)
+				{
+					if (m_modifyDragActive)
+					{
+						DistanceLink* released = findLinkByConstraint(m_draggedLinkConstraint);
+						if (released != nullptr && std::abs(released->restDistance - m_linkDragStartDist) > 1e-4f)
+						{
+							commitUndoState(m_pendingLinkDragUndo);
+						}
+						m_hasPendingLinkDragUndo = false;
+					}
+					else if (m_modifyPressPending)
+					{
+						m_hasPendingLinkDragUndo = false;
+						if (isValidEntityId(m_modifyPressedLink))
+						{
+							if (isShiftHeld())
+							{
+								toggleLinkSelection(m_modifyPressedLink);
+							}
+							else
+							{
+								selectSingleLink(m_modifyPressedLink);
+							}
+							if (m_activeSideTab != SideTab::Inspector && m_activeSideTab != SideTab::Links)
+							{
+								requestSideTab(SideTab::Inspector);
+							}
+						}
+					}
+					m_modifyPressPending = false;
+					m_modifyDragActive = false;
+					m_modifyPressedLink = static_cast<Entity>(-1);
+					m_draggedLinkConstraint = static_cast<Entity>(-1);
+					m_leftAction = LeftAction::None;
+					return;
+				}
 
-		void handleLeftReleaseInput()
-		{
-			if ((m_toolMode != ToolMode::Spring && m_toolMode != ToolMode::Distance) ||
-				!isValidEntityId(m_constraintStartBall))
-			{
+				if (!m_modifyPressPending || !isValidEntityId(m_modifyPressedLink))
+				{
+					m_leftAction = LeftAction::None;
+					return;
+				}
+
+				const float mouseX = m_tempSvc->input().getMouseX();
+				const float mouseY = m_tempSvc->input().getMouseY();
+				if (!m_modifyDragActive)
+				{
+					const float moveSq = (mouseX - m_modifyPressMouseX) * (mouseX - m_modifyPressMouseX) +
+										 (mouseY - m_modifyPressMouseY) * (mouseY - m_modifyPressMouseY);
+					if (moveSq <= MODIFY_DRAG_THRESHOLD_PX * MODIFY_DRAG_THRESHOLD_PX)
+					{
+						return;
+					}
+					m_modifyDragActive = true;
+					m_draggedLinkConstraint = m_modifyPressedLink;
+					if (!isLinkSelected(m_draggedLinkConstraint))
+					{
+						selectSingleLink(m_draggedLinkConstraint);
+					}
+				}
+
+				DistanceLink* dragged = findLinkByConstraint(m_draggedLinkConstraint);
+				if (dragged == nullptr)
+				{
+					m_modifyPressPending = false;
+					m_modifyDragActive = false;
+					m_modifyPressedLink = static_cast<Entity>(-1);
+					m_draggedLinkConstraint = static_cast<Entity>(-1);
+					m_leftAction = LeftAction::None;
+					return;
+				}
+
+				const bool fineMode = isShiftHeld();
+				const float scale = fineMode ? 0.008f : 0.03f;
+				const float snapDiv = fineMode ? 100.0f : 20.0f;
+				const float dx = (mouseX - m_linkDragStartX) * scale;
+				float newDist = std::round((m_linkDragStartDist + dx) * snapDiv) / snapDiv;
+				newDist = (std::clamp)(newDist, minAllowedLinkDistance(dragged->type), MAX_LINK_DISTANCE);
+				dragged->restDistance = newDist;
+				applyLinkDistance(*dragged);
 				return;
 			}
 
-			if (!m_tempSvc->input().getMouseButtonUp(Input::LeftClick) || m_tempSvc->input().isUIClick() ||
-				!isMouseInViewport())
+			if (m_leftAction == LeftAction::DragShape)
 			{
+				if (leftHeld)
+				{
+					const float moveDist = glm::length(mouseWorld - m_dragStartMouseWorld);
+					if (moveDist >= worldPerPixel() * 2.0f)
+					{
+						m_dragHasMoved = true;
+						if (!m_draggingBoundShapeHint && isValidEntityId(m_draggedShape) &&
+							m_tempRegistry->isEntityAlive(m_draggedShape) &&
+							m_tempRegistry->hasComponent<Shape>(m_draggedShape))
+						{
+							vec2 delta = mouseWorld - m_dragStartMouseWorld;
+							if (gridEnabled())
+							{
+								delta.x = std::round(delta.x / GRID_CELL) * GRID_CELL;
+								delta.y = std::round(delta.y / GRID_CELL) * GRID_CELL;
+							}
+							auto& s = m_tempRegistry->getComponent<Shape>(m_draggedShape);
+							std::copy(std::begin(m_dragShapeStartParams), std::end(m_dragShapeStartParams),
+									  std::begin(s.parameters));
+							Shared::offsetShapeParameters(s, m_tempSvc->shapes(), delta);
+							m_tempRegistry->setComponentDirty(s);
+						}
+					}
+				}
+				else
+				{
+					if (m_hasPendingShapeDragUndo && m_dragHasMoved && !m_draggingBoundShapeHint)
+					{
+						commitUndoState(m_pendingShapeDragUndo);
+					}
+					m_hasPendingShapeDragUndo = false;
+					m_dragHasMoved = false;
+					m_draggingBoundShapeHint = false;
+					m_draggedShape = INVALID_ENTITY;
+					m_leftAction = LeftAction::None;
+				}
 				return;
 			}
 
-			const Entity hit = pickBallAtMouse();
-			if (isValidEntityId(hit) && hit != m_constraintStartBall)
+			if (m_leftAction == LeftAction::BoxSelect)
 			{
-				const LinkType type = (m_toolMode == ToolMode::Distance) ? LinkType::Distance : LinkType::Spring;
-				addConstraintLink(m_constraintStartBall, hit, type);
-				m_constraintStartBall = static_cast<Entity>(-1);
-			}
-		}
-
-		void handleRemoveClick()
-		{
-			Entity hitBall = static_cast<Entity>(-1);
-			int linkIndex = -1;
-			resolveRemoveTarget(hitBall, linkIndex);
-
-			if (isValidEntityId(hitBall))
-			{
-				pushUndoState();
-				removeBall(hitBall);
-				return;
-			}
-
-			if (linkIndex >= 0)
-			{
-				pushUndoState();
-				removeLinkAt(static_cast<size_t>(linkIndex));
-				m_tempRegistry->freeRemovedComponents();
+				m_boxSelectCurrentWorld = mouseWorld;
+				const float dragDistWorld = glm::distance(m_boxSelectStartWorld, m_boxSelectCurrentWorld);
+				if (dragDistWorld >= worldPerPixel() * 4.0f)
+				{
+					const vec2 rMin = glm::min(m_boxSelectStartWorld, m_boxSelectCurrentWorld);
+					const vec2 rMax = glm::max(m_boxSelectStartWorld, m_boxSelectCurrentWorld);
+					clearLinkSelection();
+					clearShapeSelection();
+					m_selectedBalls = m_boxSelectBaseBalls;
+					for (const auto& b : m_balls)
+					{
+						if (!hasTransform(b.entity))
+						{
+							continue;
+						}
+						const auto& t = m_tempRegistry->getComponent<Transform>(b.entity);
+						if (t.position.x >= rMin.x && t.position.x <= rMax.x && t.position.y >= rMin.y &&
+							t.position.y <= rMax.y)
+						{
+							if (!isBallSelected(b.entity))
+							{
+								m_selectedBalls.push_back(b.entity);
+							}
+						}
+					}
+				}
+				if (!leftHeld)
+				{
+					if (!m_selectedBalls.empty() && m_activeSideTab != SideTab::Inspector)
+					{
+						requestSideTab(SideTab::Inspector);
+					}
+					m_boxSelectBaseBalls.clear();
+					m_leftAction = LeftAction::None;
+				}
 			}
 		}
 
 		void handleDeleteKey()
 		{
-			if (isMouseInViewport())
+			pruneSelections();
+			if (!m_selectedBalls.empty())
 			{
-				Entity hitBall = static_cast<Entity>(-1);
-				int linkIndex = -1;
-				resolveRemoveTarget(hitBall, linkIndex);
-
-				if (isValidEntityId(hitBall))
-				{
-					pushUndoState();
-					removeBall(hitBall);
-					return;
-				}
-
-				if (linkIndex >= 0)
-				{
-					pushUndoState();
-					removeLinkAt(static_cast<size_t>(linkIndex));
-					m_tempRegistry->freeRemovedComponents();
-					return;
-				}
+				deleteSelectedBalls();
+				return;
 			}
-
 			if (!m_selectedLinkConstraints.empty())
 			{
 				deleteSelectedLinks();
 				return;
 			}
-
-			if (isValidEntityId(m_tagSelectedEntity))
+			if (isValidEntityId(m_selectedShape))
 			{
 				pushUndoState();
-				removeBall(m_tagSelectedEntity);
+				removeShapeEntity(m_selectedShape);
 			}
 		}
 
@@ -5628,29 +7090,122 @@ namespace WeirdEngine::Tools
 			return bestEntity;
 		}
 
-		void resolveRemoveTarget(Entity& outBall, int& outLinkIdx)
+		Entity pickShapeAtMouse()
 		{
-			outBall = static_cast<Entity>(-1);
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr || m_shapes.empty())
+			{
+				return INVALID_ENTITY;
+			}
+
+			const vec2 worldPos = getMouseWorldPosition();
+			const float wpp = worldPerPixel();
+			const float edgeTol = (wpp > 0.0f) ? (std::clamp)(wpp * 4.0f, 0.03f, 0.18f) : 0.1f;
+			const auto& sdfs = m_tempSvc->shapes().getSDFs();
+			const float timeNow = m_tempSvc->time().time();
+
+			auto allowsEdgeProximity = [&](const Shape& s) -> bool
+			{
+				if (Shape2D::getOutlineThickness(s.distanceFieldId, s.parameters) > 0.0f)
+				{
+					return true;
+				}
+				return s.distanceFieldId == DefaultShapes::Line &&
+					   std::abs(s.parameters[DefaultShapes::Line::Width]) < edgeTol;
+			};
+
+			auto isLater = [](uint16_t layer, int32_t order, size_t idx, uint16_t bLayer, int32_t bOrder,
+							  size_t bIdx) -> bool
+			{
+				if (layer != bLayer)
+				{
+					return layer > bLayer;
+				}
+				if (order != bOrder)
+				{
+					return order > bOrder;
+				}
+				return idx >= bIdx;
+			};
+
+			Entity bestInside = INVALID_ENTITY;
+			uint16_t bestInsideLayer = 0;
+			int32_t bestInsideOrder = (std::numeric_limits<int32_t>::min)();
+			size_t bestInsideIdx = 0;
+
+			Entity bestEdge = INVALID_ENTITY;
+			float bestEdgeDist = edgeTol;
+
+			Entity bestUnbounded = INVALID_ENTITY;
+			uint16_t bestUnboundedLayer = 0;
+			int32_t bestUnboundedOrder = (std::numeric_limits<int32_t>::min)();
+			size_t bestUnboundedIdx = 0;
+
+			for (size_t i = 0; i < m_shapes.size(); ++i)
+			{
+				const Entity e = m_shapes[i];
+				if (!m_tempRegistry->isEntityAlive(e) || !m_tempRegistry->hasComponent<Shape>(e))
+				{
+					continue;
+				}
+				const auto& s = m_tempRegistry->getComponent<Shape>(e);
+				if (s.distanceFieldId >= DefaultShapes::COUNT_2D &&
+					(s.distanceFieldId >= sdfs.size() || !sdfs[s.distanceFieldId]))
+				{
+					continue;
+				}
+
+				const float dist = m_tempSvc->shapes().evaluateShape2D(s, worldPos, timeNow, 0.0f);
+				if (s.distanceFieldId == DefaultShapes::SineWave)
+				{
+					if (dist <= 0.0f &&
+						(bestUnbounded == INVALID_ENTITY ||
+						 isLater(s.layer, s.order, i, bestUnboundedLayer, bestUnboundedOrder, bestUnboundedIdx)))
+					{
+						bestUnbounded = e;
+						bestUnboundedLayer = s.layer;
+						bestUnboundedOrder = s.order;
+						bestUnboundedIdx = i;
+					}
+					continue;
+				}
+
+				if (dist <= 0.0f)
+				{
+					if (bestInside == INVALID_ENTITY ||
+						isLater(s.layer, s.order, i, bestInsideLayer, bestInsideOrder, bestInsideIdx))
+					{
+						bestInside = e;
+						bestInsideLayer = s.layer;
+						bestInsideOrder = s.order;
+						bestInsideIdx = i;
+					}
+				}
+				else if (dist < bestEdgeDist && allowsEdgeProximity(s))
+				{
+					bestEdgeDist = dist;
+					bestEdge = e;
+				}
+			}
+
+			if (bestInside != INVALID_ENTITY)
+			{
+				return bestInside;
+			}
+			if (bestEdge != INVALID_ENTITY)
+			{
+				return bestEdge;
+			}
+			return bestUnbounded;
+		}
+
+		void pickViewportTarget(Entity& outBall, int& outLinkIdx, Entity& outShape)
+		{
+			outBall = INVALID_ENTITY;
 			outLinkIdx = -1;
+			outShape = INVALID_ENTITY;
 
 			if (m_tempSvc == nullptr || m_tempRegistry == nullptr)
 			{
-				return;
-			}
-
-			const bool shiftHeld = m_tempSvc->input().getKey(Input::LeftShift);
-			const RemoveTarget effective =
-				(m_removeTarget == RemoveTarget::Auto && shiftHeld) ? RemoveTarget::Links : m_removeTarget;
-
-			if (effective == RemoveTarget::Balls)
-			{
-				outBall = pickBallAtMouse();
-				return;
-			}
-
-			if (effective == RemoveTarget::Links)
-			{
-				outLinkIdx = pickLinkAtMouse();
 				return;
 			}
 
@@ -5661,20 +7216,27 @@ namespace WeirdEngine::Tools
 			bool linkInsideSpan = false;
 			const int hitLink = pickLinkAtMouse(&linkDist, &linkInsideSpan);
 
-			const float coreRadius = (std::min)(BALL_CORE_RADIUS, BALL_WORLD_RADIUS * 0.6f);
-			if (isValidEntityId(hitBall) && ballDist <= coreRadius)
+			if (isValidEntityId(hitBall) && ballDist <= BALL_WORLD_RADIUS * 0.85f)
 			{
 				outBall = hitBall;
 				return;
 			}
-
-			if (hitLink >= 0 && (linkInsideSpan || !isValidEntityId(hitBall)))
+			if (hitLink >= 0 && linkInsideSpan)
 			{
 				outLinkIdx = hitLink;
 				return;
 			}
-
-			outBall = hitBall;
+			if (isValidEntityId(hitBall))
+			{
+				outBall = hitBall;
+				return;
+			}
+			if (hitLink >= 0)
+			{
+				outLinkIdx = hitLink;
+				return;
+			}
+			outShape = pickShapeAtMouse();
 		}
 
 		bool linkExists(Entity a, Entity b)
@@ -5703,7 +7265,6 @@ namespace WeirdEngine::Tools
 				return;
 
 			pushUndoState();
-			invalidatePlaySnapshotIfSimulating();
 
 			auto& ta = m_tempRegistry->getComponent<Transform>(a);
 			auto& tb = m_tempRegistry->getComponent<Transform>(b);
@@ -5737,122 +7298,6 @@ namespace WeirdEngine::Tools
 				}
 			}
 			m_tempRegistry->freeRemovedComponents();
-		}
-
-		void handleLinkInteraction()
-		{
-			const bool freshClick = m_tempSvc->input().getMouseButtonDown(Input::LeftClick) &&
-									!m_tempSvc->input().isUIClick() && isMouseInViewport();
-
-			if (freshClick && m_toolMode == ToolMode::Modify)
-			{
-				m_modifyPressPending = true;
-				m_modifyDragActive = false;
-				m_modifyPressMouseX = m_tempSvc->input().getMouseX();
-				m_modifyPressMouseY = m_tempSvc->input().getMouseY();
-				const int index = pickLinkAtMouse();
-				if (index >= 0)
-				{
-					DistanceLink& picked = m_links[static_cast<size_t>(index)];
-					m_pendingLinkDragUndo = captureUndoState();
-					m_hasPendingLinkDragUndo = true;
-					m_modifyPressedLink = picked.constraintEntity;
-					m_linkDragStartX = m_modifyPressMouseX;
-					m_linkDragStartDist = picked.restDistance;
-				}
-				else
-				{
-					m_modifyPressedLink = static_cast<Entity>(-1);
-					m_hasPendingLinkDragUndo = false;
-				}
-			}
-
-			if (!m_tempSvc->input().getMouseButton(Input::LeftClick))
-			{
-				if (m_modifyDragActive)
-				{
-					DistanceLink* released = findLinkByConstraint(m_draggedLinkConstraint);
-					if (released != nullptr && std::abs(released->restDistance - m_linkDragStartDist) > 1e-4f)
-					{
-						commitUndoState(m_pendingLinkDragUndo);
-					}
-					m_hasPendingLinkDragUndo = false;
-				}
-				else if (m_modifyPressPending)
-				{
-					m_hasPendingLinkDragUndo = false;
-					const bool shiftHeld = m_tempSvc->input().getKey(Input::LeftShift);
-					if (isValidEntityId(m_modifyPressedLink))
-					{
-						if (shiftHeld)
-						{
-							toggleLinkSelection(m_modifyPressedLink);
-						}
-						else
-						{
-							selectSingleLink(m_modifyPressedLink);
-						}
-					}
-					else if (!shiftHeld)
-					{
-						clearLinkSelection();
-					}
-				}
-
-				m_modifyPressPending = false;
-				m_modifyDragActive = false;
-				m_modifyPressedLink = static_cast<Entity>(-1);
-				m_draggedLinkConstraint = static_cast<Entity>(-1);
-				return;
-			}
-
-			if (!m_modifyPressPending || !isValidEntityId(m_modifyPressedLink))
-			{
-				return;
-			}
-
-			const float mouseX = m_tempSvc->input().getMouseX();
-			const float mouseY = m_tempSvc->input().getMouseY();
-			if (!m_modifyDragActive)
-			{
-				const float moveSq = (mouseX - m_modifyPressMouseX) * (mouseX - m_modifyPressMouseX) +
-									 (mouseY - m_modifyPressMouseY) * (mouseY - m_modifyPressMouseY);
-				if (moveSq <= MODIFY_DRAG_THRESHOLD_PX * MODIFY_DRAG_THRESHOLD_PX)
-				{
-					return;
-				}
-
-				m_modifyDragActive = true;
-				m_draggedLinkConstraint = m_modifyPressedLink;
-				if (!isLinkSelected(m_draggedLinkConstraint))
-				{
-					selectSingleLink(m_draggedLinkConstraint);
-				}
-			}
-
-			DistanceLink* dragged = findLinkByConstraint(m_draggedLinkConstraint);
-			if (dragged == nullptr)
-			{
-				m_modifyPressPending = false;
-				m_modifyDragActive = false;
-				m_modifyPressedLink = static_cast<Entity>(-1);
-				m_draggedLinkConstraint = static_cast<Entity>(-1);
-				return;
-			}
-
-			const bool fineMode = m_tempSvc->input().getKey(Input::LeftShift);
-			const float scale = fineMode ? 0.008f : 0.03f;
-			const float snapDiv = fineMode ? 100.0f : 20.0f;
-			const float dx = (mouseX - m_linkDragStartX) * scale;
-			float newDist = std::round((m_linkDragStartDist + dx) * snapDiv) / snapDiv;
-			newDist = (std::clamp)(newDist, minAllowedLinkDistance(dragged->type), MAX_LINK_DISTANCE);
-			dragged->restDistance = newDist;
-
-			// Route the change through the ECS component: PhysicsSystem2D forwards
-			// it to the simulation from the main thread. Calling into the
-			// simulation from onPhysicsStep would self-deadlock on its structural
-			// mutex.
-			applyLinkDistance(*dragged);
 		}
 
 		DistanceLink* findLinkByConstraint(Entity constraintEntity)
@@ -5988,37 +7433,6 @@ namespace WeirdEngine::Tools
 		// Tag editor UI
 		// -----------------------------------------------------------------------
 
-		void hideTagRing()
-		{
-			if (m_tempRegistry == nullptr)
-			{
-				return;
-			}
-			if (isValidEntityId(m_tagCircleOuter) && hasUIShape(m_tagCircleOuter))
-			{
-				auto& outer = m_tempRegistry->getComponent<UIShape>(m_tagCircleOuter);
-				outer.parameters[0] = -10000.0f;
-				outer.parameters[1] = -10000.0f;
-				outer.parameters[2] = 0.0f;
-			}
-			if (isValidEntityId(m_tagCircleInner) && hasUIShape(m_tagCircleInner))
-			{
-				auto& inner = m_tempRegistry->getComponent<UIShape>(m_tagCircleInner);
-				inner.parameters[0] = -10000.0f;
-				inner.parameters[1] = -10000.0f;
-				inner.parameters[2] = 0.0f;
-			}
-		}
-
-		void clearTagSelection()
-		{
-			m_tagSelectedEntity = static_cast<Entity>(-1);
-			m_tagBufferEntity = static_cast<Entity>(-1);
-			m_tagBuf[0] = '\0';
-			m_newTagBuf[0] = '\0';
-			hideTagRing();
-		}
-
 		void setToolMode(ToolMode mode)
 		{
 			if (m_toolMode == mode)
@@ -6026,80 +7440,23 @@ namespace WeirdEngine::Tools
 				return;
 			}
 			m_toolMode = mode;
+			m_leftAction = LeftAction::None;
+			m_draggedBalls.clear();
+			m_draggedShape = INVALID_ENTITY;
+			m_draggingBoundShapeHint = false;
+			m_boxSelectBaseBalls.clear();
+			m_hasPendingBallDragUndo = false;
+			m_hasPendingShapeDragUndo = false;
+			m_paintChangedAny = false;
 			m_constraintStartBall = static_cast<Entity>(-1);
 			m_modifyPressPending = false;
 			m_modifyDragActive = false;
 			m_modifyPressedLink = static_cast<Entity>(-1);
 			m_draggedLinkConstraint = static_cast<Entity>(-1);
 			m_hasPendingLinkDragUndo = false;
-			if (mode != ToolMode::TagEditor)
-			{
-				clearTagSelection();
-			}
 		}
 
-		void updateTagEditor()
-		{
-			// Only show the selection ring while the Tag Editor tool is active
-			if (m_toolMode != ToolMode::TagEditor || !isValidEntityId(m_tagSelectedEntity))
-			{
-				hideTagRing();
-				return;
-			}
-
-			if (!hasTransform(m_tagSelectedEntity))
-			{
-				clearTagSelection();
-				return;
-			}
-
-			// Lazy-initialize the ring indicator shapes on first use
-			if (m_tagCircleOuter == static_cast<Entity>(-1))
-			{
-				float p[8]{};
-				m_tagCircleOuter = m_tempSvc->shapes().addUIShape({.shapeId = DefaultShapes::Circle,
-																   .variables = p,
-																   .material = 7,
-																   .combination = CombinationType::Addition,
-																   .layer = TAG_RING_LAYER});
-				m_tempSvc->serialization().blacklistEntity(m_tagCircleOuter);
-
-				m_tagCircleInner = m_tempSvc->shapes().addUIShape({.shapeId = DefaultShapes::Circle,
-																   .variables = p,
-																   .material = 7,
-																   .combination = CombinationType::Subtraction,
-																   .layer = TAG_RING_LAYER});
-				m_tempSvc->serialization().blacklistEntity(m_tagCircleInner);
-			}
-
-			auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
-			const auto& ht = m_tempRegistry->getComponent<Transform>(m_tagSelectedEntity);
-			vec2 world(ht.position.x, ht.position.y);
-			vec2 screen = ECS::Camera::worldPosition2DToScreenPosition(cam, world);
-
-			auto& outer = m_tempRegistry->getComponent<UIShape>(m_tagCircleOuter);
-			outer.parameters[0] = screen.x;
-			outer.parameters[1] = screen.y;
-			outer.parameters[2] = TAG_OUTER_RADIUS;
-
-			auto& inner = m_tempRegistry->getComponent<UIShape>(m_tagCircleInner);
-			inner.parameters[0] = screen.x;
-			inner.parameters[1] = screen.y;
-			inner.parameters[2] = TAG_INNER_RADIUS;
-		}
-
-		void selectTagEntity()
-		{
-			const Entity picked = pickBallAtMouse();
-			if (!isValidEntityId(picked))
-			{
-				clearTagSelection();
-				return;
-			}
-			m_tagSelectedEntity = picked;
-		}
-
-		void paintBallAtMouse()
+		void paintBallAtMouseNoUndo()
 		{
 			Entity hit = pickBallAtMouse();
 			if (!isValidEntityId(hit))
@@ -6114,14 +7471,540 @@ namespace WeirdEngine::Tools
 				return;
 			}
 
-			pushUndoState();
 			dot.materialId = nextMaterial;
+			m_paintChangedAny = true;
 		}
 
-		bool hasUIShape(Entity e)
+		vec2 computeBallCentroid() const
 		{
-			auto arr = m_tempRegistry->getComponentArray<UIShape>();
-			return arr->hasData(e);
+			vec2 center(0.0f);
+			size_t count = 0;
+			for (const auto& b : m_balls)
+			{
+				if (hasTransform(b.entity))
+				{
+					const auto& t = m_tempRegistry->getComponent<Transform>(b.entity);
+					center += vec2(t.position.x, t.position.y);
+					++count;
+				}
+			}
+			return (count > 0) ? (center / static_cast<float>(count)) : vec2(0.0f);
+		}
+
+		Entity addBuiltinShape(ShapeId shapeType, const vec2* spawnPos = nullptr)
+		{
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
+			{
+				return INVALID_ENTITY;
+			}
+			pushUndoState();
+
+			const vec2 center = (spawnPos != nullptr) ? *spawnPos : computeBallCentroid();
+			Entity e = m_tempRegistry->createEntity();
+			if (e == INVALID_ENTITY)
+			{
+				return INVALID_ENTITY;
+			}
+
+			int32_t maxOrder = -1;
+			for (Entity other : m_shapes)
+			{
+				if (m_tempRegistry->hasComponent<Shape>(other))
+				{
+					const auto& os = m_tempRegistry->getComponent<Shape>(other);
+					if (os.layer == 0)
+					{
+						maxOrder = (std::max)(maxOrder, os.order);
+					}
+				}
+			}
+
+			auto& s = m_tempRegistry->addComponent<Shape>(e);
+			s.distanceFieldId = shapeType;
+			s.combination = CombinationType::Addition;
+			s.hasCollisions = false; // Visual-only by default; PBD handles cluster dynamics
+			s.layer = 0;
+			s.order = maxOrder + 1;
+			s.material = static_cast<uint16_t>((std::clamp)(m_selectedMaterial, 0, 15));
+			s.smoothFactor = 1.0f;
+			Shared::initDefaultShapeParameters(s, shapeType, center);
+			m_tempRegistry->setComponentDirty(s);
+
+			m_shapes.push_back(e);
+			rebuildShapesOrder();
+			selectShape(e);
+			m_tempSvc->render().forceShaderRefresh2D();
+			return e;
+		}
+
+		Entity addCustomShape(const std::string& path, const vec2* spawnPos = nullptr)
+		{
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr || path.empty())
+			{
+				return INVALID_ENTITY;
+			}
+			const ShapeId id = m_tempSvc->shapes().loadCustomShape(path);
+			if (id == 0)
+			{
+				return INVALID_ENTITY;
+			}
+
+			pushUndoState();
+
+			Entity e = m_tempRegistry->createEntity();
+			if (e == INVALID_ENTITY)
+			{
+				return INVALID_ENTITY;
+			}
+
+			int32_t maxOrder = -1;
+			for (Entity other : m_shapes)
+			{
+				if (m_tempRegistry->hasComponent<Shape>(other))
+				{
+					const auto& os = m_tempRegistry->getComponent<Shape>(other);
+					if (os.layer == 0)
+					{
+						maxOrder = (std::max)(maxOrder, os.order);
+					}
+				}
+			}
+
+			auto& s = m_tempRegistry->addComponent<Shape>(e);
+			s.distanceFieldId = id;
+			s.combination = CombinationType::Addition;
+			s.hasCollisions = false;
+			s.layer = 0;
+			s.order = maxOrder + 1;
+			s.material = static_cast<uint16_t>((std::clamp)(m_selectedMaterial, 0, 15));
+			s.smoothFactor = 1.0f;
+			if (const auto* customData = m_tempSvc->shapes().getCustomShapeData(id))
+			{
+				std::copy(customData->defaultParameters.begin(), customData->defaultParameters.end(), s.parameters);
+			}
+			if (spawnPos != nullptr)
+			{
+				Shared::offsetShapeParameters(s, m_tempSvc->shapes(), *spawnPos);
+			}
+			m_tempRegistry->setComponentDirty(s);
+
+			m_shapes.push_back(e);
+			rebuildShapesOrder();
+			selectShape(e);
+			m_tempSvc->render().forceShaderRefresh2D();
+			return e;
+		}
+
+		void removeShapeEntity(Entity e)
+		{
+			if (!isValidEntityId(e) || m_tempRegistry == nullptr)
+			{
+				return;
+			}
+			if (m_tempSvc)
+			{
+				m_tempSvc->names().removeName(e);
+				m_tempSvc->tags().removeAllTags(e);
+			}
+			m_shapes.erase(std::remove(m_shapes.begin(), m_shapes.end(), e), m_shapes.end());
+			if (m_selectedShape == e)
+			{
+				m_selectedShape = INVALID_ENTITY;
+				m_shapeNameEntity = INVALID_ENTITY;
+			}
+			if (m_bindingPick.shapeEntity == e)
+			{
+				m_bindingPick = {};
+			}
+			m_tempRegistry->destroyEntity(e);
+			m_tempRegistry->freeRemovedComponents();
+			m_tempSvc->render().forceShaderRefresh2D();
+		}
+
+		std::string formatBallLabel(Entity e) const
+		{
+			if (m_tempSvc && m_tempSvc->names().hasName(e))
+			{
+				return m_tempSvc->names().getEntityName(e) + " (#" + std::to_string(e.id) + ")";
+			}
+			for (size_t i = 0; i < m_balls.size(); ++i)
+			{
+				if (m_balls[i].entity == e)
+				{
+					return "Dot " + std::to_string(i) + " (#" + std::to_string(e.id) + ")";
+				}
+			}
+			return "Entity #" + std::to_string(e.id);
+		}
+
+		void handleBindingPickClick()
+		{
+			const Entity hit = pickBallAtMouse();
+			if (!isValidEntityId(hit) || m_tempRegistry == nullptr)
+			{
+				return;
+			}
+			if (!m_tempRegistry->isEntityAlive(m_bindingPick.shapeEntity) ||
+				!m_tempRegistry->hasComponent<Shape>(m_bindingPick.shapeEntity))
+			{
+				m_bindingPick = {};
+				return;
+			}
+
+			if (m_bindingPick.slotIndex >= 0 &&
+				m_bindingPick.slotIndex < static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+			{
+				pushUndoState();
+				auto& bindings = m_tempRegistry->hasComponent<ShapeParamBindings>(m_bindingPick.shapeEntity)
+									 ? m_tempRegistry->getComponent<ShapeParamBindings>(m_bindingPick.shapeEntity)
+									 : m_tempRegistry->addComponent<ShapeParamBindings>(m_bindingPick.shapeEntity);
+				auto& slot = bindings.slots[static_cast<size_t>(m_bindingPick.slotIndex)];
+				if (m_bindingPick.targetSlotAB == 0)
+				{
+					slot.entityA = hit;
+				}
+				else
+				{
+					slot.entityB = hit;
+				}
+				m_tempRegistry->setComponentDirty(bindings);
+				ShapeBindingSystem::update(*m_tempRegistry);
+				m_bindingPick = {};
+				return;
+			}
+
+			if (m_bindingPick.preset == Shared::ShapeBindingPreset::AttachDot)
+			{
+				pushUndoState();
+				Shared::applyShapeBindingPreset(*m_tempRegistry, m_bindingPick.shapeEntity, m_bindingPick.preset, hit,
+												INVALID_ENTITY, m_bindingPick.keepOffset);
+				m_bindingPick = {};
+				return;
+			}
+
+			if (m_bindingPick.presetEntityA == INVALID_ENTITY)
+			{
+				m_bindingPick.presetEntityA = hit;
+				return;
+			}
+
+			if (hit != m_bindingPick.presetEntityA)
+			{
+				pushUndoState();
+				Shared::applyShapeBindingPreset(*m_tempRegistry, m_bindingPick.shapeEntity, m_bindingPick.preset,
+												m_bindingPick.presetEntityA, hit, m_bindingPick.keepOffset);
+				m_bindingPick = {};
+			}
+		}
+
+		void renderBindingOverlay(ImDrawList* drawList)
+		{
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
+			{
+				return;
+			}
+			const auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
+
+			// Subtle A/B reference visualization for the currently selected shape
+			if (isValidEntityId(m_selectedShape) && m_tempRegistry->isEntityAlive(m_selectedShape) &&
+				m_tempRegistry->hasComponent<ShapeParamBindings>(m_selectedShape))
+			{
+				const auto& bindings = m_tempRegistry->getComponent<ShapeParamBindings>(m_selectedShape);
+				std::unordered_set<Entity> markedA;
+				std::unordered_set<Entity> markedB;
+				for (const auto& slot : bindings.slots)
+				{
+					if (slot.source == ShapeParamBindingSource::None)
+						continue;
+					const Entity eA = (slot.entityA == INVALID_ENTITY) ? m_selectedShape : slot.entityA;
+					const bool usesB = bindingUsesEntityB(slot.source);
+					const Entity eB =
+						usesB ? ((slot.entityB == INVALID_ENTITY) ? m_selectedShape : slot.entityB) : INVALID_ENTITY;
+
+					if (m_tempRegistry->isEntityAlive(eA) && hasTransform(eA))
+					{
+						const vec2 wA(m_tempRegistry->getComponent<Transform>(eA).position);
+						const ImVec2 sA = worldToImGuiScreen(cam, wA);
+						if (markedA.insert(eA).second)
+						{
+							drawList->AddCircle(sA, 13.0f, IM_COL32(90, 220, 255, 220), 0, 2.0f);
+							drawTextPill(drawList, ImVec2(sA.x + 10.0f, sA.y - 22.0f), IM_COL32(14, 30, 40, 220),
+										 IM_COL32(90, 220, 255, 220), IM_COL32(220, 248, 255, 255), "A");
+						}
+						if (usesB && m_tempRegistry->isEntityAlive(eB) && hasTransform(eB))
+						{
+							const vec2 wB(m_tempRegistry->getComponent<Transform>(eB).position);
+							const ImVec2 sB = worldToImGuiScreen(cam, wB);
+							drawList->AddLine(sA, sB, IM_COL32(255, 200, 90, 175), 1.5f);
+							if (markedB.insert(eB).second)
+							{
+								drawList->AddCircle(sB, 16.0f, IM_COL32(255, 195, 75, 220), 0, 2.0f);
+								drawTextPill(drawList, ImVec2(sB.x + 10.0f, sB.y + 4.0f), IM_COL32(42, 30, 12, 220),
+											 IM_COL32(255, 195, 75, 220), IM_COL32(255, 240, 200, 255), "B");
+							}
+						}
+					}
+				}
+			}
+
+			if (!m_bindingPick.active)
+			{
+				return;
+			}
+
+			const bool pickingB = (m_bindingPick.slotIndex == -1 && m_bindingPick.presetEntityA != INVALID_ENTITY) ||
+								  (m_bindingPick.slotIndex >= 0 && m_bindingPick.targetSlotAB == 1);
+			drawTextPill(drawList, ImVec2(14.0f, viewportTop() + 10.0f), IM_COL32(18, 34, 44, 235),
+						 IM_COL32(85, 200, 240, 240), IM_COL32(220, 245, 255, 255),
+						 pickingB ? "Pick Dot B for binding (Esc/RMB cancel)"
+								  : "Pick Dot A for binding (Esc/RMB cancel)");
+
+			if (m_bindingPick.presetEntityA != INVALID_ENTITY && hasTransform(m_bindingPick.presetEntityA))
+			{
+				const vec2 wA(m_tempRegistry->getComponent<Transform>(m_bindingPick.presetEntityA).position);
+				const ImVec2 sA = worldToImGuiScreen(cam, wA);
+				drawList->AddCircle(sA, 15.0f, IM_COL32(90, 220, 255, 255), 0, 2.5f);
+			}
+
+			if (isMouseInViewport())
+			{
+				const Entity hover = pickBallAtMouse();
+				if (isValidEntityId(hover) && hasTransform(hover))
+				{
+					const vec2 wH(m_tempRegistry->getComponent<Transform>(hover).position);
+					const ImVec2 sH = worldToImGuiScreen(cam, wH);
+					drawList->AddCircle(sH, 16.0f, pickingB ? IM_COL32(255, 195, 75, 255) : IM_COL32(90, 220, 255, 255),
+										0, 2.5f);
+				}
+			}
+		}
+
+		void renderShapesTab()
+		{
+			if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
+			{
+				return;
+			}
+
+			static const char* builtin2DNames[] = {
+#define WEIRD_CLUSTER_SHAPE_NAME(Name, params, expr) #Name,
+				WEIRD_BUILTIN_SHAPES_2D(WEIRD_CLUSTER_SHAPE_NAME)
+#undef WEIRD_CLUSTER_SHAPE_NAME
+			};
+
+			const float avail = ImGui::GetContentRegionAvail().x;
+			const float spacing = ImGui::GetStyle().ItemSpacing.x;
+			ImGui::SetNextItemWidth((std::max)(80.0f, avail - 66.0f - spacing));
+			ImGui::Combo("##NewShapeType", &m_newBuiltinShapeType, builtin2DNames, IM_ARRAYSIZE(builtin2DNames));
+			ImGui::SameLine();
+			if (ImGui::Button("Add##AddShape", ImVec2(66.0f, 0.0f)))
+			{
+				const Entity created = addBuiltinShape(static_cast<ShapeId>(m_newBuiltinShapeType));
+				if (isValidEntityId(created))
+				{
+					selectShape(created);
+				}
+			}
+
+			if (ImGui::Button("Add .weirdshape...", ImVec2(-1.0f, 22.0f)))
+			{
+				m_cachedCustomShapeEntries =
+					Shared::collectProjectCustomShapes(ToolsSession::getInstance().getActiveProjectRoot());
+				ImGui::OpenPopup("##AddCustomShapePopup");
+			}
+			if (ImGui::BeginPopup("##AddCustomShapePopup"))
+			{
+				for (const auto& entry : m_cachedCustomShapeEntries)
+				{
+					if (ImGui::Selectable(entry.label.c_str()))
+					{
+						addCustomShape(entry.fullPath);
+						ImGui::CloseCurrentPopup();
+					}
+				}
+				if (!m_cachedCustomShapeEntries.empty())
+				{
+					ImGui::Separator();
+				}
+				if (ImGui::Selectable("Browse..."))
+				{
+					m_hasPendingCustomShapePos = false;
+					openCustomShapeDialog();
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::EndPopup();
+			}
+
+			// List of cluster shapes
+			if (m_shapes.empty())
+			{
+				ImGui::Spacing();
+				ImGui::TextDisabled("No shapes in cluster.");
+				return;
+			}
+
+			Entity toDelete = INVALID_ENTITY;
+			ImGui::BeginChild("##ShapesList", ImVec2(0.0f, 145.0f), true);
+			for (size_t i = 0; i < m_shapes.size(); ++i)
+			{
+				Entity se = m_shapes[i];
+				if (!m_tempRegistry->isEntityAlive(se) || !m_tempRegistry->hasComponent<Shape>(se))
+					continue;
+				const auto& s = m_tempRegistry->getComponent<Shape>(se);
+				const std::string baseName = m_tempSvc->names().hasName(se)
+												 ? m_tempSvc->names().getEntityName(se)
+												 : Shared::getShapeDisplayName(s, m_tempSvc->shapes());
+				const bool hasBind = m_tempRegistry->hasComponent<ShapeParamBindings>(se) &&
+									 m_tempRegistry->getComponent<ShapeParamBindings>(se).hasAnyBinding();
+				const std::string prefix =
+					(s.layer == Shape::GLOBAL_LAYER) ? "[G] " : ("[L" + std::to_string(s.layer) + "] ");
+				const std::string suffix = hasBind ? " [B]" : "";
+				const std::string label = prefix + baseName + suffix + " (#" + std::to_string(se.id) + ")";
+
+				ImGui::PushID(static_cast<int>(se.id));
+				const bool selected = (m_selectedShape == se);
+				const float rowW = ImGui::GetContentRegionAvail().x;
+				if (ImGui::Selectable(label.c_str(), selected, 0, ImVec2((std::max)(60.0f, rowW - 28.0f), 0.0f)))
+				{
+					selectShape(se);
+				}
+				bool rowHovered = ImGui::IsItemHovered();
+				ImGui::SameLine();
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.2f, 0.2f, 0.85f));
+				if (ImGui::SmallButton("X"))
+				{
+					toDelete = se;
+				}
+				rowHovered |= ImGui::IsItemHovered();
+				ImGui::PopStyleColor();
+				if (rowHovered)
+				{
+					m_uiHoveredShape = se;
+				}
+				ImGui::PopID();
+			}
+			ImGui::EndChild();
+
+			if (toDelete != INVALID_ENTITY)
+			{
+				pushUndoState();
+				removeShapeEntity(toDelete);
+			}
+
+			// Inspector for the selected shape
+			if (isValidEntityId(m_selectedShape) && m_tempRegistry->isEntityAlive(m_selectedShape) &&
+				m_tempRegistry->hasComponent<Shape>(m_selectedShape))
+			{
+				ImGui::Spacing();
+				ImGui::Separator();
+				renderSelectedShapeInspector();
+			}
+		}
+
+		void renderSelectedShapeInspector()
+		{
+			if (!isValidEntityId(m_selectedShape) || !m_tempRegistry->isEntityAlive(m_selectedShape) ||
+				!m_tempRegistry->hasComponent<Shape>(m_selectedShape))
+			{
+				return;
+			}
+			if (m_shapeNameEntity != m_selectedShape)
+			{
+				m_shapeNameEntity = m_selectedShape;
+				const std::string curName = m_tempSvc->names().hasName(m_selectedShape)
+												? m_tempSvc->names().getEntityName(m_selectedShape)
+												: "";
+				std::snprintf(m_shapeNameBuf, sizeof(m_shapeNameBuf), "%s", curName.c_str());
+			}
+			const bool submittedShapeName = ImGui::InputText(
+				"Local Name##ShapeName", m_shapeNameBuf, sizeof(m_shapeNameBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+			if (submittedShapeName || ImGui::IsItemDeactivatedAfterEdit())
+			{
+				const std::string newName(m_shapeNameBuf);
+				const std::string oldName = m_tempSvc->names().hasName(m_selectedShape)
+												? m_tempSvc->names().getEntityName(m_selectedShape)
+												: "";
+				if (newName != oldName)
+				{
+					pushUndoState();
+					if (!newName.empty())
+					{
+						m_tempSvc->names().setName(m_selectedShape, newName);
+					}
+					else
+					{
+						m_tempSvc->names().removeName(m_selectedShape);
+					}
+				}
+			}
+
+			const Entity camEntity = m_tempSvc->render().getCameraEntity();
+			Shared::ShapeInspectorCallbacks shapeCb;
+			shapeCb.syncTransformOnPosDrag = false;
+			shapeCb.onBeforeEdit = [&]() { pushUndoState(); };
+			shapeCb.onModified = [&](uint32_t) { m_tempSvc->render().forceShaderRefresh2D(); };
+			shapeCb.onEditCustomShape = [&](const std::string& filePath)
+			{ ToolsSession::getInstance().openShapeInEditor(*m_tempSvc, SCENE_CLUSTER_EDITOR, filePath); };
+			shapeCb.onReloadCustomShape = [&](const std::string& filePath)
+			{
+				m_tempSvc->shapes().reloadCustomShape(filePath);
+				m_tempSvc->render().forceShaderRefresh2D();
+			};
+			shapeCb.onRemoveShape = [&](Entity ent)
+			{
+				pushUndoState();
+				removeShapeEntity(ent);
+			};
+			shapeCb.onSetLayer = [&](Entity ent, uint16_t newLayer)
+			{
+				pushUndoState();
+				if (Shared::setShapeLayer(*m_tempRegistry, ent, newLayer, camEntity, &m_tempSvc->serialization()))
+				{
+					rebuildShapesOrder();
+					m_tempSvc->render().forceShaderRefresh2D();
+				}
+			};
+			shapeCb.onMoveOrder = [&](Entity ent, int delta)
+			{
+				pushUndoState();
+				if (Shared::moveShapeOrderInLayer(*m_tempRegistry, ent, delta, camEntity, &m_tempSvc->serialization()))
+				{
+					rebuildShapesOrder();
+					m_tempSvc->render().forceShaderRefresh2D();
+				}
+			};
+			shapeCb.onMoveToEdge = [&](Entity ent, bool toEnd)
+			{
+				pushUndoState();
+				if (Shared::moveShapeToLayerEdge(*m_tempRegistry, ent, toEnd, camEntity, &m_tempSvc->serialization()))
+				{
+					rebuildShapesOrder();
+					m_tempSvc->render().forceShaderRefresh2D();
+				}
+			};
+
+			Shared::renderShapeInspector(m_selectedShape, *m_tempRegistry, *m_tempSvc,
+										 m_tempSvc->render().getContext2D(), m_shapeInspectorState, shapeCb);
+
+			Shared::ShapeBindingInspectorCallbacks bindCb;
+			bindCb.onBeforeEdit = [&]() { pushUndoState(); };
+			bindCb.onModified = [&]() { m_tempSvc->render().forceShaderRefresh2D(); };
+			bindCb.getCandidates = [&]() -> std::vector<Shared::ShapeBindingCandidate>
+			{
+				std::vector<Shared::ShapeBindingCandidate> out;
+				out.reserve(m_balls.size());
+				for (const auto& b : m_balls)
+				{
+					if (m_tempRegistry->isEntityAlive(b.entity) && hasTransform(b.entity))
+					{
+						out.push_back({b.entity, formatBallLabel(b.entity)});
+					}
+				}
+				return out;
+			};
+			bindCb.onStartViewportPick = [&](const Shared::ShapeBindingPickRequest& req) { m_bindingPick = req; };
+
+			Shared::renderShapeBindingInspector(m_selectedShape, *m_tempRegistry, *m_tempSvc, &m_bindingPick, bindCb);
 		}
 
 		void loadCluster(const std::string& path, bool addToRecent = true, bool preserveSuppress = false)
@@ -6135,6 +8018,7 @@ namespace WeirdEngine::Tools
 			clearCluster();
 			clearUndoHistory();
 			markClusterClean();
+			syncResourceBasePath(path);
 
 			m_currentFilePath = path;
 			if (!preserveSuppress)
@@ -6151,96 +8035,28 @@ namespace WeirdEngine::Tools
 				std::snprintf(m_fileNameBuf, sizeof(m_fileNameBuf), "%s", stem.c_str());
 			}
 
-			// Remember constraint count before loading so we can find new ones
-			size_t prevSpringCount = m_tempRegistry->getComponentArray<Spring>()->getSize();
-			size_t prevDistCount = m_tempRegistry->getComponentArray<DistanceConstraint>()->getSize();
+			// Load the file via SceneSerializer (passing outEntities avoids overwriting ClusterEditor materials)
+			SceneSerializer::NameMap loadedNames;
+			std::vector<Entity> loadedEntities;
+			SceneSerializer::load(*this, path, &loadedNames, false, &loadedEntities);
 
-			// Load the file — creates new entities / rigid bodies / constraints
-			NameMap loadedTags = m_tempSvc->serialization().loadWeirdFile(path);
-
-			// Apply loaded tags to the scene
-			for (const auto& [name, entity] : loadedTags)
+			for (const auto& [name, entity] : loadedNames)
 			{
 				m_tempSvc->names().setName(entity, name);
 			}
 
-			// Collect new balls: find entities with both Dot and RigidBody2D
-			// that are not already tracked
-			auto dotArray = m_tempRegistry->getComponentArray<Dot>();
-			auto rbArray = m_tempRegistry->getComponentArray<RigidBody2D>();
-
-			// Build a set of already-tracked entities for fast lookup
-			std::unordered_set<Entity> existingBalls;
-			for (const auto& b : m_balls)
-				existingBalls.insert(b.entity);
-
-			// Map from simulationId → entity for newly loaded balls
-			std::unordered_map<SimulationID, Entity> simIdToEntity;
-
-			for (size_t i = 0; i < rbArray->getSize(); i++)
-			{
-				Entity e = rbArray->getEntityAtIdx(i);
-				if (existingBalls.count(e))
-					continue;
-				if (!dotArray->hasData(e))
-					continue;
-
-				auto& rb = rbArray->getDataAtIdx(i);
-				SimulationID simId = rb.simulationId;
-				m_balls.push_back({e, simId});
-				simIdToEntity[simId] = e;
-			}
-
-			// Collect constraints
-			auto springArray = m_tempRegistry->getComponentArray<Spring>();
-			size_t newSprings = 0;
-			for (size_t i = prevSpringCount; i < springArray->getSize(); i++)
-			{
-				Entity springEnt = springArray->getEntityAtIdx(i);
-				auto& spring = springArray->getDataAtIdx(i);
-
-				Entity a = spring.entityA;
-				Entity b = spring.entityB;
-
-				if (!hasTransform(a) || !hasTransform(b))
-					continue;
-				if (!m_tempRegistry->hasComponent<RigidBody2D>(a) || !m_tempRegistry->hasComponent<RigidBody2D>(b))
-					continue;
-
-				SimulationID idA = m_tempRegistry->getComponent<RigidBody2D>(a).simulationId;
-				SimulationID idB = m_tempRegistry->getComponent<RigidBody2D>(b).simulationId;
-				m_links.push_back({a, b, idA, idB, spring.restDistance, LinkType::Spring, springEnt});
-				newSprings++;
-			}
-
-			auto distArray = m_tempRegistry->getComponentArray<DistanceConstraint>();
-			size_t newDists = 0;
-			for (size_t i = prevDistCount; i < distArray->getSize(); i++)
-			{
-				Entity distEnt = distArray->getEntityAtIdx(i);
-				auto& dist = distArray->getDataAtIdx(i);
-
-				Entity a = dist.entityA;
-				Entity b = dist.entityB;
-
-				if (!hasTransform(a) || !hasTransform(b))
-					continue;
-				if (!m_tempRegistry->hasComponent<RigidBody2D>(a) || !m_tempRegistry->hasComponent<RigidBody2D>(b))
-					continue;
-
-				SimulationID idA = m_tempRegistry->getComponent<RigidBody2D>(a).simulationId;
-				SimulationID idB = m_tempRegistry->getComponent<RigidBody2D>(b).simulationId;
-				m_links.push_back({a, b, idA, idB, dist.distance, LinkType::Distance, distEnt});
-				newDists++;
-			}
+			rebuildTrackedEntitiesFromRegistry();
+			ShapeBindingSystem::update(*m_tempRegistry);
+			m_tempSvc->render().forceShaderRefresh2D();
 
 			if (m_menuBarHeight > 0.0f)
 			{
 				frameCluster();
 			}
 
-			std::string loadMsg = "[ClusterEditor] Loaded " + std::to_string(simIdToEntity.size()) + " balls and " +
-								  std::to_string(newSprings + newDists) + " links from " + path;
+			std::string loadMsg = "[ClusterEditor] Loaded " + std::to_string(m_balls.size()) + " balls, " +
+								  std::to_string(m_links.size()) + " links, and " + std::to_string(m_shapes.size()) +
+								  " shapes from " + path;
 			WeirdEngine::Logger::log(loadMsg);
 		}
 

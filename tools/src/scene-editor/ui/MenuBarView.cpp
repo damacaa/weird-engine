@@ -150,6 +150,12 @@ namespace WeirdEngine::Tools::SceneEd
 				{
 					sceneOps.ungroupSelected();
 				}
+				if (ImGui::MenuItem("Convert Group to Cluster...", nullptr, false,
+									!ctx.isSimulating && ctx.selectedGroupId != 0 &&
+										sceneOps.canConvertGroupToCluster(ctx.selectedGroupId)))
+				{
+					sceneOps.requestConvertGroupToCluster(ctx.selectedGroupId);
+				}
 				if (ImGui::MenuItem("New Empty Group", nullptr))
 				{
 					sceneOps.createGroup();
@@ -202,6 +208,8 @@ namespace WeirdEngine::Tools::SceneEd
 				ImGui::EndMenu();
 			}
 
+			const size_t missingCount = sceneOps.getMissingAssetCount();
+
 			if (ImGui::BeginMenu("Tools"))
 			{
 				if (ctx.services != nullptr)
@@ -212,6 +220,13 @@ namespace WeirdEngine::Tools::SceneEd
 				if (ImGui::MenuItem("Reload All Clusters from Files"))
 				{
 					sceneOps.reloadAllClusters();
+				}
+				const std::string fixMissingLabel =
+					missingCount > 0 ? ("Fix Missing Assets (" + std::to_string(missingCount) + ")...")
+									 : "Fix Missing Assets...";
+				if (ImGui::MenuItem(fixMissingLabel.c_str()))
+				{
+					sceneOps.requestOpenMissingAssetsModal();
 				}
 				ImGui::Separator();
 				if (ImGui::MenuItem("+ New Cluster in Assets..."))
@@ -255,6 +270,25 @@ namespace WeirdEngine::Tools::SceneEd
 				{ sceneOps.saveBeforeProceed(std::move(proceed)); };
 				ToolsSession::renderQuickBackMenuButton(*ctx.services, SCENE_EDITOR, confirmLeave);
 				ToolsSession::renderProjectRunMenuButton(saveBeforeRun);
+			}
+
+			if (missingCount > 0)
+			{
+				ImGui::SameLine(0.0f, 8.0f);
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.42f, 0.08f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.52f, 0.14f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.34f, 0.06f, 1.0f));
+				const std::string btnLabel = "! Missing Assets (" + std::to_string(missingCount) + ")";
+				if (ImGui::Button(btnLabel.c_str()))
+				{
+					sceneOps.requestOpenMissingAssetsModal();
+				}
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("One or more cluster or custom shape files referenced by this scene could not "
+									  "be found.\nClick to relink them.");
+				}
+				ImGui::PopStyleColor(3);
 			}
 
 			float textWidth = ImGui::CalcTextSize(statusText.c_str()).x;

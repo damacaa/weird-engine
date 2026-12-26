@@ -579,11 +579,24 @@ namespace WeirdEngine::Tools::SceneEd
 			flags |= ImGuiTreeNodeFlags_Selected;
 		}
 
+		const bool assetMissing = !cluster.assetPath.empty() && sceneOps.isClusterAssetMissing(cluster.id);
 		std::string clusterLabel = "[Cluster] " + cluster.name + " (" + cluster.type + ")";
+		if (assetMissing)
+		{
+			clusterLabel += " [Missing]";
+		}
 
 		ImGui::PushID(static_cast<int>(100000 + cluster.id * 1000 + clusterIdx));
+		if (assetMissing)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.65f, 0.25f, 1.0f));
+		}
 		bool open = ImGui::TreeNodeEx((void*)(uintptr_t)(100000 + cluster.id * 1000 + clusterIdx), flags, "%s",
 									  clusterLabel.c_str());
+		if (assetMissing)
+		{
+			ImGui::PopStyleColor();
+		}
 
 		ctx.visibleHierarchyItems.push_back({HierarchyItemType::Cluster, cluster.id});
 
@@ -610,13 +623,23 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 			if (!cluster.assetPath.empty())
 			{
-				if (ImGui::MenuItem("Reload from File"))
+				if (assetMissing)
 				{
-					sceneOps.reloadCluster(cluster.id);
+					if (ImGui::MenuItem("Fix Missing Asset..."))
+					{
+						sceneOps.requestOpenMissingAssetsModal();
+					}
 				}
-				if (ImGui::MenuItem("Edit in Cluster Editor"))
+				else
 				{
-					toolsMgr.launchClusterEditor(cluster.assetPath);
+					if (ImGui::MenuItem("Reload from File"))
+					{
+						sceneOps.reloadCluster(cluster.id);
+					}
+					if (ImGui::MenuItem("Edit in Cluster Editor"))
+					{
+						toolsMgr.launchClusterEditor(cluster.assetPath);
+					}
 				}
 			}
 			if (sceneOps.canGroupSelected())
@@ -775,6 +798,11 @@ namespace WeirdEngine::Tools::SceneEd
 				}
 			}
 			ImGui::Separator();
+			if (ImGui::MenuItem("Convert to Cluster...", nullptr, false,
+								!ctx.isSimulating && sceneOps.canConvertGroupToCluster(group.id)))
+			{
+				sceneOps.requestConvertGroupToCluster(group.id);
+			}
 			if (ImGui::MenuItem("Ungroup", "Ctrl+Shift+G"))
 			{
 				sceneOps.selectGroup(group.id);

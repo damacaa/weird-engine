@@ -1,14 +1,17 @@
 #include "scene-editor/services/SceneOperations.h"
+#include "shared/ShapeEditorUtils.h"
 
 #include "ToolsSession.h"
 #include "weird-engine.h"
 #include "weird-engine/components/FlyMovement.h"
 #include "weird-engine/components/FlyMovement2D.h"
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/math/Default2DSDFs.h"
 #include "weird-engine/SceneSerializer.h"
 #include "weird-engine/systems/PhysicsSystem2D.h"
 #include "weird-engine/systems/Shape2DPacking.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-physics/components/DistanceConstraint.h"
 #include "weird-physics/components/RigidBody.h"
 #include "weird-physics/components/Spring.h"
@@ -51,6 +54,139 @@ namespace WeirdEngine::Tools::SceneEd
 				ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 			}
 			return s;
+		}
+
+		size_t levenshteinDistance(const std::string& a, const std::string& b)
+		{
+			const size_t n = a.size();
+			const size_t m = b.size();
+			if (n == 0)
+			{
+				return m;
+			}
+			if (m == 0)
+			{
+				return n;
+			}
+			std::vector<size_t> prev(m + 1);
+			std::vector<size_t> curr(m + 1);
+			for (size_t j = 0; j <= m; ++j)
+			{
+				prev[j] = j;
+			}
+			for (size_t i = 1; i <= n; ++i)
+			{
+				curr[0] = i;
+				for (size_t j = 1; j <= m; ++j)
+				{
+					const size_t cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+					curr[j] = (std::min)({prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost});
+				}
+				std::swap(prev, curr);
+			}
+			return prev[m];
+		}
+
+		std::string suggestReplacementAssetPath(const std::string& missingPath,
+												const std::vector<AssetInfo>& candidates)
+		{
+			if (missingPath.empty() || candidates.empty())
+			{
+				return {};
+			}
+
+			std::string cleanMissing = missingPath;
+			std::replace(cleanMissing.begin(), cleanMissing.end(), '\\', '/');
+			std::filesystem::path missingP(cleanMissing);
+			const std::string missingFilenameLower = toLowerAscii(missingP.filename().string());
+			const std::string missingStemLower = toLowerAscii(missingP.stem().string());
+			const std::string missingParentLower = toLowerAscii(missingP.parent_path().generic_string());
+
+			int bestScore = 0;
+			std::string bestPath;
+			for (const auto& cand : candidates)
+			{
+				const std::string candFilenameLower = toLowerAscii(cand.fileName);
+				const std::string candStemLower = toLowerAscii(cand.stem);
+				const std::string candParentLower =
+					toLowerAscii(std::filesystem::path(cand.relativePath).parent_path().generic_string());
+
+				int score = 0;
+				if (!missingFilenameLower.empty() && candFilenameLower == missingFilenameLower)
+				{
+					score = 1000;
+					if (!missingParentLower.empty() && candParentLower == missingParentLower)
+					{
+						score += 50;
+					}
+				}
+				else if (!missingStemLower.empty() && candStemLower == missingStemLower)
+				{
+					score = 900;
+				}
+				else if (!missingStemLower.empty() && !candStemLower.empty())
+				{
+					const size_t d = levenshteinDistance(missingStemLower, candStemLower);
+					const size_t maxAllowed = (std::max)(static_cast<size_t>(2),
+														 (std::max)(missingStemLower.size(), candStemLower.size()) / 3);
+					if (d <= maxAllowed)
+					{
+						score = 500 - static_cast<int>(d) * 60;
+					}
+				}
+
+				if (score > bestScore)
+				{
+					bestScore = score;
+					bestPath = cand.fullPath.string();
+				}
+			}
+
+			return (bestScore > 0) ? bestPath : std::string();
+		}
+
+		std::string sanitizeClusterFileName(std::string name)
+		{
+			if (name.ends_with(".weirdcluster"))
+			{
+				name = name.substr(0, name.size() - 13);
+			}
+			for (char& c : name)
+			{
+				if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' ||
+					c == '|')
+				{
+					c = '_';
+				}
+			}
+			while (!name.empty() && (std::isspace(static_cast<unsigned char>(name.front())) || name.front() == '.'))
+			{
+				name.erase(name.begin());
+			}
+			while (!name.empty() && (std::isspace(static_cast<unsigned char>(name.back())) || name.back() == '.'))
+			{
+				name.pop_back();
+			}
+			if (name.empty())
+			{
+				name = "NewCluster";
+			}
+			return name;
+		}
+
+		bool isPureConstraintEntity(const Registry& registry, Entity e)
+		{
+			return (registry.hasComponent<Spring>(e) || registry.hasComponent<DistanceConstraint>(e)) &&
+				   !registry.hasComponent<Transform>(e) && !registry.hasComponent<Shape>(e) &&
+				   !registry.hasComponent<UIShape>(e) && !registry.hasComponent<Dot>(e) &&
+				   !registry.hasComponent<TextRenderer>(e) && !registry.hasComponent<UITextRenderer>(e) &&
+				   !registry.hasComponent<Light2DComponent>(e);
+		}
+
+		bool hasActiveShapeBindingsJson(const nlohmann::json& ej)
+		{
+			return ej.contains("shapeParamBindings") && ej["shapeParamBindings"].is_array() &&
+				   !ej["shapeParamBindings"].empty();
 		}
 
 		void findCustomShapePositionIndices(const CustomShapeData& customData, int& outPosXIdx, int& outPosYIdx,
@@ -699,6 +835,8 @@ namespace WeirdEngine::Tools::SceneEd
 		m_ctx.groups.clear();
 		m_ctx.nextGroupId = 1;
 		m_ctx.clusterRestData.clear();
+		m_ctx.missingAssets.clear();
+		m_ctx.missingShapeAssetRefs.clear();
 		m_ctx.currentScenePath.clear();
 		m_ctx.isSceneDirty = false;
 		m_ctx.sceneUpdatedFromAssets = false;
@@ -745,10 +883,18 @@ namespace WeirdEngine::Tools::SceneEd
 	void SceneOperations::loadScene(const std::string& path)
 	{
 		resetSceneContents();
+		std::unordered_map<Entity, Entity> newToSaved;
 		if (m_ctx.scene)
 		{
-			SceneSerializer::load(reinterpret_cast<Scene&>(*m_ctx.scene), path);
+			SceneSerializer::load(reinterpret_cast<Scene&>(*m_ctx.scene), path, nullptr, true, nullptr, &newToSaved);
 		}
+		std::unordered_map<Entity, Entity> savedToNew;
+		savedToNew.reserve(newToSaved.size());
+		for (const auto& [newEnt, savedEnt] : newToSaved)
+		{
+			savedToNew[savedEnt] = newEnt;
+		}
+		ShapeBindingSystem::update(*m_ctx.registry);
 		syncAllConstraintsClusterMembership();
 		m_ctx.currentScenePath = path;
 		m_ctx.isSceneDirty = false;
@@ -765,6 +911,53 @@ namespace WeirdEngine::Tools::SceneEd
 				inFile >> j;
 				inFile.close();
 
+				if (j.contains("entities") && j["entities"].is_array())
+				{
+					for (const auto& ej : j["entities"])
+					{
+						if (!ej.is_object() || !ej.contains("id") || !ej["id"].is_number_unsigned())
+						{
+							continue;
+						}
+						Entity savedEnt = static_cast<Entity>(ej["id"].get<uint32_t>());
+						auto it = savedToNew.find(savedEnt);
+						if (it == savedToNew.end() || !m_ctx.registry->isEntityAlive(it->second))
+						{
+							continue;
+						}
+						Entity liveEnt = it->second;
+
+						if (ej.contains("shape") && ej["shape"].is_object() && ej["shape"].contains("assetPath") &&
+							ej["shape"]["assetPath"].is_string() && m_ctx.registry->hasComponent<Shape>(liveEnt))
+						{
+							const std::string shapeAssetPath = ej["shape"]["assetPath"].get<std::string>();
+							if (!shapeAssetPath.empty())
+							{
+								const auto& s = m_ctx.registry->getComponent<Shape>(liveEnt);
+								if (m_ctx.services->shapes().getCustomShapeData(s.distanceFieldId) == nullptr)
+								{
+									m_ctx.missingShapeAssetRefs.push_back({liveEnt, false, shapeAssetPath});
+								}
+							}
+						}
+
+						if (ej.contains("uiShape") && ej["uiShape"].is_object() &&
+							ej["uiShape"].contains("assetPath") && ej["uiShape"]["assetPath"].is_string() &&
+							m_ctx.registry->hasComponent<UIShape>(liveEnt))
+						{
+							const std::string uiShapeAssetPath = ej["uiShape"]["assetPath"].get<std::string>();
+							if (!uiShapeAssetPath.empty())
+							{
+								const auto& s = m_ctx.registry->getComponent<UIShape>(liveEnt);
+								if (m_ctx.services->shapes().getCustomShapeData(s.distanceFieldId) == nullptr)
+								{
+									m_ctx.missingShapeAssetRefs.push_back({liveEnt, true, uiShapeAssetPath});
+								}
+							}
+						}
+					}
+				}
+
 				if (j.contains("editorGroups") && j["editorGroups"].is_array())
 				{
 					for (const auto& gj : j["editorGroups"])
@@ -776,10 +969,20 @@ namespace WeirdEngine::Tools::SceneEd
 						{
 							for (const auto& ej : gj["entities"])
 							{
-								Entity e = static_cast<Entity>(ej.get<uint32_t>());
-								if (m_ctx.registry->isEntityAlive(e))
+								if (!ej.is_number_unsigned())
 								{
-									g.entities.push_back(e);
+									continue;
+								}
+								Entity savedEnt = static_cast<Entity>(ej.get<uint32_t>());
+								auto it = savedToNew.find(savedEnt);
+								if (it == savedToNew.end() || !m_ctx.registry->isEntityAlive(it->second))
+								{
+									continue;
+								}
+								Entity mappedEnt = it->second;
+								if (std::find(g.entities.begin(), g.entities.end(), mappedEnt) == g.entities.end())
+								{
+									g.entities.push_back(mappedEnt);
 								}
 							}
 						}
@@ -787,8 +990,13 @@ namespace WeirdEngine::Tools::SceneEd
 						{
 							for (const auto& cj : gj["clusterIds"])
 							{
+								if (!cj.is_number_unsigned())
+								{
+									continue;
+								}
 								uint32_t cId = cj.get<uint32_t>();
-								if (m_ctx.services->clusters().getById(cId))
+								if (m_ctx.services->clusters().getById(cId) != nullptr &&
+									std::find(g.clusterIds.begin(), g.clusterIds.end(), cId) == g.clusterIds.end())
 								{
 									g.clusterIds.push_back(cId);
 								}
@@ -804,6 +1012,7 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			Logger::log("[SceneEditor] Error loading editor groups: " + std::string(ex.what()));
 		}
+		cleanGroups();
 
 		// Check if any cluster instance's asset file on disk has been modified since the scene was saved
 		std::error_code sceneTimeEc;
@@ -837,6 +1046,13 @@ namespace WeirdEngine::Tools::SceneEd
 			{
 				m_ctx.sceneUpdatedFromAssets = true;
 			}
+		}
+
+		refreshMissingAssets(true);
+		if (!m_ctx.missingAssets.empty())
+		{
+			Logger::log("[SceneEditor] Detected " + std::to_string(m_ctx.missingAssets.size()) +
+						" missing asset reference(s). Use Tools -> Fix Missing Assets... to repair.");
 		}
 
 		resetUndoBaseline(m_ctx.isSceneDirty);
@@ -878,6 +1094,7 @@ namespace WeirdEngine::Tools::SceneEd
 				inFile >> j;
 				inFile.close();
 
+				cleanGroups();
 				nlohmann::json groupsJson = nlohmann::json::array();
 				for (const auto& g : m_ctx.groups)
 				{
@@ -1019,14 +1236,21 @@ namespace WeirdEngine::Tools::SceneEd
 		std::string loadPath;
 		std::string savePath;
 		bool saveCancelled = false;
+		MissingAssetKind browseKind = MissingAssetKind::Cluster;
+		std::string browseOriginalPath;
+		std::string browsePickedPath;
 		{
 			std::lock_guard<std::mutex> lock(m_ctx.fileMutex);
 			loadPath = std::move(m_ctx.pendingLoadScenePath);
 			savePath = std::move(m_ctx.pendingSaveScenePath);
 			saveCancelled = m_ctx.pendingSaveSceneCancelled;
+			browseKind = m_ctx.pendingBrowseAssetKind;
+			browseOriginalPath = m_ctx.pendingBrowseOriginalPath;
+			browsePickedPath = std::move(m_ctx.pendingBrowsePickedPath);
 			m_ctx.pendingLoadScenePath.clear();
 			m_ctx.pendingSaveScenePath.clear();
 			m_ctx.pendingSaveSceneCancelled = false;
+			m_ctx.pendingBrowsePickedPath.clear();
 		}
 
 		if (!loadPath.empty())
@@ -1041,6 +1265,35 @@ namespace WeirdEngine::Tools::SceneEd
 		else if (saveCancelled)
 		{
 			m_ctx.unsavedPrompt.notifySaveFinished(false);
+		}
+		if (!browsePickedPath.empty())
+		{
+			m_ctx.project.scanAssets();
+			for (auto& entry : m_ctx.missingAssets)
+			{
+				if (entry.kind == browseKind && entry.assetPath == browseOriginalPath)
+				{
+					entry.selectedReplacementPath = browsePickedPath;
+					entry.isAutoSuggested = false;
+					break;
+				}
+			}
+		}
+	}
+
+	void SDLCALL SceneOperations::onBrowseMissingAssetCallback(void* userdata, const char* const* filelist,
+															   int /*filter*/)
+	{
+		auto* self = static_cast<SceneOperations*>(userdata);
+		if (!self || !filelist || !*filelist)
+		{
+			return;
+		}
+		std::lock_guard<std::mutex> liveLock(liveSceneOpsMutex());
+		if (liveSceneOps().count(self) > 0)
+		{
+			std::lock_guard<std::mutex> lock(self->m_ctx.fileMutex);
+			self->m_ctx.pendingBrowsePickedPath = *filelist;
 		}
 	}
 
@@ -1100,64 +1353,7 @@ namespace WeirdEngine::Tools::SceneEd
 		s.material = 1;
 		s.smoothFactor = 1.0f;
 
-		// Defaults for canonical 2D shapes
-		if (shapeType == DefaultShapes::Circle)
-		{
-			s.parameters[DefaultShapes::Circle::PosX] = pos.x;
-			s.parameters[DefaultShapes::Circle::PosY] = pos.y;
-			s.parameters[DefaultShapes::Circle::Radius] = 1.5f;
-		}
-		else if (shapeType == DefaultShapes::Box)
-		{
-			s.parameters[DefaultShapes::Box::PosX] = pos.x;
-			s.parameters[DefaultShapes::Box::PosY] = pos.y;
-			s.parameters[DefaultShapes::Box::SizeX] = 2.0f;
-			s.parameters[DefaultShapes::Box::SizeY] = 1.0f;
-		}
-		else if (shapeType == DefaultShapes::Triangle)
-		{
-			s.parameters[DefaultShapes::Triangle::PosX] = pos.x;
-			s.parameters[DefaultShapes::Triangle::PosY] = pos.y;
-			s.parameters[DefaultShapes::Triangle::Width] = 2.0f;
-			s.parameters[DefaultShapes::Triangle::Height] = 2.0f;
-		}
-		else if (shapeType == DefaultShapes::Line)
-		{
-			s.parameters[DefaultShapes::Line::StartX] = pos.x - 1.5f;
-			s.parameters[DefaultShapes::Line::StartY] = pos.y;
-			s.parameters[DefaultShapes::Line::EndX] = pos.x + 1.5f;
-			s.parameters[DefaultShapes::Line::EndY] = pos.y;
-			s.parameters[DefaultShapes::Line::Width] = 0.15f;
-		}
-		else if (shapeType == DefaultShapes::Ramp)
-		{
-			s.parameters[DefaultShapes::Ramp::PosX] = pos.x;
-			s.parameters[DefaultShapes::Ramp::PosY] = pos.y;
-			s.parameters[DefaultShapes::Ramp::Width] = 3.0f;
-			s.parameters[DefaultShapes::Ramp::Height] = 1.5f;
-			s.parameters[DefaultShapes::Ramp::Skew] = 0.5f;
-		}
-		else if (shapeType == DefaultShapes::Star)
-		{
-			s.parameters[DefaultShapes::Star::PosX] = pos.x;
-			s.parameters[DefaultShapes::Star::PosY] = pos.y;
-			s.parameters[DefaultShapes::Star::Radius] = 1.5f;
-			s.parameters[DefaultShapes::Star::Displacement] = 0.5f;
-			s.parameters[DefaultShapes::Star::Points] = 5.0f;
-			s.parameters[DefaultShapes::Star::Speed] = 0.0f;
-		}
-		else if (shapeType == DefaultShapes::SineWave)
-		{
-			s.parameters[DefaultShapes::SineWave::Amplitude] = 1.0f;
-			s.parameters[DefaultShapes::SineWave::Period] = 1.0f;
-			s.parameters[DefaultShapes::SineWave::Speed] = 0.0f;
-			s.parameters[DefaultShapes::SineWave::Offset] = pos.y;
-		}
-		else
-		{
-			s.parameters[0] = pos.x;
-			s.parameters[1] = pos.y;
-		}
+		Shared::initDefaultShapeParameters(s, shapeType, pos);
 
 		m_ctx.registry->setComponentDirty(s);
 		m_ctx.worldRenderContext->shapesNeedUpdate = true;
@@ -1216,6 +1412,7 @@ namespace WeirdEngine::Tools::SceneEd
 	void SceneOperations::spawnCluster(const std::string& assetPath, vec2 pos)
 	{
 		auto& cluster = m_ctx.services->clusters().instantiate(assetPath, pos);
+		ShapeBindingSystem::update(*m_ctx.registry);
 		syncAllConstraintsClusterMembership();
 		selectCluster(cluster.id, false);
 		m_ctx.shiftAnchorItem = {HierarchyItemType::Cluster, cluster.id};
@@ -1330,10 +1527,16 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		if (m_ctx.registry->hasComponent<Shape>(e))
 		{
-			auto& s = m_ctx.registry->getComponent<Shape>(e);
-			offsetShapeParameters(s, delta);
-			m_ctx.registry->setComponentDirty(s);
+			const bool hasBindings = m_ctx.registry->hasComponent<ShapeParamBindings>(e) &&
+									 m_ctx.registry->getComponent<ShapeParamBindings>(e).hasAnyBinding();
+			if (!hasBindings)
+			{
+				auto& s = m_ctx.registry->getComponent<Shape>(e);
+				offsetShapeParameters(s, delta);
+				m_ctx.registry->setComponentDirty(s);
+			}
 		}
+		ShapeBindingSystem::update(*m_ctx.registry);
 		if (m_ctx.services)
 		{
 			m_ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::Position);
@@ -1457,20 +1660,49 @@ namespace WeirdEngine::Tools::SceneEd
 
 	vec2 SceneOperations::computeClusterCentroid(const ClusterInstance& cluster) const
 	{
-		vec2 centroid(0.0f);
-		size_t count = 0;
+		vec2 transformCentroid(0.0f);
+		size_t transformCount = 0;
+		vec2 shapeCentroid(0.0f);
+		size_t shapeCount = 0;
+		vec2 anyShapeCentroid(0.0f);
+		size_t anyShapeCount = 0;
+
 		for (Entity e : cluster.entities)
 		{
 			if (m_ctx.registry->hasComponent<Transform>(e))
 			{
-				centroid += vec2(m_ctx.registry->getComponent<Transform>(e).position);
-				count++;
+				transformCentroid += vec2(m_ctx.registry->getComponent<Transform>(e).position);
+				++transformCount;
+			}
+			else if (m_ctx.registry->hasComponent<Shape>(e))
+			{
+				const bool hasBindings = m_ctx.registry->hasComponent<ShapeParamBindings>(e) &&
+										 m_ctx.registry->getComponent<ShapeParamBindings>(e).hasAnyBinding();
+				if (!hasBindings)
+				{
+					const auto& s = m_ctx.registry->getComponent<Shape>(e);
+					const vec2 p = getShapePosition(s, e);
+					anyShapeCentroid += p;
+					++anyShapeCount;
+					if (s.distanceFieldId != DefaultShapes::SineWave)
+					{
+						shapeCentroid += p;
+						++shapeCount;
+					}
+				}
 			}
 		}
-		if (count > 0)
+		if (transformCount > 0)
 		{
-			centroid /= static_cast<float>(count);
-			return centroid;
+			return transformCentroid / static_cast<float>(transformCount);
+		}
+		if (shapeCount > 0)
+		{
+			return shapeCentroid / static_cast<float>(shapeCount);
+		}
+		if (anyShapeCount > 0)
+		{
+			return anyShapeCentroid / static_cast<float>(anyShapeCount);
 		}
 		return cluster.position;
 	}
@@ -1497,8 +1729,13 @@ namespace WeirdEngine::Tools::SceneEd
 				{
 					std::vector<vec2> positions;
 					std::vector<float> rotations;
-					vec2 centroid(0.0f);
-					size_t count = 0;
+					vec2 transformCentroid(0.0f);
+					size_t transformCount = 0;
+					vec2 shapeCentroid(0.0f);
+					size_t shapeCount = 0;
+					vec2 anyShapeCentroid(0.0f);
+					size_t anyShapeCount = 0;
+					size_t entityIdx = 0;
 					for (const auto& ej : j["entities"])
 					{
 						vec2 p(0.0f);
@@ -1510,8 +1747,8 @@ namespace WeirdEngine::Tools::SceneEd
 							{
 								p.x = ej["transform"]["position"][0].get<float>();
 								p.y = ej["transform"]["position"][1].get<float>();
-								centroid += p;
-								count++;
+								transformCentroid += p;
+								++transformCount;
 							}
 							if (ej["transform"].contains("rotation") && ej["transform"]["rotation"].is_array() &&
 								ej["transform"]["rotation"].size() >= 3)
@@ -1519,12 +1756,88 @@ namespace WeirdEngine::Tools::SceneEd
 								r = ej["transform"]["rotation"][2].get<float>();
 							}
 						}
+						else if (ej.contains("shape") && ej["shape"].contains("parameters") &&
+								 ej["shape"]["parameters"].is_array())
+						{
+							const auto& sj = ej["shape"];
+							const auto& params = sj["parameters"];
+							const std::string typeName =
+								sj.contains("type") && sj["type"].is_string() ? sj["type"].get<std::string>() : "";
+							bool isSineWave = (typeName == "SineWave");
+							if (typeName == "Line" && params.size() >= 4)
+							{
+								p.x = (params[0].get<float>() + params[2].get<float>()) * 0.5f;
+								p.y = (params[1].get<float>() + params[3].get<float>()) * 0.5f;
+							}
+							else if (isSineWave && params.size() >= 4)
+							{
+								p.x = 0.0f;
+								p.y = params[3].get<float>();
+							}
+							else if (entityIdx < cluster.entities.size() &&
+									 m_ctx.registry->hasComponent<Shape>(cluster.entities[entityIdx]))
+							{
+								const auto& liveShape =
+									m_ctx.registry->getComponent<Shape>(cluster.entities[entityIdx]);
+								isSineWave = (liveShape.distanceFieldId == DefaultShapes::SineWave);
+								if (const auto* customData =
+										m_ctx.services->shapes().getCustomShapeData(liveShape.distanceFieldId))
+								{
+									int posXIdx = -1;
+									int posYIdx = -1;
+									bool hasNamed = false;
+									findCustomShapePositionIndices(*customData, posXIdx, posYIdx, hasNamed);
+									if (posXIdx >= 0 && posYIdx >= 0 && static_cast<size_t>(posXIdx) < params.size() &&
+										static_cast<size_t>(posYIdx) < params.size())
+									{
+										p.x = params[posXIdx].get<float>();
+										p.y = params[posYIdx].get<float>();
+									}
+									else if (!hasNamed && params.size() >= 2)
+									{
+										p.x = params[0].get<float>();
+										p.y = params[1].get<float>();
+									}
+								}
+								else if (params.size() >= 2)
+								{
+									p.x = params[0].get<float>();
+									p.y = params[1].get<float>();
+								}
+							}
+							else if (params.size() >= 2)
+							{
+								p.x = params[0].get<float>();
+								p.y = params[1].get<float>();
+							}
+
+							if (!hasActiveShapeBindingsJson(ej))
+							{
+								anyShapeCentroid += p;
+								++anyShapeCount;
+								if (!isSineWave)
+								{
+									shapeCentroid += p;
+									++shapeCount;
+								}
+							}
+						}
 						positions.push_back(p);
 						rotations.push_back(r);
+						++entityIdx;
 					}
-					if (count > 0)
+					vec2 centroid(0.0f);
+					if (transformCount > 0)
 					{
-						centroid /= static_cast<float>(count);
+						centroid = transformCentroid / static_cast<float>(transformCount);
+					}
+					else if (shapeCount > 0)
+					{
+						centroid = shapeCentroid / static_cast<float>(shapeCount);
+					}
+					else if (anyShapeCount > 0)
+					{
+						centroid = anyShapeCentroid / static_cast<float>(anyShapeCount);
 					}
 					for (const auto& p : positions)
 					{
@@ -1563,6 +1876,12 @@ namespace WeirdEngine::Tools::SceneEd
 					vec2 p(m_ctx.registry->getComponent<Transform>(e).position);
 					data.restOffsets.push_back(p - centroid);
 					data.restRotations.push_back(m_ctx.registry->getComponent<Transform>(e).rotation.z);
+				}
+				else if (m_ctx.registry->hasComponent<Shape>(e))
+				{
+					vec2 p = getEntityPosition(e);
+					data.restOffsets.push_back(p - centroid);
+					data.restRotations.push_back(0.0f);
 				}
 				else
 				{
@@ -1616,15 +1935,21 @@ namespace WeirdEngine::Tools::SceneEd
 
 			if (m_ctx.registry->hasComponent<Shape>(e))
 			{
-				auto& s = m_ctx.registry->getComponent<Shape>(e);
-				vec2 currentPos = getShapePosition(s, e);
-				vec2 delta = worldPos - currentPos;
-				offsetShapeParameters(s, delta);
-				m_ctx.registry->setComponentDirty(s);
+				const bool hasBindings = m_ctx.registry->hasComponent<ShapeParamBindings>(e) &&
+										 m_ctx.registry->getComponent<ShapeParamBindings>(e).hasAnyBinding();
+				if (!hasBindings)
+				{
+					auto& s = m_ctx.registry->getComponent<Shape>(e);
+					vec2 currentPos = getShapePosition(s, e);
+					vec2 delta = worldPos - currentPos;
+					offsetShapeParameters(s, delta);
+					m_ctx.registry->setComponentDirty(s);
+				}
 			}
 			cluster.clearOverride(e, ClusterOverrideFlag::Position | ClusterOverrideFlag::Rotation);
 		}
 
+		ShapeBindingSystem::update(*m_ctx.registry);
 		m_ctx.isSceneDirty = true;
 		m_pendingUndoSync = true;
 	}
@@ -1662,11 +1987,17 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 			if (m_ctx.registry->hasComponent<Shape>(e))
 			{
-				auto& s = m_ctx.registry->getComponent<Shape>(e);
-				offsetShapeParameters(s, delta);
-				m_ctx.registry->setComponentDirty(s);
+				const bool hasBindings = m_ctx.registry->hasComponent<ShapeParamBindings>(e) &&
+										 m_ctx.registry->getComponent<ShapeParamBindings>(e).hasAnyBinding();
+				if (!hasBindings)
+				{
+					auto& s = m_ctx.registry->getComponent<Shape>(e);
+					offsetShapeParameters(s, delta);
+					m_ctx.registry->setComponentDirty(s);
+				}
 			}
 		}
+		ShapeBindingSystem::update(*m_ctx.registry);
 	}
 
 	bool SceneOperations::reloadCluster(uint32_t clusterId)
@@ -1744,6 +2075,7 @@ namespace WeirdEngine::Tools::SceneEd
 
 		// Clear cached rest data so it's recomputed fresh from the updated file
 		m_ctx.clusterRestData.erase(clusterId);
+		ShapeBindingSystem::update(*m_ctx.registry);
 		syncAllConstraintsClusterMembership();
 
 		std::error_code ec;
@@ -1756,6 +2088,7 @@ namespace WeirdEngine::Tools::SceneEd
 		m_ctx.worldRenderContext->shapesNeedUpdate = true;
 		m_ctx.isSceneDirty = true;
 		m_pendingUndoSync = true;
+		refreshMissingAssets(false);
 		Logger::log("[SceneEditor] Reloaded cluster " + cluster->name + " from " + resolvedStr);
 		return true;
 	}
@@ -1898,6 +2231,581 @@ namespace WeirdEngine::Tools::SceneEd
 	}
 
 	// =====================================================================
+	// Missing Assets Detection & Repair
+	// =====================================================================
+
+	void SceneOperations::refreshMissingAssets(bool recomputeSuggestions)
+	{
+		if (m_ctx.services == nullptr || m_ctx.registry == nullptr)
+		{
+			return;
+		}
+
+		struct PrevSelection
+		{
+			std::string path;
+			bool isAutoSuggested = false;
+		};
+		std::unordered_map<std::string, PrevSelection> prevSelections;
+		prevSelections.reserve(m_ctx.missingAssets.size());
+		for (const auto& entry : m_ctx.missingAssets)
+		{
+			const std::string key = (entry.kind == MissingAssetKind::Cluster ? "C:" : "S:") + entry.assetPath;
+			prevSelections[key] = {entry.selectedReplacementPath, entry.isAutoSuggested};
+		}
+
+		// Clean stale shape missing refs
+		m_ctx.missingShapeAssetRefs.erase(
+			std::remove_if(m_ctx.missingShapeAssetRefs.begin(), m_ctx.missingShapeAssetRefs.end(),
+						   [this](const MissingShapeAssetRef& ref)
+						   {
+							   if (!m_ctx.registry->isEntityAlive(ref.entity))
+							   {
+								   return true;
+							   }
+							   if (ref.isUIShape)
+							   {
+								   if (!m_ctx.registry->hasComponent<UIShape>(ref.entity))
+								   {
+									   return true;
+								   }
+								   const auto& s = m_ctx.registry->getComponent<UIShape>(ref.entity);
+								   return m_ctx.services->shapes().getCustomShapeData(s.distanceFieldId) != nullptr;
+							   }
+							   if (!m_ctx.registry->hasComponent<Shape>(ref.entity))
+							   {
+								   return true;
+							   }
+							   const auto& s = m_ctx.registry->getComponent<Shape>(ref.entity);
+							   return m_ctx.services->shapes().getCustomShapeData(s.distanceFieldId) != nullptr;
+						   }),
+			m_ctx.missingShapeAssetRefs.end());
+
+		std::vector<MissingAssetEntry> entries;
+		std::unordered_map<std::string, size_t> keyToIndex;
+
+		auto getOrCreateEntry = [&](MissingAssetKind kind, const std::string& assetPath) -> MissingAssetEntry&
+		{
+			const std::string key = (kind == MissingAssetKind::Cluster ? "C:" : "S:") + assetPath;
+			auto it = keyToIndex.find(key);
+			if (it != keyToIndex.end())
+			{
+				return entries[it->second];
+			}
+			MissingAssetEntry e;
+			e.kind = kind;
+			e.assetPath = assetPath;
+			const size_t idx = entries.size();
+			entries.push_back(std::move(e));
+			keyToIndex[key] = idx;
+			return entries[idx];
+		};
+
+		// 1. Missing cluster assets
+		std::error_code ec;
+		for (const auto& c : m_ctx.services->clusters().getAll())
+		{
+			if (c.assetPath.empty())
+			{
+				continue;
+			}
+			const std::filesystem::path resolved = resolveClusterPath(c.assetPath);
+			ec.clear();
+			if (!std::filesystem::exists(resolved, ec) || ec)
+			{
+				auto& entry = getOrCreateEntry(MissingAssetKind::Cluster, c.assetPath);
+				entry.affectedClusterIds.push_back(c.id);
+				entry.affectedLabels.push_back(!c.name.empty() ? c.name : ("Cluster #" + std::to_string(c.id)));
+			}
+		}
+
+		// 2A. Missing custom shape assets that failed to load during loadScene
+		for (const auto& ref : m_ctx.missingShapeAssetRefs)
+		{
+			auto& entry = getOrCreateEntry(MissingAssetKind::CustomShape, ref.assetPath);
+			if (std::find(entry.affectedEntities.begin(), entry.affectedEntities.end(), ref.entity) ==
+				entry.affectedEntities.end())
+			{
+				entry.affectedEntities.push_back(ref.entity);
+				entry.affectedLabels.push_back(formatEntityLabel(ref.entity));
+			}
+		}
+
+		// 2B. Loaded custom shapes whose file was deleted/renamed while scene is open
+		auto checkLoadedCustomShape = [&](Entity e, ShapeId shapeId)
+		{
+			const auto* cd = m_ctx.services->shapes().getCustomShapeData(shapeId);
+			if (cd == nullptr || cd->filePath.empty())
+			{
+				return;
+			}
+			ec.clear();
+			if (!std::filesystem::exists(cd->filePath, ec) || ec)
+			{
+				std::string keyPath =
+					m_ctx.services->resources().makePortableAssetPath(cd->filePath, m_ctx.currentScenePath);
+				if (keyPath.empty())
+				{
+					keyPath = cd->filePath;
+				}
+				auto& entry = getOrCreateEntry(MissingAssetKind::CustomShape, keyPath);
+				if (std::find(entry.affectedEntities.begin(), entry.affectedEntities.end(), e) ==
+					entry.affectedEntities.end())
+				{
+					entry.affectedEntities.push_back(e);
+					entry.affectedLabels.push_back(formatEntityLabel(e));
+				}
+			}
+		};
+
+		if (auto shapeArr = m_ctx.registry->getComponentArray<Shape>())
+		{
+			for (size_t i = 0; i < shapeArr->getSize(); ++i)
+			{
+				Entity e = shapeArr->getEntityAtIdx(i);
+				if (m_ctx.registry->isEntityAlive(e))
+				{
+					checkLoadedCustomShape(e, shapeArr->getDataAtIdx(i).distanceFieldId);
+				}
+			}
+		}
+		if (auto uiShapeArr = m_ctx.registry->getComponentArray<UIShape>())
+		{
+			for (size_t i = 0; i < uiShapeArr->getSize(); ++i)
+			{
+				Entity e = uiShapeArr->getEntityAtIdx(i);
+				if (m_ctx.registry->isEntityAlive(e))
+				{
+					checkLoadedCustomShape(e, uiShapeArr->getDataAtIdx(i).distanceFieldId);
+				}
+			}
+		}
+
+		// Restore previous selections or compute auto-suggestions
+		for (auto& entry : entries)
+		{
+			const std::string key = (entry.kind == MissingAssetKind::Cluster ? "C:" : "S:") + entry.assetPath;
+			auto prevIt = prevSelections.find(key);
+			bool hasValidPrev = false;
+			if (prevIt != prevSelections.end())
+			{
+				const auto& prev = prevIt->second;
+				if (!prev.path.empty())
+				{
+					ec.clear();
+					if (std::filesystem::exists(prev.path, ec) && !ec)
+					{
+						if (!recomputeSuggestions || !prev.isAutoSuggested)
+						{
+							entry.selectedReplacementPath = prev.path;
+							entry.isAutoSuggested = prev.isAutoSuggested;
+							hasValidPrev = true;
+						}
+					}
+				}
+				else if (!recomputeSuggestions)
+				{
+					hasValidPrev = true;
+				}
+			}
+
+			if (!hasValidPrev)
+			{
+				const auto& candidates = (entry.kind == MissingAssetKind::Cluster) ? m_ctx.project.getClusters()
+																				   : m_ctx.project.getCustomShapes();
+				std::string suggested = suggestReplacementAssetPath(entry.assetPath, candidates);
+				if (!suggested.empty())
+				{
+					entry.selectedReplacementPath = std::move(suggested);
+					entry.isAutoSuggested = true;
+				}
+			}
+		}
+
+		m_ctx.missingAssets = std::move(entries);
+	}
+
+	size_t SceneOperations::getMissingAssetCount() const
+	{
+		return m_ctx.missingAssets.size();
+	}
+
+	bool SceneOperations::isClusterAssetMissing(uint32_t clusterId) const
+	{
+		for (const auto& entry : m_ctx.missingAssets)
+		{
+			if (entry.kind != MissingAssetKind::Cluster)
+			{
+				continue;
+			}
+			if (std::find(entry.affectedClusterIds.begin(), entry.affectedClusterIds.end(), clusterId) !=
+				entry.affectedClusterIds.end())
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	std::string SceneOperations::getMissingShapeAssetPath(Entity e, bool isUIShape) const
+	{
+		for (const auto& ref : m_ctx.missingShapeAssetRefs)
+		{
+			if (ref.entity == e && ref.isUIShape == isUIShape)
+			{
+				return ref.assetPath;
+			}
+		}
+		for (const auto& entry : m_ctx.missingAssets)
+		{
+			if (entry.kind != MissingAssetKind::CustomShape)
+			{
+				continue;
+			}
+			if (std::find(entry.affectedEntities.begin(), entry.affectedEntities.end(), e) !=
+				entry.affectedEntities.end())
+			{
+				return entry.assetPath;
+			}
+		}
+		return {};
+	}
+
+	void SceneOperations::requestOpenMissingAssetsModal()
+	{
+		m_ctx.project.scanAssets();
+		refreshMissingAssets(true);
+		m_ctx.openMissingAssetsModal = true;
+	}
+
+	void SceneOperations::openBrowseMissingAssetDialog(MissingAssetKind kind, const std::string& originalAssetPath)
+	{
+		{
+			std::lock_guard<std::mutex> lock(m_ctx.fileMutex);
+			m_ctx.pendingBrowseAssetKind = kind;
+			m_ctx.pendingBrowseOriginalPath = originalAssetPath;
+			m_ctx.pendingBrowsePickedPath.clear();
+		}
+
+		static SDL_DialogFileFilter clusterFilters[1] = {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}};
+		static SDL_DialogFileFilter shapeFilters[1] = {{"Weird Shape (*.weirdshape)", "weirdshape"}};
+		const SDL_DialogFileFilter* filters = (kind == MissingAssetKind::Cluster) ? clusterFilters : shapeFilters;
+		std::string defaultPath = m_ctx.project.isOpen() ? m_ctx.project.getAssetsPath().string() : "";
+		SDL_ShowOpenFileDialog(onBrowseMissingAssetCallback, this, nullptr, filters, 1,
+							   defaultPath.empty() ? nullptr : defaultPath.c_str(), false);
+	}
+
+	bool SceneOperations::relinkMissingAsset(MissingAssetKind kind, const std::string& originalAssetPath,
+											 const std::string& newAssetPath, bool reloadClusters)
+	{
+		if (!m_ctx.services || !m_ctx.registry || m_ctx.isSimulating || newAssetPath.empty())
+		{
+			return false;
+		}
+
+		std::error_code ec;
+		if (kind == MissingAssetKind::Cluster)
+		{
+			std::filesystem::path resolved = resolveClusterPath(newAssetPath);
+			if (!std::filesystem::exists(resolved, ec) || ec)
+			{
+				resolved = std::filesystem::path(newAssetPath);
+				ec.clear();
+				if (!std::filesystem::exists(resolved, ec) || ec)
+				{
+					Logger::error("[SceneEditor] Cannot relink cluster asset: file not found at " + newAssetPath);
+					return false;
+				}
+			}
+
+			const std::string portablePath =
+				m_ctx.services->resources().makePortableAssetPath(resolved.string(), m_ctx.currentScenePath);
+			const std::string newType = resolved.stem().string();
+
+			std::vector<uint32_t> targetIds;
+			for (const auto& c : m_ctx.services->clusters().getAll())
+			{
+				if (c.assetPath == originalAssetPath)
+				{
+					targetIds.push_back(c.id);
+				}
+			}
+			if (targetIds.empty())
+			{
+				return false;
+			}
+
+			for (uint32_t cId : targetIds)
+			{
+				auto* cluster = m_ctx.services->clusters().getById(cId);
+				if (!cluster)
+				{
+					continue;
+				}
+				cluster->assetPath = portablePath;
+				cluster->type = newType;
+				if (reloadClusters)
+				{
+					reloadCluster(cId);
+					if (auto* reloaded = m_ctx.services->clusters().getById(cId))
+					{
+						reloaded->assetPath = portablePath;
+						reloaded->type = newType;
+					}
+				}
+				else
+				{
+					m_ctx.clusterRestData.erase(cId);
+					ec.clear();
+					auto writeTime = std::filesystem::last_write_time(resolved, ec);
+					if (!ec)
+					{
+						m_ctx.clusterAssetWriteTimes[ShapeService::normalizePath(resolved.string())] = writeTime;
+					}
+					m_ctx.isSceneDirty = true;
+					m_pendingUndoSync = true;
+				}
+			}
+
+			refreshMissingAssets(false);
+			Logger::log("[SceneEditor] Relinked " + std::to_string(targetIds.size()) + " cluster(s) from \"" +
+						originalAssetPath + "\" to \"" + portablePath + "\".");
+			return true;
+		}
+
+		// CustomShape
+		std::filesystem::path resolved(newAssetPath);
+		if (!std::filesystem::exists(resolved, ec) || ec)
+		{
+			ec.clear();
+			resolved = m_ctx.services->resources().resolveAssetPath(newAssetPath, m_ctx.currentScenePath);
+			if (!std::filesystem::exists(resolved, ec) || ec)
+			{
+				ec.clear();
+				if (m_ctx.project.isOpen())
+				{
+					resolved = m_ctx.project.getAssetsPath() / newAssetPath;
+				}
+				if (!std::filesystem::exists(resolved, ec) || ec)
+				{
+					Logger::error("[SceneEditor] Cannot relink custom shape asset: file not found at " + newAssetPath);
+					return false;
+				}
+			}
+		}
+
+		const ShapeId newId = m_ctx.services->shapes().loadCustomShape(resolved.string());
+		if (newId == 0)
+		{
+			Logger::error("[SceneEditor] Failed to load replacement custom shape: " + resolved.string());
+			return false;
+		}
+
+		size_t updatedCount = 0;
+		for (const auto& ref : m_ctx.missingShapeAssetRefs)
+		{
+			if (ref.assetPath != originalAssetPath || !m_ctx.registry->isEntityAlive(ref.entity))
+			{
+				continue;
+			}
+			if (ref.isUIShape && m_ctx.registry->hasComponent<UIShape>(ref.entity))
+			{
+				auto& s = m_ctx.registry->getComponent<UIShape>(ref.entity);
+				s.distanceFieldId = newId;
+				m_ctx.registry->setComponentDirty(s);
+				++updatedCount;
+			}
+			else if (!ref.isUIShape && m_ctx.registry->hasComponent<Shape>(ref.entity))
+			{
+				auto& s = m_ctx.registry->getComponent<Shape>(ref.entity);
+				s.distanceFieldId = newId;
+				m_ctx.registry->setComponentDirty(s);
+				++updatedCount;
+			}
+		}
+
+		auto matchesMissingShapeData = [&](ShapeId shapeId) -> bool
+		{
+			const auto* cd = m_ctx.services->shapes().getCustomShapeData(shapeId);
+			if (!cd || cd->filePath.empty())
+			{
+				return false;
+			}
+			ec.clear();
+			if (std::filesystem::exists(cd->filePath, ec) && !ec)
+			{
+				return false;
+			}
+			std::string keyPath =
+				m_ctx.services->resources().makePortableAssetPath(cd->filePath, m_ctx.currentScenePath);
+			return keyPath == originalAssetPath || cd->filePath == originalAssetPath;
+		};
+
+		if (auto shapeArr = m_ctx.registry->getComponentArray<Shape>())
+		{
+			for (size_t i = 0; i < shapeArr->getSize(); ++i)
+			{
+				Entity e = shapeArr->getEntityAtIdx(i);
+				auto& s = shapeArr->getDataAtIdx(i);
+				if (m_ctx.registry->isEntityAlive(e) && matchesMissingShapeData(s.distanceFieldId))
+				{
+					s.distanceFieldId = newId;
+					m_ctx.registry->setComponentDirty(s);
+					++updatedCount;
+				}
+			}
+		}
+		if (auto uiShapeArr = m_ctx.registry->getComponentArray<UIShape>())
+		{
+			for (size_t i = 0; i < uiShapeArr->getSize(); ++i)
+			{
+				Entity e = uiShapeArr->getEntityAtIdx(i);
+				auto& s = uiShapeArr->getDataAtIdx(i);
+				if (m_ctx.registry->isEntityAlive(e) && matchesMissingShapeData(s.distanceFieldId))
+				{
+					s.distanceFieldId = newId;
+					m_ctx.registry->setComponentDirty(s);
+					++updatedCount;
+				}
+			}
+		}
+
+		m_ctx.missingShapeAssetRefs.erase(std::remove_if(m_ctx.missingShapeAssetRefs.begin(),
+														 m_ctx.missingShapeAssetRefs.end(),
+														 [&originalAssetPath](const MissingShapeAssetRef& ref)
+														 { return ref.assetPath == originalAssetPath; }),
+										  m_ctx.missingShapeAssetRefs.end());
+
+		m_ctx.worldRenderContext->shapesNeedUpdate = true;
+		m_ctx.uiRenderContext->shapesNeedUpdate = true;
+		m_ctx.isSceneDirty = true;
+		m_pendingUndoSync = true;
+		refreshMissingAssets(false);
+		Logger::log("[SceneEditor] Relinked " + std::to_string(updatedCount) + " shape reference(s) from \"" +
+					originalAssetPath + "\" to \"" + resolved.string() + "\".");
+		return true;
+	}
+
+	int SceneOperations::relinkAllSuggestedMissingAssets(bool reloadClusters)
+	{
+		struct RelinkJob
+		{
+			MissingAssetKind kind;
+			std::string originalPath;
+			std::string newPath;
+		};
+		std::vector<RelinkJob> jobs;
+		for (const auto& entry : m_ctx.missingAssets)
+		{
+			if (!entry.selectedReplacementPath.empty())
+			{
+				jobs.push_back({entry.kind, entry.assetPath, entry.selectedReplacementPath});
+			}
+		}
+		int count = 0;
+		for (const auto& job : jobs)
+		{
+			if (relinkMissingAsset(job.kind, job.originalPath, job.newPath, reloadClusters))
+			{
+				++count;
+			}
+		}
+		return count;
+	}
+
+	bool SceneOperations::unlinkMissingAsset(MissingAssetKind kind, const std::string& originalAssetPath)
+	{
+		if (!m_ctx.services || !m_ctx.registry || m_ctx.isSimulating)
+		{
+			return false;
+		}
+
+		if (kind == MissingAssetKind::Cluster)
+		{
+			size_t count = 0;
+			for (auto& c : m_ctx.services->clusters().getAll())
+			{
+				if (c.assetPath == originalAssetPath)
+				{
+					c.assetPath.clear();
+					m_ctx.clusterRestData.erase(c.id);
+					++count;
+				}
+			}
+			if (count == 0)
+			{
+				return false;
+			}
+			m_ctx.isSceneDirty = true;
+			m_pendingUndoSync = true;
+			refreshMissingAssets(false);
+			Logger::log("[SceneEditor] Unlinked " + std::to_string(count) + " cluster(s) from missing asset \"" +
+						originalAssetPath + "\".");
+			return true;
+		}
+
+		// CustomShape: fallback to built-in Circle and clear missing refs
+		std::error_code ec;
+		auto matchesMissingShapeData = [&](ShapeId shapeId) -> bool
+		{
+			const auto* cd = m_ctx.services->shapes().getCustomShapeData(shapeId);
+			if (!cd || cd->filePath.empty())
+			{
+				return false;
+			}
+			ec.clear();
+			if (std::filesystem::exists(cd->filePath, ec) && !ec)
+			{
+				return false;
+			}
+			std::string keyPath =
+				m_ctx.services->resources().makePortableAssetPath(cd->filePath, m_ctx.currentScenePath);
+			return keyPath == originalAssetPath || cd->filePath == originalAssetPath;
+		};
+
+		if (auto shapeArr = m_ctx.registry->getComponentArray<Shape>())
+		{
+			for (size_t i = 0; i < shapeArr->getSize(); ++i)
+			{
+				Entity e = shapeArr->getEntityAtIdx(i);
+				auto& s = shapeArr->getDataAtIdx(i);
+				if (m_ctx.registry->isEntityAlive(e) && matchesMissingShapeData(s.distanceFieldId))
+				{
+					s.distanceFieldId = DefaultShapes::Circle;
+					m_ctx.registry->setComponentDirty(s);
+				}
+			}
+		}
+		if (auto uiShapeArr = m_ctx.registry->getComponentArray<UIShape>())
+		{
+			for (size_t i = 0; i < uiShapeArr->getSize(); ++i)
+			{
+				Entity e = uiShapeArr->getEntityAtIdx(i);
+				auto& s = uiShapeArr->getDataAtIdx(i);
+				if (m_ctx.registry->isEntityAlive(e) && matchesMissingShapeData(s.distanceFieldId))
+				{
+					s.distanceFieldId = DefaultShapes::Circle;
+					m_ctx.registry->setComponentDirty(s);
+				}
+			}
+		}
+
+		m_ctx.missingShapeAssetRefs.erase(std::remove_if(m_ctx.missingShapeAssetRefs.begin(),
+														 m_ctx.missingShapeAssetRefs.end(),
+														 [&originalAssetPath](const MissingShapeAssetRef& ref)
+														 { return ref.assetPath == originalAssetPath; }),
+										  m_ctx.missingShapeAssetRefs.end());
+
+		m_ctx.worldRenderContext->shapesNeedUpdate = true;
+		m_ctx.uiRenderContext->shapesNeedUpdate = true;
+		m_ctx.isSceneDirty = true;
+		m_pendingUndoSync = true;
+		refreshMissingAssets(false);
+		Logger::log("[SceneEditor] Cleared missing shape asset \"" + originalAssetPath + "\" (reverted to Circle).");
+		return true;
+	}
+
+	// =====================================================================
 	// Grouping
 	// =====================================================================
 
@@ -1997,6 +2905,563 @@ namespace WeirdEngine::Tools::SceneEd
 	bool SceneOperations::canGroupSelected() const
 	{
 		return (m_ctx.selectedEntities.size() + m_ctx.selectedClusterIds.size() > 0);
+	}
+
+	bool SceneOperations::canConvertGroupToCluster(uint32_t gId) const
+	{
+		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
+		{
+			return false;
+		}
+		const auto* g = m_ctx.findGroup(gId);
+		if (!g)
+		{
+			return false;
+		}
+		const Entity camEntity = m_ctx.services->render().getCameraEntity();
+		for (Entity e : g->entities)
+		{
+			if (e != INVALID_ENTITY && e != camEntity && m_ctx.registry->isEntityAlive(e) &&
+				!m_ctx.services->serialization().isBlacklisted(e) && !isPureConstraintEntity(*m_ctx.registry, e))
+			{
+				return true;
+			}
+		}
+		for (uint32_t cId : g->clusterIds)
+		{
+			const auto* c = m_ctx.services->clusters().getById(cId);
+			if (!c)
+			{
+				continue;
+			}
+			for (Entity e : c->entities)
+			{
+				if (e != INVALID_ENTITY && e != camEntity && m_ctx.registry->isEntityAlive(e) &&
+					!m_ctx.services->serialization().isBlacklisted(e) && !isPureConstraintEntity(*m_ctx.registry, e))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	void SceneOperations::requestConvertGroupToCluster(uint32_t gId)
+	{
+		if (m_ctx.isSimulating || !canConvertGroupToCluster(gId))
+		{
+			return;
+		}
+		const auto* g = m_ctx.findGroup(gId);
+		if (!g)
+		{
+			return;
+		}
+		const std::string defaultName = sanitizeClusterFileName(g->name);
+		std::snprintf(m_ctx.convertGroupClusterNameBuf, sizeof(m_ctx.convertGroupClusterNameBuf), "%s",
+					  defaultName.c_str());
+		m_ctx.convertGroupTargetId = gId;
+		m_ctx.convertGroupReplaceInScene = true;
+		m_ctx.convertGroupOpenInEditor = false;
+		m_ctx.openConvertGroupToClusterModal = true;
+	}
+
+	std::filesystem::path SceneOperations::resolveUniqueClusterAssetPath(std::string name) const
+	{
+		const std::string sanitized = sanitizeClusterFileName(std::move(name));
+		std::filesystem::path targetDir = m_ctx.project.isOpen()
+											  ? m_ctx.project.getAssetsPath()
+											  : std::filesystem::path("examples/sample-scenes/assets");
+		std::filesystem::path finalPath = targetDir / (sanitized + ".weirdcluster");
+		int counter = 1;
+		while (std::filesystem::exists(finalPath))
+		{
+			finalPath = targetDir / (sanitized + "_" + std::to_string(counter++) + ".weirdcluster");
+		}
+		return finalPath;
+	}
+
+	std::filesystem::path SceneOperations::convertGroupToCluster(uint32_t gId, const std::string& clusterName,
+																 bool replaceInScene)
+	{
+		if (m_ctx.isSimulating || m_ctx.scene == nullptr || m_ctx.registry == nullptr || m_ctx.services == nullptr)
+		{
+			return {};
+		}
+		const auto* g = m_ctx.findGroup(gId);
+		if (!g)
+		{
+			return {};
+		}
+
+		const std::string groupName = g->name;
+		const std::vector<uint32_t> clusterIdsCopy = g->clusterIds;
+		const std::vector<Entity> entitiesCopy = g->entities;
+		const Entity camEntity = m_ctx.services->render().getCameraEntity();
+
+		std::unordered_set<Entity> includedSet;
+		std::vector<Entity> includedEntities;
+		std::unordered_map<Entity, std::string> preferredLocalNames;
+
+		auto tryInclude = [&](Entity e)
+		{
+			if (e == INVALID_ENTITY || e == camEntity || !m_ctx.registry->isEntityAlive(e) ||
+				m_ctx.services->serialization().isBlacklisted(e) || isPureConstraintEntity(*m_ctx.registry, e))
+			{
+				return;
+			}
+			if (includedSet.insert(e).second)
+			{
+				includedEntities.push_back(e);
+			}
+		};
+
+		for (uint32_t cId : clusterIdsCopy)
+		{
+			const auto* c = m_ctx.services->clusters().getById(cId);
+			if (!c)
+			{
+				continue;
+			}
+			for (const auto& [localName, ent] : c->localNames)
+			{
+				if (!localName.empty() && ent != INVALID_ENTITY)
+				{
+					preferredLocalNames.emplace(ent, localName);
+				}
+			}
+			for (Entity e : c->entities)
+			{
+				tryInclude(e);
+			}
+		}
+		for (Entity e : entitiesCopy)
+		{
+			tryInclude(e);
+		}
+
+		if (includedEntities.empty())
+		{
+			return {};
+		}
+
+		flushDesignPhysicsSync();
+
+		// Compute group centroid matching ClusterService::instantiate conventions
+		vec2 transformCentroid(0.0f);
+		size_t transformCount = 0;
+		vec2 boundedShapeCentroid(0.0f);
+		size_t boundedShapeCount = 0;
+		vec2 anyShapeCentroid(0.0f);
+		size_t anyShapeCount = 0;
+		for (Entity e : includedEntities)
+		{
+			if (m_ctx.registry->hasComponent<Transform>(e))
+			{
+				transformCentroid += vec2(m_ctx.registry->getComponent<Transform>(e).position);
+				++transformCount;
+			}
+			else if (m_ctx.registry->hasComponent<Shape>(e))
+			{
+				const bool hasBindings = m_ctx.registry->hasComponent<ShapeParamBindings>(e) &&
+										 m_ctx.registry->getComponent<ShapeParamBindings>(e).hasAnyBinding();
+				if (!hasBindings)
+				{
+					const auto& s = m_ctx.registry->getComponent<Shape>(e);
+					const vec2 p = getShapePosition(s, e);
+					anyShapeCentroid += p;
+					++anyShapeCount;
+					if (s.distanceFieldId != DefaultShapes::SineWave)
+					{
+						boundedShapeCentroid += p;
+						++boundedShapeCount;
+					}
+				}
+			}
+		}
+
+		vec2 groupCentroid(0.0f);
+		if (transformCount > 0)
+		{
+			groupCentroid = transformCentroid / static_cast<float>(transformCount);
+		}
+		else if (boundedShapeCount > 0)
+		{
+			groupCentroid = boundedShapeCentroid / static_cast<float>(boundedShapeCount);
+		}
+		else if (anyShapeCount > 0)
+		{
+			groupCentroid = anyShapeCentroid / static_cast<float>(anyShapeCount);
+		}
+
+		const std::filesystem::path finalPath = resolveUniqueClusterAssetPath(clusterName);
+		std::error_code ec;
+		std::filesystem::create_directories(finalPath.parent_path(), ec);
+
+		nlohmann::json sceneJson = SceneSerializer::serializeToJson(*m_ctx.scene, finalPath.string());
+
+		// First pass: assign compact 1-based IDs to all included entities
+		std::unordered_map<uint32_t, uint32_t> idRemap;
+		uint32_t nextId = 1;
+		if (sceneJson.contains("entities") && sceneJson["entities"].is_array())
+		{
+			for (const auto& ej : sceneJson["entities"])
+			{
+				if (!ej.contains("id") || !ej["id"].is_number_unsigned())
+				{
+					continue;
+				}
+				const uint32_t origId = ej["id"].get<uint32_t>();
+				if (includedSet.count(Entity{origId}))
+				{
+					idRemap[origId] = nextId++;
+				}
+			}
+		}
+
+		nlohmann::json outJson;
+		outJson["version"] = 2;
+		outJson["camera"] = {
+			{"position", {0.0f, 0.0f, 35.0f}}, {"rotation", {0.0f, 0.0f, -1.0f}}, {"scale", {1.0f, 1.0f, 1.0f}}};
+
+		// Second pass: emit recentered, remapped entities
+		nlohmann::json outEntities = nlohmann::json::array();
+		struct ShapeOrderRef
+		{
+			size_t outIdx = 0;
+			uint16_t layer = 0;
+			int32_t order = 0;
+		};
+		std::vector<ShapeOrderRef> shapeOrders;
+
+		if (sceneJson.contains("entities") && sceneJson["entities"].is_array())
+		{
+			for (auto ej : sceneJson["entities"])
+			{
+				if (!ej.contains("id") || !ej["id"].is_number_unsigned())
+				{
+					continue;
+				}
+				const uint32_t origId = ej["id"].get<uint32_t>();
+				auto mapIt = idRemap.find(origId);
+				if (mapIt == idRemap.end())
+				{
+					continue;
+				}
+				const Entity origEnt{origId};
+				ej["id"] = mapIt->second;
+
+				if (ej.contains("transform") && ej["transform"].contains("position") &&
+					ej["transform"]["position"].is_array() && ej["transform"]["position"].size() >= 2)
+				{
+					ej["transform"]["position"][0] = ej["transform"]["position"][0].get<float>() - groupCentroid.x;
+					ej["transform"]["position"][1] = ej["transform"]["position"][1].get<float>() - groupCentroid.y;
+				}
+
+				if (ej.contains("rigidBody2D"))
+				{
+					auto& rbj = ej["rigidBody2D"];
+					if (rbj.contains("physicsPosition") && rbj["physicsPosition"].is_array() &&
+						rbj["physicsPosition"].size() >= 2)
+					{
+						rbj["physicsPosition"][0] = rbj["physicsPosition"][0].get<float>() - groupCentroid.x;
+						rbj["physicsPosition"][1] = rbj["physicsPosition"][1].get<float>() - groupCentroid.y;
+					}
+					rbj["velocity"] = {0.0f, 0.0f};
+				}
+
+				bool hasRemainingBinding = false;
+				if (ej.contains("shapeParamBindings") && ej["shapeParamBindings"].is_array())
+				{
+					nlohmann::json filteredBindings = nlohmann::json::array();
+					for (auto bj : ej["shapeParamBindings"])
+					{
+						bool keep = true;
+						if (bj.contains("entityA") && bj["entityA"].is_number_unsigned())
+						{
+							auto itA = idRemap.find(bj["entityA"].get<uint32_t>());
+							if (itA == idRemap.end())
+							{
+								keep = false;
+							}
+							else
+							{
+								bj["entityA"] = itA->second;
+							}
+						}
+						if (keep && bj.contains("entityB") && bj["entityB"].is_number_unsigned())
+						{
+							auto itB = idRemap.find(bj["entityB"].get<uint32_t>());
+							if (itB == idRemap.end())
+							{
+								keep = false;
+							}
+							else
+							{
+								bj["entityB"] = itB->second;
+							}
+						}
+						if (keep)
+						{
+							filteredBindings.push_back(std::move(bj));
+						}
+					}
+					if (filteredBindings.empty())
+					{
+						ej.erase("shapeParamBindings");
+					}
+					else
+					{
+						hasRemainingBinding = true;
+						ej["shapeParamBindings"] = std::move(filteredBindings);
+					}
+				}
+
+				if (ej.contains("shape") && ej["shape"].is_object())
+				{
+					if (!hasRemainingBinding && m_ctx.registry->hasComponent<Shape>(origEnt))
+					{
+						Shape shifted = m_ctx.registry->getComponent<Shape>(origEnt);
+						Shared::offsetShapeParameters(shifted, m_ctx.services->shapes(), -groupCentroid);
+						ej["shape"]["parameters"] = nlohmann::json(shifted.parameters);
+					}
+					const uint16_t layer = static_cast<uint16_t>(ej["shape"].value("layer", 0));
+					const int32_t order = ej["shape"].value("order", 0);
+					shapeOrders.push_back({outEntities.size(), layer, order});
+				}
+
+				outEntities.push_back(std::move(ej));
+			}
+		}
+
+		// Normalize shape.order per layer (0, 1, 2, ...)
+		std::stable_sort(shapeOrders.begin(), shapeOrders.end(),
+						 [](const ShapeOrderRef& a, const ShapeOrderRef& b)
+						 {
+							 if (a.layer != b.layer)
+							 {
+								 return a.layer < b.layer;
+							 }
+							 return a.order < b.order;
+						 });
+		std::unordered_map<uint16_t, int32_t> nextOrderByLayer;
+		for (const auto& ref : shapeOrders)
+		{
+			outEntities[ref.outIdx]["shape"]["order"] = nextOrderByLayer[ref.layer]++;
+		}
+		outJson["entities"] = std::move(outEntities);
+
+		// Remap & deduplicate local names
+		nlohmann::json outNames = nlohmann::json::array();
+		std::unordered_set<std::string> usedNames;
+		for (Entity origEnt : includedEntities)
+		{
+			auto mapIt = idRemap.find(origEnt.id);
+			if (mapIt == idRemap.end())
+			{
+				continue;
+			}
+			std::string baseName;
+			auto prefIt = preferredLocalNames.find(origEnt);
+			if (prefIt != preferredLocalNames.end())
+			{
+				baseName = prefIt->second;
+			}
+			else
+			{
+				baseName = m_ctx.services->names().getName(origEnt);
+			}
+			if (baseName.empty())
+			{
+				continue;
+			}
+			std::string uniqueName = baseName;
+			int suffix = 2;
+			while (!usedNames.insert(uniqueName).second)
+			{
+				uniqueName = baseName + "_" + std::to_string(suffix++);
+			}
+			outNames.push_back({{"name", uniqueName}, {"entityId", mapIt->second}});
+		}
+		outJson["names"] = std::move(outNames);
+
+		// Remap entityTags
+		nlohmann::json outTags = nlohmann::json::array();
+		if (sceneJson.contains("entityTags") && sceneJson["entityTags"].is_array())
+		{
+			for (const auto& item : sceneJson["entityTags"])
+			{
+				if (!item.contains("entityId") || !item["entityId"].is_number_unsigned() || !item.contains("tags"))
+				{
+					continue;
+				}
+				auto mapIt = idRemap.find(item["entityId"].get<uint32_t>());
+				if (mapIt != idRemap.end())
+				{
+					outTags.push_back({{"entityId", mapIt->second}, {"tags", item["tags"]}});
+				}
+			}
+		}
+		outJson["entityTags"] = std::move(outTags);
+
+		// Filter & remap physics constraints where both endpoints belong to the group
+		nlohmann::json outDistConstraints = nlohmann::json::array();
+		nlohmann::json outSprings = nlohmann::json::array();
+		if (sceneJson.contains("physics") && sceneJson["physics"].is_object())
+		{
+			const auto& phys = sceneJson["physics"];
+			if (phys.contains("distanceConstraints") && phys["distanceConstraints"].is_array())
+			{
+				for (const auto& dcj : phys["distanceConstraints"])
+				{
+					if (!dcj.contains("entityA") || !dcj.contains("entityB"))
+					{
+						continue;
+					}
+					auto itA = idRemap.find(dcj["entityA"].get<uint32_t>());
+					auto itB = idRemap.find(dcj["entityB"].get<uint32_t>());
+					if (itA != idRemap.end() && itB != idRemap.end())
+					{
+						outDistConstraints.push_back({{"entity", nextId++},
+													  {"entityA", itA->second},
+													  {"entityB", itB->second},
+													  {"distance", dcj.value("distance", 1.0f)}});
+					}
+				}
+			}
+			if (phys.contains("springs") && phys["springs"].is_array())
+			{
+				for (const auto& spj : phys["springs"])
+				{
+					if (!spj.contains("entityA") || !spj.contains("entityB"))
+					{
+						continue;
+					}
+					auto itA = idRemap.find(spj["entityA"].get<uint32_t>());
+					auto itB = idRemap.find(spj["entityB"].get<uint32_t>());
+					if (itA != idRemap.end() && itB != idRemap.end())
+					{
+						outSprings.push_back({{"entity", nextId++},
+											  {"entityA", itA->second},
+											  {"entityB", itB->second},
+											  {"distance", spj.value("distance", 1.0f)},
+											  {"k", spj.value("k", 0.15f)}});
+					}
+				}
+			}
+		}
+		outJson["physics"] = {{"distanceConstraints", std::move(outDistConstraints)},
+							  {"springs", std::move(outSprings)}};
+
+		std::ofstream outFile(finalPath);
+		if (!outFile.is_open())
+		{
+			Logger::error("[SceneEditor] Failed to write cluster asset: " + finalPath.string());
+			return {};
+		}
+		outFile << outJson.dump(2);
+		outFile.close();
+
+		m_ctx.project.scanAssets();
+		auto writeTime = std::filesystem::last_write_time(finalPath, ec);
+		if (!ec)
+		{
+			m_ctx.clusterAssetWriteTimes[ShapeService::normalizePath(finalPath.string())] = writeTime;
+		}
+
+		if (replaceInScene)
+		{
+			auto git = std::find_if(m_ctx.groups.begin(), m_ctx.groups.end(),
+									[gId](const EditorGroup& grp) { return grp.id == gId; });
+			if (git != m_ctx.groups.end())
+			{
+				m_ctx.groups.erase(git);
+			}
+			if (m_ctx.selectedGroupId == gId)
+			{
+				m_ctx.selectedGroupId = 0;
+			}
+
+			for (uint32_t cId : clusterIdsCopy)
+			{
+				removeClusterFromAllGroups(cId);
+				m_ctx.clusterRestData.erase(cId);
+				if (const auto* cluster = m_ctx.services->clusters().getById(cId))
+				{
+					for (Entity member : cluster->entities)
+					{
+						ShapeBindingSystem::clearReferencesToEntity(*m_ctx.registry, member);
+					}
+				}
+				m_ctx.services->clusters().destroyCluster(cId);
+			}
+
+			std::unordered_set<Entity> entitiesToDestroy(entitiesCopy.begin(), entitiesCopy.end());
+			if (auto springArray = m_ctx.registry->getComponentArray<Spring>())
+			{
+				for (size_t i = 0; i < springArray->getSize(); ++i)
+				{
+					auto& sp = springArray->getDataAtIdx(i);
+					if (entitiesToDestroy.count(sp.entityA) || entitiesToDestroy.count(sp.entityB))
+					{
+						Entity spEnt = springArray->getEntityAtIdx(i);
+						if (!entitiesToDestroy.count(spEnt) && !m_ctx.registry->isEntityDestroyed(spEnt))
+						{
+							m_ctx.services->names().removeName(spEnt);
+							m_ctx.services->tags().removeAllTags(spEnt);
+							m_ctx.registry->destroyEntity(spEnt);
+						}
+					}
+				}
+			}
+			if (auto dcArray = m_ctx.registry->getComponentArray<DistanceConstraint>())
+			{
+				for (size_t i = 0; i < dcArray->getSize(); ++i)
+				{
+					auto& dc = dcArray->getDataAtIdx(i);
+					if (entitiesToDestroy.count(dc.entityA) || entitiesToDestroy.count(dc.entityB))
+					{
+						Entity dcEnt = dcArray->getEntityAtIdx(i);
+						if (!entitiesToDestroy.count(dcEnt) && !m_ctx.registry->isEntityDestroyed(dcEnt))
+						{
+							m_ctx.services->names().removeName(dcEnt);
+							m_ctx.services->tags().removeAllTags(dcEnt);
+							m_ctx.registry->destroyEntity(dcEnt);
+						}
+					}
+				}
+			}
+			for (Entity e : entitiesToDestroy)
+			{
+				if (e == INVALID_ENTITY || e == camEntity || m_ctx.registry->isEntityDestroyed(e))
+				{
+					continue;
+				}
+				removeFromAllGroups(e);
+				ShapeBindingSystem::clearReferencesToEntity(*m_ctx.registry, e);
+				m_ctx.services->names().removeName(e);
+				m_ctx.services->tags().removeAllTags(e);
+				m_ctx.registry->destroyEntity(e);
+			}
+
+			m_ctx.registry->freeRemovedComponents();
+
+			auto& newCluster = m_ctx.services->clusters().instantiate(finalPath.string(), groupCentroid, 0.0f,
+																	  makeUniqueClusterName(groupName));
+			const uint32_t newClusterId = newCluster.id;
+			ShapeBindingSystem::update(*m_ctx.registry);
+			syncAllConstraintsClusterMembership();
+			flushDesignPhysicsSync();
+
+			m_ctx.worldRenderContext->shapesNeedUpdate = true;
+			m_ctx.uiRenderContext->shapesNeedUpdate = true;
+			selectCluster(newClusterId, false);
+			m_ctx.isSceneDirty = true;
+			m_pendingUndoSync = true;
+		}
+
+		Logger::log("[SceneEditor] Converted group '" + groupName + "' to cluster asset: " + finalPath.string());
+		return finalPath;
 	}
 
 	bool SceneOperations::isEntityInAnyGroup(Entity e) const
@@ -2235,6 +3700,13 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			removeClusterFromAllGroups(cId);
 			m_ctx.clusterRestData.erase(cId);
+			if (const auto* cluster = m_ctx.services->clusters().getById(cId))
+			{
+				for (Entity member : cluster->entities)
+				{
+					ShapeBindingSystem::clearReferencesToEntity(*m_ctx.registry, member);
+				}
+			}
 			m_ctx.services->clusters().destroyCluster(cId);
 		}
 
@@ -2306,6 +3778,7 @@ namespace WeirdEngine::Tools::SceneEd
 					}
 				}
 			}
+			ShapeBindingSystem::clearReferencesToEntity(*m_ctx.registry, e);
 			m_ctx.services->names().removeName(e);
 			m_ctx.services->tags().removeAllTags(e);
 			m_ctx.registry->destroyEntity(e);
@@ -2315,6 +3788,7 @@ namespace WeirdEngine::Tools::SceneEd
 		m_ctx.worldRenderContext->shapesNeedUpdate = true;
 		m_ctx.uiRenderContext->shapesNeedUpdate = true;
 		deselectAll();
+		refreshMissingAssets(false);
 		m_ctx.isSceneDirty = true;
 		m_pendingUndoSync = true;
 	}
@@ -2600,6 +4074,58 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		outJson["constraints"] = std::move(constraintsJson);
 
+		nlohmann::json shapeBindingsJson = nlohmann::json::array();
+		for (size_t ownerIdx = 0; ownerIdx < standaloneEntities.size(); ++ownerIdx)
+		{
+			Entity owner = standaloneEntities[ownerIdx];
+			if (!m_ctx.registry->hasComponent<ShapeParamBindings>(owner))
+				continue;
+			const auto& b = m_ctx.registry->getComponent<ShapeParamBindings>(owner);
+			if (!b.hasAnyBinding())
+				continue;
+
+			nlohmann::json slotsJson = nlohmann::json::array();
+			for (size_t slot = 0; slot < ShapeParamBindings::MAX_SLOTS; ++slot)
+			{
+				const auto& s = b.slots[slot];
+				if (s.source == ShapeParamBindingSource::None)
+					continue;
+				nlohmann::json sj = {
+					{"param", slot},	  {"source", shapeParamBindingSourceToString(s.source)},
+					{"offset", s.offset}, {"offsetY", s.offsetY},
+					{"scale", s.scale},
+				};
+				if (s.entityA != INVALID_ENTITY)
+				{
+					if (auto itA = entityToPayloadIdx.find(s.entityA); itA != entityToPayloadIdx.end())
+					{
+						sj["indexA"] = itA->second;
+					}
+					else
+					{
+						sj["entityA"] = s.entityA;
+					}
+				}
+				if (bindingUsesEntityB(s.source) && s.entityB != INVALID_ENTITY)
+				{
+					if (auto itB = entityToPayloadIdx.find(s.entityB); itB != entityToPayloadIdx.end())
+					{
+						sj["indexB"] = itB->second;
+					}
+					else
+					{
+						sj["entityB"] = s.entityB;
+					}
+				}
+				slotsJson.push_back(std::move(sj));
+			}
+			if (!slotsJson.empty())
+			{
+				shapeBindingsJson.push_back({{"ownerIndex", ownerIdx}, {"slots", std::move(slotsJson)}});
+			}
+		}
+		outJson["shapeBindings"] = std::move(shapeBindingsJson);
+
 		nlohmann::json clustersJson = nlohmann::json::array();
 		for (uint32_t cId : clusterIds)
 		{
@@ -2701,6 +4227,56 @@ namespace WeirdEngine::Tools::SceneEd
 				}
 			}
 			cj["constraints"] = std::move(clusterConstraintsJson);
+
+			nlohmann::json clusterBindingsJson = nlohmann::json::array();
+			for (const auto& [me, ownerIdx] : memberToIdx)
+			{
+				if (!m_ctx.registry->hasComponent<ShapeParamBindings>(me))
+					continue;
+				const auto& b = m_ctx.registry->getComponent<ShapeParamBindings>(me);
+				if (!b.hasAnyBinding())
+					continue;
+				nlohmann::json slotsJson = nlohmann::json::array();
+				for (size_t slot = 0; slot < ShapeParamBindings::MAX_SLOTS; ++slot)
+				{
+					const auto& s = b.slots[slot];
+					if (s.source == ShapeParamBindingSource::None)
+						continue;
+					nlohmann::json sj = {
+						{"param", slot},	  {"source", shapeParamBindingSourceToString(s.source)},
+						{"offset", s.offset}, {"offsetY", s.offsetY},
+						{"scale", s.scale},
+					};
+					if (s.entityA != INVALID_ENTITY)
+					{
+						if (auto itA = memberToIdx.find(s.entityA); itA != memberToIdx.end())
+						{
+							sj["indexA"] = itA->second;
+						}
+						else
+						{
+							sj["entityA"] = s.entityA;
+						}
+					}
+					if (bindingUsesEntityB(s.source) && s.entityB != INVALID_ENTITY)
+					{
+						if (auto itB = memberToIdx.find(s.entityB); itB != memberToIdx.end())
+						{
+							sj["indexB"] = itB->second;
+						}
+						else
+						{
+							sj["entityB"] = s.entityB;
+						}
+					}
+					slotsJson.push_back(std::move(sj));
+				}
+				if (!slotsJson.empty())
+				{
+					clusterBindingsJson.push_back({{"ownerIndex", ownerIdx}, {"slots", std::move(slotsJson)}});
+				}
+			}
+			cj["shapeBindings"] = std::move(clusterBindingsJson);
 			clustersJson.push_back(std::move(cj));
 		}
 		outJson["clusters"] = std::move(clustersJson);
@@ -2806,6 +4382,73 @@ namespace WeirdEngine::Tools::SceneEd
 					{
 						m_ctx.services->names().setName(cEnt, uniqueName);
 					}
+				}
+			}
+		}
+
+		if (j.contains("shapeBindings") && j["shapeBindings"].is_array())
+		{
+			for (const auto& bj : j["shapeBindings"])
+			{
+				const size_t ownerIdx = bj.value("ownerIndex", static_cast<size_t>(-1));
+				if (ownerIdx >= spawnedEntities.size() || !bj.contains("slots") || !bj["slots"].is_array())
+					continue;
+				Entity owner = spawnedEntities[ownerIdx];
+				ShapeParamBindings comp{};
+				for (const auto& sj : bj["slots"])
+				{
+					const int paramIdx = sj.value("param", -1);
+					if (paramIdx < 0 || paramIdx >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+						continue;
+					ShapeParamBindingSource src = ShapeParamBindingSource::None;
+					if (!shapeParamBindingSourceFromString(sj.value("source", std::string{}), src) ||
+						src == ShapeParamBindingSource::None)
+						continue;
+
+					ShapeParamBinding slot{};
+					slot.source = src;
+					if (sj.contains("indexA"))
+					{
+						const size_t idxA = sj.value("indexA", static_cast<size_t>(-1));
+						if (idxA < spawnedEntities.size())
+							slot.entityA = spawnedEntities[idxA];
+						else
+							continue;
+					}
+					else if (sj.contains("entityA"))
+					{
+						slot.entityA = sj["entityA"].get<Entity>();
+					}
+					if (bindingUsesEntityB(src))
+					{
+						if (sj.contains("indexB"))
+						{
+							const size_t idxB = sj.value("indexB", static_cast<size_t>(-1));
+							if (idxB < spawnedEntities.size())
+								slot.entityB = spawnedEntities[idxB];
+							else
+								continue;
+						}
+						else if (sj.contains("entityB"))
+						{
+							slot.entityB = sj["entityB"].get<Entity>();
+						}
+					}
+					slot.offset = sj.value("offset", 0.0f);
+					slot.offsetY = sj.value("offsetY", 0.0f);
+					slot.scale = sj.value(
+						"scale", (src == ShapeParamBindingSource::MidPosX || src == ShapeParamBindingSource::MidPosY)
+									 ? 0.5f
+									 : 1.0f);
+					comp.slots[static_cast<size_t>(paramIdx)] = slot;
+				}
+				if (comp.hasAnyBinding())
+				{
+					auto& dst = m_ctx.registry->hasComponent<ShapeParamBindings>(owner)
+									? m_ctx.registry->getComponent<ShapeParamBindings>(owner)
+									: m_ctx.registry->addComponent<ShapeParamBindings>(owner);
+					dst = comp;
+					m_ctx.registry->setComponentDirty(dst);
 				}
 			}
 		}
@@ -2989,6 +4632,72 @@ namespace WeirdEngine::Tools::SceneEd
 							}
 						}
 					}
+					if (cj.contains("shapeBindings") && cj["shapeBindings"].is_array())
+					{
+						for (const auto& bj : cj["shapeBindings"])
+						{
+							const size_t ownerIdx = bj.value("ownerIndex", static_cast<size_t>(-1));
+							if (ownerIdx >= matchedByOrder.size() || !bj.contains("slots") || !bj["slots"].is_array())
+								continue;
+							Entity owner = matchedByOrder[ownerIdx];
+							ShapeParamBindings comp{};
+							for (const auto& sj : bj["slots"])
+							{
+								const int paramIdx = sj.value("param", -1);
+								if (paramIdx < 0 || paramIdx >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+									continue;
+								ShapeParamBindingSource src = ShapeParamBindingSource::None;
+								if (!shapeParamBindingSourceFromString(sj.value("source", std::string{}), src) ||
+									src == ShapeParamBindingSource::None)
+									continue;
+
+								ShapeParamBinding slot{};
+								slot.source = src;
+								if (sj.contains("indexA"))
+								{
+									const size_t idxA = sj.value("indexA", static_cast<size_t>(-1));
+									if (idxA < matchedByOrder.size())
+										slot.entityA = matchedByOrder[idxA];
+									else
+										continue;
+								}
+								else if (sj.contains("entityA"))
+								{
+									slot.entityA = sj["entityA"].get<Entity>();
+								}
+								if (bindingUsesEntityB(src))
+								{
+									if (sj.contains("indexB"))
+									{
+										const size_t idxB = sj.value("indexB", static_cast<size_t>(-1));
+										if (idxB < matchedByOrder.size())
+											slot.entityB = matchedByOrder[idxB];
+										else
+											continue;
+									}
+									else if (sj.contains("entityB"))
+									{
+										slot.entityB = sj["entityB"].get<Entity>();
+									}
+								}
+								slot.offset = sj.value("offset", 0.0f);
+								slot.offsetY = sj.value("offsetY", 0.0f);
+								slot.scale = sj.value("scale", (src == ShapeParamBindingSource::MidPosX ||
+																src == ShapeParamBindingSource::MidPosY)
+																   ? 0.5f
+																   : 1.0f);
+								comp.slots[static_cast<size_t>(paramIdx)] = slot;
+							}
+							if (comp.hasAnyBinding())
+							{
+								auto& dst = m_ctx.registry->hasComponent<ShapeParamBindings>(owner)
+												? m_ctx.registry->getComponent<ShapeParamBindings>(owner)
+												: m_ctx.registry->addComponent<ShapeParamBindings>(owner);
+								dst = comp;
+								m_ctx.registry->setComponentDirty(dst);
+							}
+						}
+					}
 				}
 
 				if (newCluster)
@@ -2999,6 +4708,7 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 		}
 
+		ShapeBindingSystem::update(*m_ctx.registry);
 		syncAllConstraintsClusterMembership();
 		if (!m_ctx.isSimulating)
 		{
@@ -4050,214 +5760,81 @@ namespace WeirdEngine::Tools::SceneEd
 
 	std::vector<Entity> SceneOperations::getShapesInLayer(uint16_t layer) const
 	{
-		std::vector<Entity> result;
 		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
 		{
-			return result;
+			return {};
 		}
-
-		const Entity camEntity = m_ctx.services->render().getCameraEntity();
-		auto shapeArray = m_ctx.registry->getComponentArray<Shape>();
-		if (!shapeArray)
-		{
-			return result;
-		}
-
-		struct Entry
-		{
-			Entity entity;
-			int32_t order;
-			size_t compIdx;
-		};
-		std::vector<Entry> entries;
-		entries.reserve(shapeArray->getSize());
-
-		for (size_t i = 0; i < shapeArray->getSize(); ++i)
-		{
-			Entity e = shapeArray->getEntityAtIdx(i);
-			if (e == camEntity || !m_ctx.registry->isEntityAlive(e))
-			{
-				continue;
-			}
-			const auto& s = shapeArray->getDataAtIdx(i);
-			if (s.layer == layer)
-			{
-				entries.push_back({e, s.order, i});
-			}
-		}
-
-		std::sort(entries.begin(), entries.end(),
-				  [](const Entry& a, const Entry& b)
-				  {
-					  if (a.order != b.order)
-						  return a.order < b.order;
-					  return a.compIdx < b.compIdx;
-				  });
-
-		result.reserve(entries.size());
-		for (const auto& entry : entries)
-		{
-			result.push_back(entry.entity);
-		}
-		return result;
+		return Shared::getShapesInLayer(*m_ctx.registry, layer, m_ctx.services->render().getCameraEntity(),
+										&m_ctx.services->serialization());
 	}
 
 	std::vector<uint16_t> SceneOperations::getUsedShapeLayers() const
 	{
-		std::vector<uint16_t> layers;
 		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
 		{
-			return layers;
+			return {};
 		}
-
-		const Entity camEntity = m_ctx.services->render().getCameraEntity();
-		auto shapeArray = m_ctx.registry->getComponentArray<Shape>();
-		if (!shapeArray)
-		{
-			return layers;
-		}
-
-		for (size_t i = 0; i < shapeArray->getSize(); ++i)
-		{
-			Entity e = shapeArray->getEntityAtIdx(i);
-			if (e == camEntity || !m_ctx.registry->isEntityAlive(e))
-			{
-				continue;
-			}
-			layers.push_back(shapeArray->getDataAtIdx(i).layer);
-		}
-
-		std::sort(layers.begin(), layers.end());
-		layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
-		return layers;
+		return Shared::getUsedShapeLayers(*m_ctx.registry, m_ctx.services->render().getCameraEntity(),
+										  &m_ctx.services->serialization());
 	}
 
 	void SceneOperations::normalizeLayerOrders(uint16_t layer)
 	{
-		auto shapes = getShapesInLayer(layer);
-		for (size_t i = 0; i < shapes.size(); ++i)
+		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
 		{
-			auto& s = m_ctx.registry->getComponent<Shape>(shapes[i]);
-			const int32_t expected = static_cast<int32_t>(i);
-			if (s.order != expected)
-			{
-				s.order = expected;
-				m_ctx.registry->setComponentDirty(s);
-				m_ctx.services->clusters().markEntityOverride(shapes[i], ClusterOverrideFlag::ShapeOrder);
-			}
+			return;
 		}
+		Shared::normalizeLayerOrders(*m_ctx.registry, layer, m_ctx.services->render().getCameraEntity(),
+									 &m_ctx.services->serialization(), [&](Entity ent, uint32_t flags)
+									 { m_ctx.services->clusters().markEntityOverride(ent, flags); });
 	}
 
 	void SceneOperations::setShapeLayer(Entity e, uint16_t newLayer)
 	{
-		if (m_ctx.registry == nullptr || !m_ctx.registry->isEntityAlive(e) || !m_ctx.registry->hasComponent<Shape>(e))
+		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
 		{
 			return;
 		}
-
-		auto& s = m_ctx.registry->getComponent<Shape>(e);
-		if (s.layer == newLayer)
+		if (Shared::setShapeLayer(*m_ctx.registry, e, newLayer, m_ctx.services->render().getCameraEntity(),
+								  &m_ctx.services->serialization(), [&](Entity ent, uint32_t flags)
+								  { m_ctx.services->clusters().markEntityOverride(ent, flags); }))
 		{
-			return;
+			m_ctx.worldRenderContext->shapesNeedUpdate = true;
+			m_ctx.isSceneDirty = true;
+			m_pendingUndoSync = true;
 		}
-
-		const uint16_t oldLayer = s.layer;
-		auto targetShapes = getShapesInLayer(newLayer);
-		int32_t maxOrder = -1;
-		for (Entity other : targetShapes)
-		{
-			maxOrder = (std::max)(maxOrder, m_ctx.registry->getComponent<Shape>(other).order);
-		}
-
-		s.layer = newLayer;
-		s.order = maxOrder + 1;
-		m_ctx.registry->setComponentDirty(s);
-		m_ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeLayer |
-															 ClusterOverrideFlag::ShapeOrder);
-
-		normalizeLayerOrders(oldLayer);
-		normalizeLayerOrders(newLayer);
-
-		m_ctx.worldRenderContext->shapesNeedUpdate = true;
-		m_ctx.isSceneDirty = true;
-		m_pendingUndoSync = true;
 	}
 
 	void SceneOperations::moveShapeOrderInLayer(Entity e, int delta)
 	{
-		if (delta == 0 || m_ctx.registry == nullptr || !m_ctx.registry->isEntityAlive(e) ||
-			!m_ctx.registry->hasComponent<Shape>(e))
+		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
 		{
 			return;
 		}
-
-		const uint16_t layer = m_ctx.registry->getComponent<Shape>(e).layer;
-		auto shapes = getShapesInLayer(layer);
-		auto it = std::find(shapes.begin(), shapes.end(), e);
-		if (it == shapes.end() || shapes.size() <= 1)
+		if (Shared::moveShapeOrderInLayer(*m_ctx.registry, e, delta, m_ctx.services->render().getCameraEntity(),
+										  &m_ctx.services->serialization(), [&](Entity ent, uint32_t flags)
+										  { m_ctx.services->clusters().markEntityOverride(ent, flags); }))
 		{
-			return;
+			m_ctx.worldRenderContext->shapesNeedUpdate = true;
+			m_ctx.isSceneDirty = true;
+			m_pendingUndoSync = true;
 		}
-
-		const int curIdx = static_cast<int>(it - shapes.begin());
-		const int newIdx = std::clamp(curIdx + delta, 0, static_cast<int>(shapes.size()) - 1);
-		if (newIdx == curIdx)
-		{
-			return;
-		}
-
-		shapes.erase(shapes.begin() + curIdx);
-		shapes.insert(shapes.begin() + newIdx, e);
-
-		for (size_t i = 0; i < shapes.size(); ++i)
-		{
-			auto& s = m_ctx.registry->getComponent<Shape>(shapes[i]);
-			s.order = static_cast<int32_t>(i);
-			m_ctx.registry->setComponentDirty(s);
-			m_ctx.services->clusters().markEntityOverride(shapes[i], ClusterOverrideFlag::ShapeOrder);
-		}
-
-		m_ctx.worldRenderContext->shapesNeedUpdate = true;
-		m_ctx.isSceneDirty = true;
-		m_pendingUndoSync = true;
 	}
 
 	void SceneOperations::moveShapeToLayerEdge(Entity e, bool toEnd)
 	{
-		if (m_ctx.registry == nullptr || !m_ctx.registry->isEntityAlive(e) || !m_ctx.registry->hasComponent<Shape>(e))
+		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
 		{
 			return;
 		}
-
-		const uint16_t layer = m_ctx.registry->getComponent<Shape>(e).layer;
-		auto shapes = getShapesInLayer(layer);
-		auto it = std::find(shapes.begin(), shapes.end(), e);
-		if (it == shapes.end() || shapes.size() <= 1)
+		if (Shared::moveShapeToLayerEdge(*m_ctx.registry, e, toEnd, m_ctx.services->render().getCameraEntity(),
+										 &m_ctx.services->serialization(), [&](Entity ent, uint32_t flags)
+										 { m_ctx.services->clusters().markEntityOverride(ent, flags); }))
 		{
-			return;
+			m_ctx.worldRenderContext->shapesNeedUpdate = true;
+			m_ctx.isSceneDirty = true;
+			m_pendingUndoSync = true;
 		}
-
-		const size_t curIdx = static_cast<size_t>(it - shapes.begin());
-		const size_t targetIdx = toEnd ? (shapes.size() - 1) : 0;
-		if (curIdx == targetIdx)
-		{
-			return;
-		}
-
-		shapes.erase(shapes.begin() + static_cast<ptrdiff_t>(curIdx));
-		shapes.insert(shapes.begin() + static_cast<ptrdiff_t>(targetIdx), e);
-
-		for (size_t i = 0; i < shapes.size(); ++i)
-		{
-			auto& s = m_ctx.registry->getComponent<Shape>(shapes[i]);
-			s.order = static_cast<int32_t>(i);
-			m_ctx.registry->setComponentDirty(s);
-			m_ctx.services->clusters().markEntityOverride(shapes[i], ClusterOverrideFlag::ShapeOrder);
-		}
-
-		m_ctx.worldRenderContext->shapesNeedUpdate = true;
-		m_ctx.isSceneDirty = true;
-		m_pendingUndoSync = true;
 	}
 
 	void SceneOperations::reorderShapeRelativeTo(Entity srcEntity, Entity dstEntity, bool insertAfter)
@@ -4414,6 +5991,7 @@ namespace WeirdEngine::Tools::SceneEd
 		state.groups = m_ctx.groups;
 		state.nextGroupId = m_ctx.nextGroupId;
 		state.clusterRestData = m_ctx.clusterRestData;
+		state.missingShapeAssetRefs = m_ctx.missingShapeAssetRefs;
 		state.playGravity = m_ctx.playGravity;
 		state.playDamping = m_ctx.playDamping;
 		state.sceneUpdatedFromAssets = m_ctx.sceneUpdatedFromAssets;
@@ -4494,8 +6072,20 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		m_ctx.nextGroupId = (std::max)(m_ctx.nextGroupId, state.nextGroupId);
 
+		ShapeBindingSystem::update(*m_ctx.registry);
 		syncAllConstraintsClusterMembership();
 		cleanGroups();
+
+		m_ctx.missingShapeAssetRefs.clear();
+		for (const auto& ref : state.missingShapeAssetRefs)
+		{
+			Entity mapped = remapEntity(ref.entity);
+			if (mapped != INVALID_ENTITY)
+			{
+				m_ctx.missingShapeAssetRefs.push_back({mapped, ref.isUIShape, ref.assetPath});
+			}
+		}
+		refreshMissingAssets(false);
 
 		if (state.selectedEntity != INVALID_ENTITY)
 		{

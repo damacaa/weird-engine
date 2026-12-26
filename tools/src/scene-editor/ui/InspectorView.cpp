@@ -2,10 +2,14 @@
 #include "scene-editor/services/ExternalToolsManager.h"
 #include "scene-editor/services/SceneOperations.h"
 #include "scene-editor/ui/MaterialEditorView.h"
+#include "shared/ShapeBindingInspectorWidget.h"
+#include "shared/ShapeEditorUtils.h"
+#include "shared/ShapeInspectorWidget.h"
 
 #include "weird-engine.h"
 #include "weird-engine/components/FlyMovement.h"
 #include "weird-engine/components/FlyMovement2D.h"
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/math/Default2DSDFs.h"
 #include "weird-engine/math/Default3DSDFs.h"
@@ -32,31 +36,6 @@
 
 namespace WeirdEngine::Tools::SceneEd
 {
-	namespace
-	{
-		const char* getDefaultShapeParamLabel(ShapeId shapeId, int paramIdx)
-		{
-			if (paramIdx < 0 || paramIdx >= 8)
-			{
-				return nullptr;
-			}
-			static const std::unordered_map<ShapeId, std::array<const char*, 8>> s_labels = {
-				{DefaultShapes::Circle, {"Pos X", "Pos Y", "Radius", "Outline Thickness"}},
-				{DefaultShapes::Box,
-				 {"Pos X", "Pos Y", "Size X", "Size Y", "Radius", "Angle (rad)", "Outline Thickness"}},
-				{DefaultShapes::Triangle,
-				 {"Pos X", "Pos Y", "Width", "Height", "Radius", "Angle (rad)", "Outline Thickness"}},
-				{DefaultShapes::Line, {"Start X", "Start Y", "End X", "End Y", "Width", "Outline Thickness"}},
-				{DefaultShapes::Ramp,
-				 {"Pos X", "Pos Y", "Width", "Height", "Skew", "Angle (rad)", "Outline Thickness"}},
-				{DefaultShapes::SineWave, {"Amplitude", "Period", "Speed", "Offset", "Outline Thickness"}},
-				{DefaultShapes::Star, {"Pos X", "Pos Y", "Radius", "Displace", "Points", "Speed", "Outline Thickness"}},
-			};
-			auto it = s_labels.find(shapeId);
-			return (it != s_labels.end()) ? it->second[static_cast<size_t>(paramIdx)] : nullptr;
-		}
-	} // namespace
-
 	void InspectorView::renderInspector(EditorContext& ctx, SceneOperations& sceneOps, ExternalToolsManager& toolsMgr)
 	{
 		const float winW = ImGui::GetIO().DisplaySize.x;
@@ -129,6 +108,31 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		ImGui::Spacing();
+		const bool canConvert = !ctx.isSimulating && sceneOps.canConvertGroupToCluster(g->id);
+		if (!canConvert)
+		{
+			ImGui::BeginDisabled();
+		}
+		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.50f, 0.62f, 1.0f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.58f, 0.72f, 1.0f));
+		if (ImGui::Button("Convert to Cluster...", ImVec2(-1.0f, 26.0f)))
+		{
+			sceneOps.requestConvertGroupToCluster(g->id);
+		}
+		ImGui::PopStyleColor(2);
+		if (!canConvert)
+		{
+			ImGui::EndDisabled();
+		}
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			ImGui::SetTooltip(
+				ctx.isSimulating
+					? "Pause simulation to convert this group into a cluster asset."
+					: (canConvert ? "Save this group as a reusable .weirdcluster asset and replace it in the scene."
+								  : "Group must contain at least one entity or cluster."));
+		}
+
 		if (ImGui::Button("Ungroup (Ctrl+Shift+G)", ImVec2(-1.0f, 26.0f)))
 		{
 			sceneOps.ungroupSelected();
@@ -372,16 +376,37 @@ namespace WeirdEngine::Tools::SceneEd
 		ImGui::TextDisabled("ID: %u | Type: %s", cluster->id, cluster->type.c_str());
 		if (!cluster->assetPath.empty())
 		{
-			ImGui::TextDisabled("Asset: %s", std::filesystem::path(cluster->assetPath).filename().string().c_str());
-			float avail = ImGui::GetContentRegionAvail().x;
-			if (ImGui::Button("Edit in Cluster Editor", ImVec2(avail * 0.58f - 4.0f, 22.0f)))
+			const bool assetMissing = sceneOps.isClusterAssetMissing(cluster->id);
+			if (assetMissing)
 			{
-				toolsMgr.launchClusterEditor(cluster->assetPath);
+				ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "Asset: %s (MISSING)",
+								   std::filesystem::path(cluster->assetPath).filename().string().c_str());
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("%s", cluster->assetPath.c_str());
+				}
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.42f, 0.08f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.52f, 0.14f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.34f, 0.06f, 1.0f));
+				if (ImGui::Button("Fix Missing Asset...", ImVec2(-1.0f, 24.0f)))
+				{
+					sceneOps.requestOpenMissingAssetsModal();
+				}
+				ImGui::PopStyleColor(3);
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Reload from File", ImVec2(-1.0f, 22.0f)))
+			else
 			{
-				sceneOps.reloadCluster(cluster->id);
+				ImGui::TextDisabled("Asset: %s", std::filesystem::path(cluster->assetPath).filename().string().c_str());
+				float avail = ImGui::GetContentRegionAvail().x;
+				if (ImGui::Button("Edit in Cluster Editor", ImVec2(avail * 0.58f - 4.0f, 22.0f)))
+				{
+					toolsMgr.launchClusterEditor(cluster->assetPath);
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Reload from File", ImVec2(-1.0f, 22.0f)))
+				{
+					sceneOps.reloadCluster(cluster->id);
+				}
 			}
 		}
 		ImGui::Separator();
@@ -754,243 +779,103 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 		}
 
-		// 4. Shape Component
+		// 4. Shape Component & Parameter Bindings (shared widgets)
 		if (ctx.registry->hasComponent<Shape>(e))
 		{
-			if (ImGui::CollapsingHeader("Shape", ImGuiTreeNodeFlags_DefaultOpen))
+			const std::string missingShapePath = sceneOps.getMissingShapeAssetPath(e, false);
+			if (!missingShapePath.empty())
 			{
-				auto& s = ctx.registry->getComponent<Shape>(e);
-
-				// Shape Type / Custom Asset
-				if (const auto* customShapeInfo = ctx.services->shapes().getCustomShapeData(s.distanceFieldId))
+				ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "Missing Shape Asset: %s",
+								   std::filesystem::path(missingShapePath).filename().string().c_str());
+				if (ImGui::IsItemHovered())
 				{
-					std::string relPath = ctx.services->resources().makePortableAssetPath(customShapeInfo->filePath);
-					ImGui::Text("Custom Asset: %s", relPath.c_str());
+					ImGui::SetTooltip("%s", missingShapePath.c_str());
 				}
-				else if (s.distanceFieldId < DefaultShapes::COUNT_2D)
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.42f, 0.08f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.52f, 0.14f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.34f, 0.06f, 1.0f));
+				if (ImGui::Button("Fix Missing Asset...", ImVec2(-1.0f, 24.0f)))
 				{
-					static const char* builtin2DNames[] = {
-#define WEIRD_INSPECTOR_SHAPE_NAME(Name, params, expr) #Name,
-						WEIRD_BUILTIN_SHAPES_2D(WEIRD_INSPECTOR_SHAPE_NAME)
-#undef WEIRD_INSPECTOR_SHAPE_NAME
-					};
-					int shapeIdx = static_cast<int>(s.distanceFieldId);
-					if (ImGui::Combo("Shape Type", &shapeIdx, builtin2DNames, IM_ARRAYSIZE(builtin2DNames)))
-					{
-						s.distanceFieldId = static_cast<uint16_t>(shapeIdx);
-						ctx.registry->setComponentDirty(s);
-						ctx.worldRenderContext->shapesNeedUpdate = true;
-						ctx.isSceneDirty = true;
-					}
+					sceneOps.requestOpenMissingAssetsModal();
 				}
-				else if (const char* builtinName = BuiltinShapes::toName(s.distanceFieldId))
-				{
-					ImGui::Text("Built-in Shape: %s", builtinName);
-				}
-
-				// CSG Combination
-				const char* combos[] = {"Addition", "Subtraction", "Intersection", "SmoothAddition",
-										"SmoothSubtraction"};
-				int combIdx = static_cast<int>(s.combination);
-				if (ImGui::Combo("CSG Mode", &combIdx, combos, IM_ARRAYSIZE(combos)))
-				{
-					s.combination = static_cast<CombinationType>(combIdx);
-					ctx.registry->setComponentDirty(s);
-					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeCombination);
-					ctx.worldRenderContext->shapesNeedUpdate = true;
-					ctx.isSceneDirty = true;
-				}
-
-				if (combIdx >= 3)
-				{
-					if (ImGui::SliderFloat("Smooth Factor", &s.smoothFactor, 0.01f, 10.0f))
-					{
-						s.smoothFactor = std::max(0.01f, s.smoothFactor);
-						ctx.registry->setComponentDirty(s);
-						ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeSmoothFactor);
-						ctx.worldRenderContext->shapesNeedUpdate = true;
-						ctx.isSceneDirty = true;
-					}
-				}
-
-				// Material ID
-				if (MaterialEditorView::renderMaterialSelector("Material Slot", s.material, ctx))
-				{
-					ctx.registry->setComponentDirty(s);
-					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeMaterial);
-					ctx.worldRenderContext->shapesNeedUpdate = true;
-					ctx.isSceneDirty = true;
-				}
-
-				// Layer & CSG Evaluation Order
-				{
-					bool isGlobal = (s.layer == Shape::GLOBAL_LAYER);
-					if (ImGui::Checkbox("Global Layer", &isGlobal))
-					{
-						sceneOps.setShapeLayer(e, isGlobal ? Shape::GLOBAL_LAYER : 0);
-					}
-					if (ImGui::IsItemHovered())
-					{
-						ImGui::SetTooltip("Applies across all layers after regular layers are composited.");
-					}
-
-					if (!isGlobal)
-					{
-						if (ctx.layerEditEntity != e)
-						{
-							ctx.layerEditEntity = e;
-							ctx.layerEditValue = static_cast<int>(s.layer);
-						}
-
-						const bool layerChanged = ImGui::InputInt("Layer", &ctx.layerEditValue, 1, 1);
-						const bool layerActive = ImGui::IsItemActive();
-						if (ImGui::IsItemDeactivatedAfterEdit() || (layerChanged && !layerActive))
-						{
-							ctx.layerEditValue =
-								std::clamp(ctx.layerEditValue, 0, static_cast<int>(Shape::GLOBAL_LAYER) - 1);
-							sceneOps.setShapeLayer(e, static_cast<uint16_t>(ctx.layerEditValue));
-						}
-						else if (!layerActive)
-						{
-							ctx.layerEditValue = static_cast<int>(s.layer);
-						}
-
-						if (ImGui::IsItemHovered())
-						{
-							ImGui::SetTooltip("Shapes on the same layer combine via CSG. Higher layers draw on top of "
-											  "lower layers.");
-						}
-					}
-
-					auto layerShapes = sceneOps.getShapesInLayer(s.layer);
-					auto posIt = std::find(layerShapes.begin(), layerShapes.end(), e);
-					const size_t pos =
-						(posIt != layerShapes.end()) ? static_cast<size_t>(posIt - layerShapes.begin()) : 0;
-					const size_t total = layerShapes.size();
-					const bool canMoveUp = (pos > 0);
-					const bool canMoveDown = (total > 0 && pos + 1 < total);
-
-					ImGui::Text("Order in Layer: %zu / %zu", total > 0 ? (pos + 1) : 0, total);
-					if (ImGui::IsItemHovered())
-					{
-						ImGui::SetTooltip("CSG evaluation order within this layer (earlier shapes evaluate first). "
-										  "You can also drag shapes in the Hierarchy to reorder.");
-					}
-
-					float avail = ImGui::GetContentRegionAvail().x;
-					float btnW = (avail - 12.0f) * 0.25f;
-
-					if (!canMoveUp)
-						ImGui::BeginDisabled();
-					if (ImGui::Button("First##OrderFirst", ImVec2(btnW, 22.0f)))
-					{
-						sceneOps.moveShapeToLayerEdge(e, false);
-					}
-					ImGui::SameLine(0.0f, 4.0f);
-					if (ImGui::Button("Up##OrderUp", ImVec2(btnW, 22.0f)))
-					{
-						sceneOps.moveShapeOrderInLayer(e, -1);
-					}
-					if (!canMoveUp)
-						ImGui::EndDisabled();
-
-					ImGui::SameLine(0.0f, 4.0f);
-					if (!canMoveDown)
-						ImGui::BeginDisabled();
-					if (ImGui::Button("Down##OrderDown", ImVec2(btnW, 22.0f)))
-					{
-						sceneOps.moveShapeOrderInLayer(e, +1);
-					}
-					ImGui::SameLine(0.0f, 4.0f);
-					if (ImGui::Button("Last##OrderLast", ImVec2(btnW, 22.0f)))
-					{
-						sceneOps.moveShapeToLayerEdge(e, true);
-					}
-					if (!canMoveDown)
-						ImGui::EndDisabled();
-				}
-
-				// Collision
-				if (ImGui::Checkbox("Collisions Enabled", &s.hasCollisions))
-				{
-					ctx.registry->setComponentDirty(s);
-					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeHasCollisions);
-					ctx.isSceneDirty = true;
-				}
-
-				// Parameters 0..7
-				ImGui::Text("Parameters:");
-				const auto* customData = ctx.services->shapes().getCustomShapeData(s.distanceFieldId);
-				if (customData)
-				{
-					ImGui::SameLine();
-					if (ImGui::SmallButton("Reset Defaults"))
-					{
-						std::copy(customData->defaultParameters.begin(), customData->defaultParameters.end(),
-								  s.parameters);
-						ctx.registry->setComponentDirty(s);
-						ctx.worldRenderContext->shapesNeedUpdate = true;
-						ctx.isSceneDirty = true;
-					}
-					if (!customData->filePath.empty())
-					{
-						float avail = ImGui::GetContentRegionAvail().x;
-						if (ImGui::Button("Edit in Shape Editor", ImVec2(avail * 0.65f - 4.0f, 22.0f)))
-						{
-							toolsMgr.launchShapeEditor(customData->filePath);
-						}
-						ImGui::SameLine();
-						if (ImGui::Button("Reload Shape", ImVec2(-1.0f, 22.0f)))
-						{
-							sceneOps.reloadCustomShape(customData->filePath);
-						}
-					}
-				}
-
-				for (int p = 0; p < 8; ++p)
-				{
-					std::string paramLabel = "Param " + std::to_string(p);
-					if (const char* builtinLabel = getDefaultShapeParamLabel(s.distanceFieldId, p))
-					{
-						paramLabel = builtinLabel;
-					}
-					else if (customData && !customData->parameterNames[p].empty())
-					{
-						paramLabel = customData->parameterNames[p];
-					}
-
-					float oldVal = s.parameters[p];
-					if (ImGui::DragFloat(paramLabel.c_str(), &s.parameters[p], 0.05f))
-					{
-						float delta = s.parameters[p] - oldVal;
-						if (ctx.registry->hasComponent<Transform>(e))
-						{
-							auto& t = ctx.registry->getComponent<Transform>(e);
-							if (p == 0 && s.distanceFieldId != DefaultShapes::Line)
-							{
-								t.position.x += delta;
-								ctx.registry->setComponentDirty(t);
-							}
-							else if (p == 1 && s.distanceFieldId != DefaultShapes::Line)
-							{
-								t.position.y += delta;
-								ctx.registry->setComponentDirty(t);
-							}
-						}
-						ctx.registry->setComponentDirty(s);
-						ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeParameters);
-						ctx.isSceneDirty = true;
-					}
-				}
-
-				if (ImGui::Button("Remove Shape", ImVec2(-1.0f, 22.0f)))
-				{
-					ctx.registry->getComponentManager<Shape>()->removeData(e);
-					ctx.registry->freeRemovedComponents();
-					ctx.worldRenderContext->shapesNeedUpdate = true;
-					ctx.isSceneDirty = true;
-				}
+				ImGui::PopStyleColor(3);
 			}
+
+			ctx.shapeInspectorState.layerEditEntity = ctx.layerEditEntity;
+			ctx.shapeInspectorState.layerEditValue = ctx.layerEditValue;
+
+			Shared::ShapeInspectorCallbacks shapeCb;
+			shapeCb.onModified = [&](uint32_t overrideFlags)
+			{
+				if (overrideFlags != ClusterOverrideFlag::None)
+				{
+					ctx.services->clusters().markEntityOverride(e, overrideFlags);
+				}
+				ctx.isSceneDirty = true;
+			};
+			shapeCb.onEditCustomShape = [&](const std::string& filePath) { toolsMgr.launchShapeEditor(filePath); };
+			shapeCb.onReloadCustomShape = [&](const std::string& filePath) { sceneOps.reloadCustomShape(filePath); };
+			shapeCb.onRemoveShape = [&](Entity ent)
+			{
+				ctx.registry->getComponentManager<Shape>()->removeData(ent);
+				ctx.registry->freeRemovedComponents();
+				ctx.worldRenderContext->shapesNeedUpdate = true;
+				ctx.isSceneDirty = true;
+			};
+			shapeCb.onSetLayer = [&](Entity ent, uint16_t newLayer) { sceneOps.setShapeLayer(ent, newLayer); };
+			shapeCb.onMoveOrder = [&](Entity ent, int delta) { sceneOps.moveShapeOrderInLayer(ent, delta); };
+			shapeCb.onMoveToEdge = [&](Entity ent, bool toEnd) { sceneOps.moveShapeToLayerEdge(ent, toEnd); };
+
+			Shared::renderShapeInspector(e, *ctx.registry, *ctx.services, *ctx.worldRenderContext,
+										 ctx.shapeInspectorState, shapeCb);
+
+			ctx.layerEditEntity = ctx.shapeInspectorState.layerEditEntity;
+			ctx.layerEditValue = ctx.shapeInspectorState.layerEditValue;
+
+			Shared::ShapeBindingInspectorCallbacks bindCb;
+			bindCb.onModified = [&]()
+			{
+				ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeParamBindings);
+				ctx.isSceneDirty = true;
+			};
+			bindCb.getCandidates = [&]() -> std::vector<Shared::ShapeBindingCandidate>
+			{
+				std::vector<Shared::ShapeBindingCandidate> result;
+				const Entity camEntity = ctx.services->render().getCameraEntity();
+				auto* ownerCluster = ctx.services->clusters().getClusterForEntity(e);
+
+				auto appendCandidate = [&](Entity cand)
+				{
+					if (cand == camEntity || cand == e || !ctx.registry->isEntityAlive(cand) ||
+						!ctx.registry->hasComponent<Transform>(cand))
+						return;
+					std::string label = sceneOps.formatEntityLabel(cand, ownerCluster);
+					result.push_back({cand, std::move(label)});
+				};
+
+				std::unordered_set<Entity> added;
+				if (ownerCluster)
+				{
+					for (Entity member : ownerCluster->entities)
+					{
+						if (added.insert(member).second)
+							appendCandidate(member);
+					}
+				}
+				auto tArr = ctx.registry->getComponentArray<Transform>();
+				if (tArr)
+				{
+					for (size_t i = 0; i < tArr->getSize(); ++i)
+					{
+						Entity cand = tArr->getEntityAtIdx(i);
+						if (added.insert(cand).second)
+							appendCandidate(cand);
+					}
+				}
+				return result;
+			};
+
+			Shared::renderShapeBindingInspector(e, *ctx.registry, *ctx.services, nullptr, bindCb);
 		}
 
 		// 5. RigidBody2D Component
@@ -1556,11 +1441,12 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			std::string compName = ctx.registry->getComponentName(compID);
 
-			if (compName == "Transform" || compName == "Shape" || compName == "RigidBody2D" || compName == "Dot" ||
-				compName == "UIDot" || compName == "UIShape" || compName == "Spring" ||
-				compName == "DistanceConstraint" || compName == "Light2DComponent" || compName == "TextRenderer" ||
-				compName == "UITextRenderer" || compName == "Camera" || compName == "ShapeButton" ||
-				compName == "ShapeToggle" || compName == "FlyMovement" || compName == "FlyMovement2D")
+			if (compName == "Transform" || compName == "Shape" || compName == "ShapeParamBindings" ||
+				compName == "RigidBody2D" || compName == "Dot" || compName == "UIDot" || compName == "UIShape" ||
+				compName == "Spring" || compName == "DistanceConstraint" || compName == "Light2DComponent" ||
+				compName == "TextRenderer" || compName == "UITextRenderer" || compName == "Camera" ||
+				compName == "ShapeButton" || compName == "ShapeToggle" || compName == "FlyMovement" ||
+				compName == "FlyMovement2D")
 			{
 				continue;
 			}

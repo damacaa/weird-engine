@@ -1,8 +1,11 @@
 #include "TestHarness.h"
+#include "weird-engine/components/ShapeParamBindings.h"
+#include "weird-engine/components/Transform.h"
 #include "weird-engine/math/Default2DSDFs.h"
 #include "weird-engine/services/ShapeService.h"
 #include "weird-engine/shapes/NodeGraphCompiler.h"
 #include "weird-engine/systems/Shape2DPacking.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 
 #include <algorithm>
 #include <cmath>
@@ -641,6 +644,154 @@ namespace
 					"Raw IMathExpression without bounds must safely fall back to unbounded.");
 		}
 	}
+	void testShapeParamBindingsEvaluation()
+	{
+		Scene::registerBuiltinSDFs();
+		const auto builtins = Scene::getBuiltinSDFs();
+		constexpr float kPi = 3.14159265358979323846f;
+
+		Registry reg;
+		reg.registerComponent<Transform>();
+		reg.registerComponent<Shape>();
+		reg.registerComponent<ShapeParamBindings>();
+
+		PhysicsSettings settings{};
+		Simulation2D sim(16, settings);
+		std::vector<std::shared_ptr<IMathExpression>> sdfs(builtins.begin(), builtins.end());
+		ShapeService shapeService(reg, sim, sdfs);
+
+		// 1. Self + cross-entity PosX/PosY/PosZ/RotZ and visual-only dirty suppression
+		const Entity eA = reg.createEntity();
+		auto& tA = reg.addComponent<Transform>(eA);
+		tA.position = vec3(2.0f, 3.0f, 4.0f);
+		tA.rotation = vec3(0.0f, 0.0f, 0.75f);
+
+		const Entity eB = reg.createEntity();
+		auto& tB = reg.addComponent<Transform>(eB);
+		tB.position = vec3(6.0f, 3.0f, 0.0f);
+
+		const Entity visualLine = reg.createEntity();
+		auto& lineShape = reg.addComponent<Shape>(visualLine);
+		lineShape.distanceFieldId = DefaultShapes::Line;
+		lineShape.hasCollisions = false;
+		auto& lineBind = reg.addComponent<ShapeParamBindings>(visualLine);
+		lineBind.slots[0] = {eA, INVALID_ENTITY, ShapeParamBindingSource::PosX, 0, 0, 0.0f, 0.0f, 1.0f};
+		lineBind.slots[1] = {eA, INVALID_ENTITY, ShapeParamBindingSource::PosY, 0, 0, 0.0f, 0.0f, 1.0f};
+		lineBind.slots[2] = {eB, INVALID_ENTITY, ShapeParamBindingSource::PosX, 0, 0, 0.0f, 0.0f, 1.0f};
+		lineBind.slots[3] = {eB, INVALID_ENTITY, ShapeParamBindingSource::PosY, 0, 0, 0.0f, 0.0f, 1.0f};
+		lineBind.slots[4] = {eA, INVALID_ENTITY, ShapeParamBindingSource::PosZ, 0, 0, 0.5f, 0.0f, 2.0f};
+		lineBind.slots[5] = {eA, INVALID_ENTITY, ShapeParamBindingSource::RotZ, 0, 0, 0.0f, 0.0f, 1.0f};
+		reg.setComponentDirty(lineShape, false);
+
+		ShapeBindingSystem::update(reg);
+		require(std::abs(lineShape.parameters[0] - 2.0f) < 1e-5f && std::abs(lineShape.parameters[1] - 3.0f) < 1e-5f &&
+					std::abs(lineShape.parameters[2] - 6.0f) < 1e-5f &&
+					std::abs(lineShape.parameters[3] - 3.0f) < 1e-5f,
+				"2-dot Line bindings must copy A and B positions into StartX/Y and EndX/Y.");
+		require(std::abs(lineShape.parameters[4] - 8.5f) < 1e-5f && std::abs(lineShape.parameters[5] - 0.75f) < 1e-5f,
+				"PosZ and RotZ bindings must apply scale and offset.");
+		require(!reg.isComponentDirty(lineShape),
+				"Visual-only shape (hasCollisions == false) must NOT be dirtied by ShapeBindingSystem.");
+
+		// 2. Collidable shape dirty flag behavior
+		const Entity solidCircle = reg.createEntity();
+		auto& solidShape = reg.addComponent<Shape>(solidCircle);
+		solidShape.distanceFieldId = DefaultShapes::Circle;
+		solidShape.hasCollisions = true;
+		auto& solidBind = reg.addComponent<ShapeParamBindings>(solidCircle);
+		solidBind.slots[0] = {eA, INVALID_ENTITY, ShapeParamBindingSource::PosX, 0, 0, 0.0f, 0.0f, 1.0f};
+		reg.setComponentDirty(solidShape, false);
+		ShapeBindingSystem::update(reg);
+		require(reg.isComponentDirty(solidShape), "Collidable shape must be dirtied when bound parameter changes.");
+		reg.setComponentDirty(solidShape, false);
+		ShapeBindingSystem::update(reg);
+		require(!reg.isComponentDirty(solidShape), "Collidable shape must NOT be dirtied when values are unchanged.");
+
+		// 3. MidPosX/Y, LocalPosX/Y (0, 90, 180 deg), and Distance
+		const Entity boneEnt = reg.createEntity();
+		auto& boneShape = reg.addComponent<Shape>(boneEnt);
+		boneShape.distanceFieldId = DefaultShapes::Box;
+		boneShape.hasCollisions = false;
+		boneShape.parameters[DefaultShapes::Box::SizeX] = 4.0f;
+		boneShape.parameters[DefaultShapes::Box::SizeY] = 0.2f;
+		auto& boneBind = reg.addComponent<ShapeParamBindings>(boneEnt);
+		boneBind.slots[0] = {eA, eB, ShapeParamBindingSource::MidPosX, 0, 0, 0.0f, 0.0f, 0.25f};
+		boneBind.slots[1] = {eA, eB, ShapeParamBindingSource::MidPosY, 0, 0, 0.0f, 0.0f, 0.5f};
+		boneBind.slots[2] = {eA, eB, ShapeParamBindingSource::Distance, 0, 0, 0.0f, 0.0f, 0.5f};
+		ShapeBindingSystem::update(reg);
+		require(std::abs(boneShape.parameters[0] - 3.0f) < 1e-5f && std::abs(boneShape.parameters[1] - 3.0f) < 1e-5f &&
+					std::abs(boneShape.parameters[2] - 2.0f) < 1e-5f,
+				"MidPosX (t=0.25), MidPosY (t=0.5), and Distance (scale=0.5) must match expected values.");
+
+		boneBind.slots[0] = {eA, eB, ShapeParamBindingSource::LocalPosX, 0, 0, 1.0f, 2.0f, 1.0f};
+		boneBind.slots[1] = {eA, eB, ShapeParamBindingSource::LocalPosY, 0, 0, 1.0f, 2.0f, 1.0f};
+		// 0 deg: A=(2,3), B=(6,3) -> right=(1,0), up=(0,1) -> (3,5)
+		ShapeBindingSystem::update(reg);
+		require(std::abs(boneShape.parameters[0] - 3.0f) < 1e-5f && std::abs(boneShape.parameters[1] - 5.0f) < 1e-5f,
+				"LocalPos at 0 deg must match A + right*1 + up*2.");
+		// 90 deg: A=(2,3), B=(2,7) -> right=(0,1), up=(-1,0) -> (0,4)
+		tB.position = vec3(2.0f, 7.0f, 0.0f);
+		ShapeBindingSystem::update(reg);
+		require(std::abs(boneShape.parameters[0] - 0.0f) < 1e-5f && std::abs(boneShape.parameters[1] - 4.0f) < 1e-5f,
+				"LocalPos at 90 deg must rotate with A->B basis.");
+		// 180 deg: A=(2,3), B=(-2,3) -> right=(-1,0), up=(0,-1) -> (1,1)
+		tB.position = vec3(-2.0f, 3.0f, 0.0f);
+		ShapeBindingSystem::update(reg);
+		require(std::abs(boneShape.parameters[0] - 1.0f) < 1e-5f && std::abs(boneShape.parameters[1] - 1.0f) < 1e-5f,
+				"LocalPos at 180 deg must rotate with A->B basis.");
+
+		// 4. Empirical SDF rotation verification for AngleFromRight and AngleFromUp
+		const Entity rotEnt = reg.createEntity();
+		auto& rotBox = reg.addComponent<Shape>(rotEnt);
+		rotBox.distanceFieldId = DefaultShapes::Box;
+		rotBox.hasCollisions = false;
+		rotBox.parameters[DefaultShapes::Box::PosX] = 0.0f;
+		rotBox.parameters[DefaultShapes::Box::PosY] = 0.0f;
+		rotBox.parameters[DefaultShapes::Box::SizeX] = 4.0f;
+		rotBox.parameters[DefaultShapes::Box::SizeY] = 0.2f;
+		auto& rotBind = reg.addComponent<ShapeParamBindings>(rotEnt);
+
+		// A=(0,0), B=(0,5) with AngleFromRight -> long axis (+X) must align vertically along +Y
+		tA.position = vec3(0.0f, 0.0f, 0.0f);
+		tB.position = vec3(0.0f, 5.0f, 0.0f);
+		rotBind.slots[DefaultShapes::Box::Angle] = {eA,	  eB,  ShapeParamBindingSource::AngleFromRight, 0, 0, 0.0f,
+													0.0f, 1.0f};
+		ShapeBindingSystem::update(reg);
+		require(std::abs(rotBox.parameters[DefaultShapes::Box::Angle] - (-kPi * 0.5f)) < 1e-4f,
+				"AngleFromRight for (0,0)->(0,5) must be -pi/2 for SDF rotate() convention.");
+		require(shapeService.evaluateShape2D(rotBox, vec2(0.0f, 3.0f)) < 0.0f &&
+					shapeService.evaluateShape2D(rotBox, vec2(3.0f, 0.0f)) > 0.0f,
+				"AngleFromRight must visually align Box +X axis along (0,0)->(0,5).");
+
+		// A=(0,0), B=(5,0) with AngleFromUp -> long axis (+Y) must align horizontally along +X
+		rotBox.parameters[DefaultShapes::Box::SizeX] = 0.2f;
+		rotBox.parameters[DefaultShapes::Box::SizeY] = 4.0f;
+		tB.position = vec3(5.0f, 0.0f, 0.0f);
+		rotBind.slots[DefaultShapes::Box::Angle] = {eA,	  eB,  ShapeParamBindingSource::AngleFromUp, 0, 0, 0.0f,
+													0.0f, 1.0f};
+		ShapeBindingSystem::update(reg);
+		require(std::abs(rotBox.parameters[DefaultShapes::Box::Angle] - (kPi * 0.5f)) < 1e-4f,
+				"AngleFromUp for (0,0)->(5,0) must be +pi/2 for SDF rotate() convention.");
+		require(shapeService.evaluateShape2D(rotBox, vec2(3.0f, 0.0f)) < 0.0f &&
+					shapeService.evaluateShape2D(rotBox, vec2(0.0f, 3.0f)) > 0.0f,
+				"AngleFromUp must visually align Box +Y axis along (0,0)->(5,0).");
+
+		// 5. Degenerate A == B must preserve previous parameter without NaN
+		const float prevAngle = rotBox.parameters[DefaultShapes::Box::Angle];
+		tB.position = tA.position;
+		ShapeBindingSystem::update(reg);
+		require(std::isfinite(rotBox.parameters[DefaultShapes::Box::Angle]) &&
+					std::abs(rotBox.parameters[DefaultShapes::Box::Angle] - prevAngle) < 1e-6f,
+				"Degenerate A == B must preserve previous angle without NaN.");
+
+		// 6. Destroyed source entity safely skips and clearReferencesToEntity clears dead slots
+		ShapeBindingSystem::clearReferencesToEntity(reg, eB);
+		require(!lineBind.isSlotBound(2) && !lineBind.isSlotBound(3) && lineBind.isSlotBound(0),
+				"clearReferencesToEntity must clear only slots referencing the removed entity.");
+		reg.destroyEntity(eA);
+		reg.freeRemovedComponents();
+		ShapeBindingSystem::update(reg); // Must not crash or assert on dead source entity
+	}
 } // namespace
 
 int main(int argc, char** argv)
@@ -651,5 +802,6 @@ int main(int argc, char** argv)
 									{"BuiltinRotatedAndRoundedShapes", testBuiltinRotatedAndRoundedShapes},
 									{"Shape2DPackingParity", testShape2DPackingParity},
 									{"Bounds2DExprAndAutoPropagation", testBounds2DExprAndAutoPropagation},
+									{"ShapeParamBindingsEvaluation", testShapeParamBindingsEvaluation},
 								});
 }

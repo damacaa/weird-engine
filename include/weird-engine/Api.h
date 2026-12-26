@@ -9,6 +9,7 @@
 
 #include "weird-engine/components/FlyMovement.h"
 #include "weird-engine/components/FlyMovement2D.h"
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 
 #include "weird-physics/components/DistanceConstraint.h"

@@ -3,14 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <imgui.h>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "weird-engine/components/Transform.h"
 #include "weird-engine/ecs/Registry.h"
 #include "weird-engine/math/Default2DSDFs.h"
 #include "weird-engine/math/Default3DSDFs.h"
@@ -18,7 +21,9 @@
 #include "weird-engine/services/Material2DService.h"
 #include "weird-engine/services/SerializationService.h"
 #include "weird-engine/services/ShapeService.h"
+#include "weird-engine/systems/Shape2DPacking.h"
 #include "weird-engine/vec.h"
+#include "weird-renderer/components/Camera.h"
 #include "weird-renderer/components/Shape.h"
 
 namespace WeirdEngine::Tools::Shared
@@ -586,6 +591,279 @@ namespace WeirdEngine::Tools::Shared
 			onExtraCreateItems();
 		}
 		renderCustomShapesSubmenu(customShapes, onSpawnCustomShape, onBrowse);
+	}
+
+	inline ImVec2 worldToImGuiScreen(const Transform& cam, float winH, vec2 worldPos)
+	{
+		const vec2 screen = ECS::Camera::worldPosition2DToScreenPosition(cam, worldPos);
+		return ImVec2(screen.x, winH - screen.y);
+	}
+
+	inline vec2 rotateShapeLocalToWorld(vec2 center, vec2 local, float angle)
+	{
+		if (angle == 0.0f)
+		{
+			return center + local;
+		}
+		const float c = std::cos(angle);
+		const float s = std::sin(angle);
+		return vec2(center.x + c * local.x + s * local.y, center.y - s * local.x + c * local.y);
+	}
+
+	template <typename ToImGuiFn>
+	inline void drawRotatedRoundedBoxOutline(ImDrawList* dl, ToImGuiFn&& toImGui, vec2 center, vec2 halfSize,
+											 float angle, float radius, ImU32 col, float thickness = 1.5f)
+	{
+		const float hx = std::abs(halfSize.x);
+		const float hy = std::abs(halfSize.y);
+		const float r = std::clamp(radius, 0.0f, (std::min)(hx, hy));
+
+		if (r <= 1e-3f)
+		{
+			const vec2 local[4] = {{-hx, -hy}, {hx, -hy}, {hx, hy}, {-hx, hy}};
+			std::array<ImVec2, 4> pts{};
+			for (int i = 0; i < 4; ++i)
+			{
+				pts[i] = toImGui(rotateShapeLocalToWorld(center, local[i], angle));
+			}
+			dl->AddPolyline(pts.data(), 4, col, ImDrawFlags_Closed, thickness);
+			return;
+		}
+
+		constexpr int kArcSteps = 4;
+		std::array<ImVec2, 4 * (kArcSteps + 1)> pts{};
+		const vec2 cornerCenters[4] = {
+			{hx - r, hy - r},
+			{-(hx - r), hy - r},
+			{-(hx - r), -(hy - r)},
+			{hx - r, -(hy - r)},
+		};
+		constexpr float kHalfPi = 1.57079632679f;
+		int idx = 0;
+		for (int c = 0; c < 4; ++c)
+		{
+			const float startA = static_cast<float>(c) * kHalfPi;
+			for (int step = 0; step <= kArcSteps; ++step)
+			{
+				const float a = startA + (kHalfPi * static_cast<float>(step) / static_cast<float>(kArcSteps));
+				const vec2 local = cornerCenters[c] + vec2(std::cos(a) * r, std::sin(a) * r);
+				pts[idx++] = toImGui(rotateShapeLocalToWorld(center, local, angle));
+			}
+		}
+		dl->AddPolyline(pts.data(), idx, col, ImDrawFlags_Closed, thickness);
+	}
+
+	template <size_t N, typename ToImGuiFn>
+	inline void drawRotatedPolygonOutline(ImDrawList* dl, ToImGuiFn&& toImGui, vec2 center,
+										  const std::array<vec2, N>& localVerts, float angle, ImU32 col,
+										  float thickness = 1.5f)
+	{
+		std::array<ImVec2, N> pts{};
+		for (size_t i = 0; i < N; ++i)
+		{
+			pts[i] = toImGui(rotateShapeLocalToWorld(center, localVerts[i], angle));
+		}
+		dl->AddPolyline(pts.data(), static_cast<int>(N), col, ImDrawFlags_Closed, thickness);
+	}
+
+	inline bool drawShape2DOutline(ImDrawList* dl, const Shape& s, const Transform& cam, float winH, float clipMinX,
+								   float clipMaxX, float timeNow, ImU32 color, float thickness = 1.5f,
+								   bool drawLineEndpointDots = true)
+	{
+		auto toImGui = [&](vec2 worldPos) -> ImVec2 { return worldToImGuiScreen(cam, winH, worldPos); };
+
+		switch (s.distanceFieldId)
+		{
+			case DefaultShapes::Circle:
+			{
+				const vec2 c(s.parameters[DefaultShapes::Circle::PosX], s.parameters[DefaultShapes::Circle::PosY]);
+				const float extra = (std::max)(0.0f, s.parameters[DefaultShapes::Circle::OutlineThickness]);
+				const float r = std::abs(s.parameters[DefaultShapes::Circle::Radius]) + extra;
+				const ImVec2 centerPx = toImGui(c);
+				const ImVec2 edgePx = toImGui(c + vec2(r, 0.0f));
+				const float radPx = (std::max)(2.0f, std::abs(edgePx.x - centerPx.x));
+				dl->AddCircle(centerPx, radPx + 2.0f, color, 0, thickness);
+				return true;
+			}
+			case DefaultShapes::Box:
+			{
+				const vec2 c(s.parameters[DefaultShapes::Box::PosX], s.parameters[DefaultShapes::Box::PosY]);
+				const vec2 halfSize(s.parameters[DefaultShapes::Box::SizeX], s.parameters[DefaultShapes::Box::SizeY]);
+				const float cornerR = s.parameters[DefaultShapes::Box::Radius];
+				const float angle = s.parameters[DefaultShapes::Box::Angle];
+				const float outline = (std::max)(0.0f, s.parameters[DefaultShapes::Box::OutlineThickness]);
+				drawRotatedRoundedBoxOutline(dl, toImGui, c, halfSize + vec2(outline), angle, cornerR + outline, color,
+											 thickness);
+				return true;
+			}
+			case DefaultShapes::Triangle:
+			{
+				const vec2 c(s.parameters[DefaultShapes::Triangle::PosX], s.parameters[DefaultShapes::Triangle::PosY]);
+				const float w = s.parameters[DefaultShapes::Triangle::Width];
+				const float h = s.parameters[DefaultShapes::Triangle::Height];
+				const float angle = s.parameters[DefaultShapes::Triangle::Angle];
+				const float expand = (std::max)(0.0f, s.parameters[DefaultShapes::Triangle::OutlineThickness]);
+				const float hSign = (h >= 0.0f) ? 1.0f : -1.0f;
+				const float hw = std::abs(w) * 0.5f + expand;
+				const float bot = -h / 3.0f - hSign * expand * 0.85f;
+				const float top = (2.0f * h) / 3.0f + hSign * expand * 1.15f;
+				const std::array<vec2, 3> verts = {vec2(-hw, bot), vec2(hw, bot), vec2(0.0f, top)};
+				drawRotatedPolygonOutline(dl, toImGui, c, verts, angle, color, thickness);
+				return true;
+			}
+			case DefaultShapes::Ramp:
+			{
+				const vec2 c(s.parameters[DefaultShapes::Ramp::PosX], s.parameters[DefaultShapes::Ramp::PosY]);
+				const float wi = s.parameters[DefaultShapes::Ramp::Width];
+				const float he = s.parameters[DefaultShapes::Ramp::Height];
+				const float sk = s.parameters[DefaultShapes::Ramp::Skew];
+				const float angle = s.parameters[DefaultShapes::Ramp::Angle];
+				const std::array<vec2, 4> verts = {
+					vec2(-wi, -sk - he),
+					vec2(wi, sk - he),
+					vec2(wi, sk + he),
+					vec2(-wi, -sk + he),
+				};
+				drawRotatedPolygonOutline(dl, toImGui, c, verts, angle, color, thickness);
+				return true;
+			}
+			case DefaultShapes::Line:
+			{
+				const ImVec2 p0 =
+					toImGui(vec2(s.parameters[DefaultShapes::Line::StartX], s.parameters[DefaultShapes::Line::StartY]));
+				const ImVec2 p1 =
+					toImGui(vec2(s.parameters[DefaultShapes::Line::EndX], s.parameters[DefaultShapes::Line::EndY]));
+				dl->AddLine(p0, p1, color, thickness + 0.5f);
+				if (drawLineEndpointDots)
+				{
+					dl->AddCircleFilled(p0, 3.5f, color);
+					dl->AddCircleFilled(p1, 3.5f, color);
+				}
+				return true;
+			}
+			case DefaultShapes::SineWave:
+			{
+				const float yOffset = s.parameters[DefaultShapes::SineWave::Offset];
+				const ImVec2 pCenter = toImGui(vec2(cam.position.x, yOffset));
+				dl->AddLine(ImVec2(clipMinX, pCenter.y), ImVec2(clipMaxX, pCenter.y), color, thickness);
+				return true;
+			}
+			case DefaultShapes::Star:
+			{
+				const vec2 c(s.parameters[DefaultShapes::Star::PosX], s.parameters[DefaultShapes::Star::PosY]);
+				const float r = s.parameters[DefaultShapes::Star::Radius];
+				const float disp = s.parameters[DefaultShapes::Star::Displacement];
+				const float points = s.parameters[DefaultShapes::Star::Points];
+				const float speed = s.parameters[DefaultShapes::Star::Speed];
+				constexpr int kStarSteps = 64;
+				constexpr float kTwoPi = 6.28318530718f;
+				std::array<ImVec2, kStarSteps> pts{};
+				for (int i = 0; i < kStarSteps; ++i)
+				{
+					const float theta = kTwoPi * (static_cast<float>(i) / static_cast<float>(kStarSteps));
+					const float rad = (std::max)(0.05f, r - disp * std::sin(points * theta - speed * timeNow));
+					pts[i] = toImGui(c + vec2(std::cos(theta) * rad, std::sin(theta) * rad));
+				}
+				dl->AddPolyline(pts.data(), kStarSteps, color, ImDrawFlags_Closed, thickness);
+				return true;
+			}
+			default:
+				return false;
+		}
+	}
+
+	struct Shape2DPickResult
+	{
+		Entity insideEntity = INVALID_ENTITY;
+		Entity edgeEntity = INVALID_ENTITY;
+		float edgeDistance = 0.0f;
+		Entity unboundedEntity = INVALID_ENTITY;
+	};
+
+	template <typename ForEachShapeFn>
+	inline Shape2DPickResult pickShape2DAtWorld(ForEachShapeFn&& forEachShape, const ShapeService& shapes,
+												vec2 worldPos, float timeNow, float edgeTol)
+	{
+		const auto& sdfs = shapes.getSDFs();
+
+		auto allowsEdgeProximity = [&](const Shape& s) -> bool
+		{
+			if (Shape2D::getOutlineThickness(s.distanceFieldId, s.parameters) > 0.0f)
+			{
+				return true;
+			}
+			return s.distanceFieldId == DefaultShapes::Line &&
+				   std::abs(s.parameters[DefaultShapes::Line::Width]) < edgeTol;
+		};
+
+		auto isLater = [](uint16_t layer, int32_t order, size_t idx, uint16_t bestLayer, int32_t bestOrder,
+						  size_t bestIdx) -> bool
+		{
+			if (layer != bestLayer)
+			{
+				return layer > bestLayer;
+			}
+			if (order != bestOrder)
+			{
+				return order > bestOrder;
+			}
+			return idx >= bestIdx;
+		};
+
+		Shape2DPickResult result;
+		result.edgeDistance = edgeTol;
+
+		uint16_t bestInsideLayer = 0;
+		int32_t bestInsideOrder = (std::numeric_limits<int32_t>::min)();
+		size_t bestInsideIdx = 0;
+
+		uint16_t bestUnboundedLayer = 0;
+		int32_t bestUnboundedOrder = (std::numeric_limits<int32_t>::min)();
+		size_t bestUnboundedIdx = 0;
+
+		forEachShape(
+			[&](Entity e, const Shape& s, size_t idx)
+			{
+				if (s.distanceFieldId >= DefaultShapes::COUNT_2D &&
+					(s.distanceFieldId >= sdfs.size() || !sdfs[s.distanceFieldId]))
+				{
+					return;
+				}
+
+				const float dist = shapes.evaluateShape2D(s, worldPos, timeNow, 0.0f);
+				if (s.distanceFieldId == DefaultShapes::SineWave)
+				{
+					if (dist <= 0.0f &&
+						(result.unboundedEntity == INVALID_ENTITY ||
+						 isLater(s.layer, s.order, idx, bestUnboundedLayer, bestUnboundedOrder, bestUnboundedIdx)))
+					{
+						result.unboundedEntity = e;
+						bestUnboundedLayer = s.layer;
+						bestUnboundedOrder = s.order;
+						bestUnboundedIdx = idx;
+					}
+					return;
+				}
+
+				if (dist <= 0.0f)
+				{
+					if (result.insideEntity == INVALID_ENTITY ||
+						isLater(s.layer, s.order, idx, bestInsideLayer, bestInsideOrder, bestInsideIdx))
+					{
+						result.insideEntity = e;
+						bestInsideLayer = s.layer;
+						bestInsideOrder = s.order;
+						bestInsideIdx = idx;
+					}
+				}
+				else if (dist < result.edgeDistance && allowsEdgeProximity(s))
+				{
+					result.edgeDistance = dist;
+					result.edgeEntity = e;
+				}
+			});
+
+		return result;
 	}
 
 } // namespace WeirdEngine::Tools::Shared

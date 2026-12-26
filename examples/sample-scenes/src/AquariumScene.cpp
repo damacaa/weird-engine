@@ -118,7 +118,7 @@ vec4 getBackground(vec2 uv, vec2 worldPos)
 		roomColor += vec3(0.06, 0.42, 0.56) * glassGlow;
 		float tableShadow = (worldPos.y < -37.5) ? smoothstep(-37.5, -50.0, worldPos.y) : 0.0;
 		roomColor *= mix(1.0, 0.50, tableShadow);
-		return vec4(roomColor, 1.0);
+		return vec4(roomColor, 0.0);
 	}
 
 	// Dynamic rippled water level inside the tank

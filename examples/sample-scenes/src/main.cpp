@@ -50,6 +50,8 @@ int main(int argc, char* argv[])
 	displaySettings.distanceSampleScale = 0.5f;
 	displaySettings.uiSmoothFactor = 10.0f;
 	displaySettings.disableRenderingWhenUnfocused = true;
+	displaySettings.transparentBackground = true;
+	displaySettings.worldDistanceOverscan = 0.25f;
 
 	PhysicsSettings physicsSettings{};
 

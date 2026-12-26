@@ -103,7 +103,7 @@ namespace WeirdEngine
 			uiConfig.enableLongShadows = false;
 			uiConfig.enableJfaNormals = settings.enable2DLigthing;
 			uiConfig.enableSubsurfaceScattering = true;
-			uiConfig.sssStrength = 3.0f;
+			uiConfig.sssStrength = 1.0f;
 			uiConfig.sssRadius = 0.001f;
 			uiConfig.edgeNormalWidth = 0.012f;
 			uiConfig.glassDispersion = 0.25f;

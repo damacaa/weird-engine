@@ -116,17 +116,12 @@ void main()
 
 #ifdef HDR_INPUT
 	vec3 bloomTerm = max(texture(t_bloomTexture, screenUV).rgb, vec3(0.0)) * u_bloomIntensity;
-	col = max(col, vec3(0.0)) + bloomTerm;
-	col *= u_exposure;
-	col = toSRGB(softToneMap(col));
-#ifdef TRANSPARENT_BACKGROUND
 	vec3 bloomSRGB = toSRGB(softToneMap(bloomTerm * u_exposure));
-#endif
-#endif
-
 #ifdef DEBUG_SHOW_BLOOM_MASK
-	FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+	FragColor = vec4(clamp(bloomSRGB, 0.0, 1.0), 1.0);
 	return;
+#endif
+	col = toSRGB(softToneMap(max(col, vec3(0.0)) * u_exposure));
 #endif
 
 #ifdef COLOR_GRADING
@@ -166,6 +161,10 @@ void main()
 
 		col = floor(col * levels + 0.5) / levels;
 	}
+#endif
+
+#ifdef HDR_INPUT
+	col = clamp(col, 0.0, 1.0) + bloomSRGB;
 #endif
 
 #ifdef TRANSPARENT_BACKGROUND

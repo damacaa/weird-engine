@@ -9,9 +9,9 @@ namespace WeirdEngine
 			bool enabled = true;
 			float threshold = 1.15f; // Linear radiance threshold (values > 1.0 are HDR highlights/emissives)
 			float softKnee = 0.25f;	 // Soft threshold knee [0..1] for smooth glow falloff
-			float intensity = 2.5f;	 // Additive bloom blend strength
+			float intensity = 0.3f;	 // Additive bloom blend strength
 			float radius = 1.0f;	 // Tent-filter upsample spread multiplier
-			int mipCount = 5;		 // Pyramid downsample/upsample levels [1..6]
+			int mipCount = 3;		 // Pyramid downsample/upsample levels [1..6]
 		};
 
 		struct PostProcessSettings

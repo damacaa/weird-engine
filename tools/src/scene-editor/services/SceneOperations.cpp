@@ -33,34 +33,12 @@
 
 namespace WeirdEngine::Tools::SceneEd
 {
-	namespace
-	{
-		std::mutex& liveSceneOpsMutex()
-		{
-			static std::mutex m;
-			return m;
-		}
-
-		std::unordered_set<SceneOperations*>& liveSceneOps()
-		{
-			static std::unordered_set<SceneOperations*> s;
-			return s;
-		}
-
-	} // namespace
-
 	SceneOperations::SceneOperations(EditorContext& context)
 		: m_ctx(context)
 	{
-		std::lock_guard<std::mutex> lock(liveSceneOpsMutex());
-		liveSceneOps().insert(this);
 	}
 
-	SceneOperations::~SceneOperations()
-	{
-		std::lock_guard<std::mutex> lock(liveSceneOpsMutex());
-		liveSceneOps().erase(this);
-	}
+	SceneOperations::~SceneOperations() = default;
 
 	void SceneOperations::newScene()
 	{
@@ -139,22 +117,19 @@ namespace WeirdEngine::Tools::SceneEd
 
 	void SceneOperations::openLoadSceneDialog()
 	{
-		static SDL_DialogFileFilter filters[1] = {{"Weird Scene (*.weirdscene)", "weirdscene"}};
 		std::string defaultPath = m_ctx.project.isOpen() ? m_ctx.project.getAssetsPath().string() : "";
-		SDL_ShowOpenFileDialog(onOpenSceneCallback, this, nullptr, filters, 1,
-							   defaultPath.empty() ? nullptr : defaultPath.c_str(), false);
+		m_fileDialogs.openFile(FileDialogTag::OpenScene, {{"Weird Scene (*.weirdscene)", "weirdscene"}}, defaultPath);
 	}
 
 	void SceneOperations::openSaveSceneDialog()
 	{
-		static SDL_DialogFileFilter filters[1] = {{"Weird Scene (*.weirdscene)", "weirdscene"}};
 		std::string defaultPath = m_ctx.currentScenePath;
 		if (defaultPath.empty())
 		{
 			defaultPath = m_ctx.project.isOpen() ? (m_ctx.project.getAssetsPath() / "scene.weirdscene").string()
 												 : "scene.weirdscene";
 		}
-		SDL_ShowSaveFileDialog(onSaveSceneCallback, this, nullptr, filters, 1, defaultPath.c_str());
+		m_fileDialogs.saveFile(FileDialogTag::SaveScene, {{"Weird Scene (*.weirdscene)", "weirdscene"}}, defaultPath);
 	}
 
 	void SceneOperations::saveScenePrompt()
@@ -522,104 +497,51 @@ namespace WeirdEngine::Tools::SceneEd
 
 	void SceneOperations::pollFileActions()
 	{
-		std::string loadPath;
-		std::string savePath;
-		bool saveCancelled = false;
-		MissingAssetKind browseKind = MissingAssetKind::Cluster;
-		std::string browseOriginalPath;
-		std::string browsePickedPath;
+		for (auto& res : m_fileDialogs.drain())
 		{
-			std::lock_guard<std::mutex> lock(m_ctx.fileMutex);
-			loadPath = std::move(m_ctx.pendingLoadScenePath);
-			savePath = std::move(m_ctx.pendingSaveScenePath);
-			saveCancelled = m_ctx.pendingSaveSceneCancelled;
-			browseKind = m_ctx.pendingBrowseAssetKind;
-			browseOriginalPath = m_ctx.pendingBrowseOriginalPath;
-			browsePickedPath = std::move(m_ctx.pendingBrowsePickedPath);
-			m_ctx.pendingLoadScenePath.clear();
-			m_ctx.pendingSaveScenePath.clear();
-			m_ctx.pendingSaveSceneCancelled = false;
-			m_ctx.pendingBrowsePickedPath.clear();
-		}
-
-		if (!loadPath.empty())
-		{
-			loadScene(loadPath);
-		}
-		if (!savePath.empty())
-		{
-			saveScene(savePath);
-			m_ctx.unsavedPrompt.notifySaveFinished(!m_ctx.isSceneDirty);
-		}
-		else if (saveCancelled)
-		{
-			m_ctx.unsavedPrompt.notifySaveFinished(false);
-		}
-		if (!browsePickedPath.empty())
-		{
-			m_ctx.project.scanAssets();
-			for (auto& entry : m_ctx.missingAssets)
+			if (res.error && !res.errorMessage.empty())
 			{
-				if (entry.kind == browseKind && entry.assetPath == browseOriginalPath)
-				{
-					entry.selectedReplacementPath = browsePickedPath;
-					entry.isAutoSuggested = false;
+				Logger::error("[SceneEditor] File dialog failed: " + res.errorMessage);
+			}
+
+			switch (res.tag)
+			{
+				case FileDialogTag::OpenScene:
+					if (!res.cancelled && !res.path.empty())
+					{
+						loadScene(res.path);
+					}
 					break;
-				}
-			}
-		}
-	}
-
-	void SDLCALL SceneOperations::onBrowseMissingAssetCallback(void* userdata, const char* const* filelist,
-															   int /*filter*/)
-	{
-		auto* self = static_cast<SceneOperations*>(userdata);
-		if (!self || !filelist || !*filelist)
-		{
-			return;
-		}
-		std::lock_guard<std::mutex> liveLock(liveSceneOpsMutex());
-		if (liveSceneOps().count(self) > 0)
-		{
-			std::lock_guard<std::mutex> lock(self->m_ctx.fileMutex);
-			self->m_ctx.pendingBrowsePickedPath = *filelist;
-		}
-	}
-
-	void SDLCALL SceneOperations::onOpenSceneCallback(void* userdata, const char* const* filelist, int /*filter*/)
-	{
-		auto* self = static_cast<SceneOperations*>(userdata);
-		if (!self || !filelist || !*filelist)
-		{
-			return;
-		}
-		std::lock_guard<std::mutex> liveLock(liveSceneOpsMutex());
-		if (liveSceneOps().count(self) > 0)
-		{
-			std::lock_guard<std::mutex> lock(self->m_ctx.fileMutex);
-			self->m_ctx.pendingLoadScenePath = *filelist;
-		}
-	}
-
-	void SDLCALL SceneOperations::onSaveSceneCallback(void* userdata, const char* const* filelist, int /*filter*/)
-	{
-		auto* self = static_cast<SceneOperations*>(userdata);
-		if (!self)
-		{
-			return;
-		}
-		std::lock_guard<std::mutex> liveLock(liveSceneOpsMutex());
-		if (liveSceneOps().count(self) > 0)
-		{
-			std::lock_guard<std::mutex> lock(self->m_ctx.fileMutex);
-			if (!filelist || !*filelist)
-			{
-				self->m_ctx.pendingSaveSceneCancelled = true;
-			}
-			else
-			{
-				self->m_ctx.pendingSaveScenePath = *filelist;
-				self->m_ctx.pendingSaveSceneCancelled = false;
+				case FileDialogTag::SaveScene:
+					if (!res.cancelled && !res.path.empty())
+					{
+						saveScene(res.path);
+						m_ctx.unsavedPrompt.notifySaveFinished(!m_ctx.isSceneDirty);
+					}
+					else
+					{
+						m_ctx.unsavedPrompt.notifySaveFinished(false);
+					}
+					break;
+				case FileDialogTag::BrowseMissingCluster:
+				case FileDialogTag::BrowseMissingShape:
+					if (!res.cancelled && !res.path.empty())
+					{
+						const MissingAssetKind kind = (res.tag == FileDialogTag::BrowseMissingCluster)
+														  ? MissingAssetKind::Cluster
+														  : MissingAssetKind::CustomShape;
+						m_ctx.project.scanAssets();
+						for (auto& entry : m_ctx.missingAssets)
+						{
+							if (entry.kind == kind && entry.assetPath == res.context)
+							{
+								entry.selectedReplacementPath = res.path;
+								entry.isAutoSuggested = false;
+								break;
+							}
+						}
+					}
+					break;
 			}
 		}
 	}

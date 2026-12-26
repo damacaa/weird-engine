@@ -124,8 +124,8 @@ namespace WeirdEngine::Tools
 		// Box-select marquee
 		if (m_leftAction == LeftAction::BoxSelect)
 		{
-			const ImVec2 p0 = worldToImGuiScreen(cam, m_boxSelectStartWorld);
-			const ImVec2 p1 = worldToImGuiScreen(cam, m_boxSelectCurrentWorld);
+			const ImVec2 p0 = worldToImGuiScreen(cam, m_boxSelect.startWorld);
+			const ImVec2 p1 = worldToImGuiScreen(cam, m_boxSelect.currentWorld);
 			if (std::hypot(p1.x - p0.x, p1.y - p0.y) >= 4.0f)
 			{
 				const ImVec2 rMin((std::min)(p0.x, p1.x), (std::min)(p0.y, p1.y));
@@ -138,14 +138,14 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::renderBallDragOverlay(ImDrawList* drawList) const
 	{
-		if (m_leftAction == LeftAction::DragBalls && m_dragHasMoved && isCtrlHeld())
+		if (m_leftAction == LeftAction::DragBalls && m_ballDrag.hasMoved && isCtrlHeld())
 		{
 			const float rightEdge = viewportWidth() - 155.0f;
 			drawTextPill(drawList, ImVec2((std::max)(12.0f, rightEdge), viewportTop() + 10.0f),
 						 IM_COL32(18, 34, 44, 220), IM_COL32(85, 200, 240, 220), IM_COL32(210, 242, 255, 255),
 						 "Resize Links (Ctrl)");
 		}
-		else if (m_leftAction == LeftAction::DragShape && m_draggingBoundShapeHint)
+		else if (m_leftAction == LeftAction::DragShape && m_shapeDrag.boundHint)
 		{
 			const ImVec2 mp = ImGui::GetIO().MousePos;
 			drawTextPill(drawList, ImVec2(mp.x + 14.0f, mp.y - 24.0f), IM_COL32(42, 30, 14, 230),
@@ -156,19 +156,19 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::renderRotatePivotOverlay(ImDrawList* drawList) const
 	{
-		if (!m_isRotatingDrag || m_tempRegistry == nullptr || m_tempSvc == nullptr)
+		if (!m_rotate.dragging || m_tempRegistry == nullptr || m_tempSvc == nullptr)
 		{
 			return;
 		}
 		const auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
-		const ImVec2 p = worldToImGuiScreen(cam, m_rotateStartCenter);
+		const ImVec2 p = worldToImGuiScreen(cam, m_rotate.startCenter);
 		const ImU32 pivotCol = IM_COL32(255, 225, 95, 235);
 		drawList->AddCircle(p, 7.0f, pivotCol, 0, 2.0f);
 		drawList->AddLine(ImVec2(p.x - 10.0f, p.y), ImVec2(p.x + 10.0f, p.y), pivotCol, 1.5f);
 		drawList->AddLine(ImVec2(p.x, p.y - 10.0f), ImVec2(p.x, p.y + 10.0f), pivotCol, 1.5f);
 
 		char angleBuf[32]{};
-		std::snprintf(angleBuf, sizeof(angleBuf), "%.1f deg", m_rotateDragAngleDeg);
+		std::snprintf(angleBuf, sizeof(angleBuf), "%.1f deg", m_rotate.dragAngleDeg);
 		drawTextPill(drawList, ImVec2(p.x + 12.0f, p.y - 12.0f), IM_COL32(18, 20, 24, 225), pivotCol,
 					 IM_COL32(245, 245, 250, 255), angleBuf);
 	}
@@ -297,7 +297,7 @@ namespace WeirdEngine::Tools
 			bool isPinned = m_tempRegistry->getComponent<RigidBody2D>(b.entity).isFixed;
 			if (m_leftAction == LeftAction::DragBalls)
 			{
-				for (const auto& entry : m_draggedBalls)
+				for (const auto& entry : m_ballDrag.balls)
 				{
 					if (entry.entity == b.entity)
 					{
@@ -429,9 +429,10 @@ namespace WeirdEngine::Tools
 		}
 
 		Entity hoverConstraint = static_cast<Entity>(-1);
-		if (m_leftAction == LeftAction::DragLink && m_modifyDragActive && isValidEntityId(m_draggedLinkConstraint))
+		if (m_leftAction == LeftAction::DragLink && m_linkModify.dragActive &&
+			isValidEntityId(m_linkModify.draggedConstraint))
 		{
-			hoverConstraint = m_draggedLinkConstraint;
+			hoverConstraint = m_linkModify.draggedConstraint;
 		}
 		else if (m_toolMode == ToolMode::Select && m_leftAction == LeftAction::None && !m_bindingPick.active &&
 				 isMouseInViewport())
@@ -577,7 +578,7 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		const bool draggingLink = (m_leftAction == LeftAction::DragLink && m_modifyDragActive);
+		const bool draggingLink = (m_leftAction == LeftAction::DragLink && m_linkModify.dragActive);
 		if (!draggingLink && (m_leftAction != LeftAction::None || !isMouseInViewport()))
 		{
 			return;
@@ -591,7 +592,7 @@ namespace WeirdEngine::Tools
 		{
 			case ToolMode::Select:
 			{
-				DistanceLink* target = draggingLink ? findLinkByConstraint(m_draggedLinkConstraint) : nullptr;
+				DistanceLink* target = draggingLink ? findLinkByConstraint(m_linkModify.draggedConstraint) : nullptr;
 				Entity hoverBall = INVALID_ENTITY;
 				if (target == nullptr && isMouseInViewport())
 				{

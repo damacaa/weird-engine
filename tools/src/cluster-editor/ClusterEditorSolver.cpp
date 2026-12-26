@@ -99,10 +99,10 @@ namespace WeirdEngine::Tools
 		}
 
 		pushUndoState();
-		if (m_isRelaxing)
+		if (m_relax.active)
 		{
-			m_isRelaxing = false;
-			m_relaxationVelocities.clear();
+			m_relax.active = false;
+			m_relax.velocities.clear();
 		}
 
 		applyRotationFromPositions(sourcePositions, center, angleDeg);
@@ -110,10 +110,10 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::resetRotateDragState()
 	{
-		m_isRotatingDrag = false;
-		m_hasRotateUndo = false;
-		m_rotateDragAngleDeg = 0.0f;
-		m_rotateStartPositions.clear();
+		m_rotate.dragging = false;
+		m_rotate.hasUndo = false;
+		m_rotate.dragAngleDeg = 0.0f;
+		m_rotate.startPositions.clear();
 	}
 
 	void ClusterEditor::centerClusters(bool recordUndo)
@@ -166,12 +166,12 @@ namespace WeirdEngine::Tools
 
 		pushUndoState();
 		centerClusters(false);
-		m_isRelaxing = true;
-		m_relaxationStable = false;
-		m_relaxationStableFrames = 0;
-		m_relaxationStepCount = 0;
-		m_relaxationMaxDrift = 0.0f;
-		m_relaxationVelocities.clear();
+		m_relax.active = true;
+		m_relax.stable = false;
+		m_relax.stableFrames = 0;
+		m_relax.stepCount = 0;
+		m_relax.maxDrift = 0.0f;
+		m_relax.velocities.clear();
 	}
 
 	void ClusterEditor::centerAndRelaxClusters()
@@ -249,10 +249,10 @@ namespace WeirdEngine::Tools
 		{
 			pushUndoState();
 		}
-		if (m_isRelaxing)
+		if (m_relax.active)
 		{
-			m_isRelaxing = false;
-			m_relaxationVelocities.clear();
+			m_relax.active = false;
+			m_relax.velocities.clear();
 		}
 		for (DistanceLink& link : m_links)
 		{
@@ -280,10 +280,10 @@ namespace WeirdEngine::Tools
 
 		pushUndoState();
 
-		if (m_isRelaxing)
+		if (m_relax.active)
 		{
-			m_isRelaxing = false;
-			m_relaxationVelocities.clear();
+			m_relax.active = false;
+			m_relax.velocities.clear();
 		}
 
 		const size_t n = m_balls.size();
@@ -520,7 +520,7 @@ namespace WeirdEngine::Tools
 
 		writeBallPositionsToECS(positions);
 		applyAllCurrentDistances(false);
-		m_relaxationStable = true;
+		m_relax.stable = true;
 		WeirdEngine::Logger::log(minimizeMode
 									 ? "[ClusterEditor] Minimized cluster distances cleanly without overlap."
 									 : "[ClusterEditor] Relaxed constraint distances to feasible equilibrium.");
@@ -530,7 +530,7 @@ namespace WeirdEngine::Tools
 	{
 		if (m_balls.empty())
 		{
-			m_isRelaxing = false;
+			m_relax.active = false;
 			return;
 		}
 
@@ -587,7 +587,7 @@ namespace WeirdEngine::Tools
 					constexpr float maxRepDist = 15.0f;
 					if (dist < maxRepDist)
 					{
-						repForce += m_repulsionStrength / (dist * dist + 0.1f);
+						repForce += m_relax.repulsionStrength / (dist * dist + 0.1f);
 					}
 
 					if (!isFixed[i])
@@ -674,7 +674,7 @@ namespace WeirdEngine::Tools
 		}
 
 		// 3. Overdamped integration
-		const float dt = (std::clamp)(deltaTime, 0.001f, 0.033f) * m_relaxationSpeed;
+		const float dt = (std::clamp)(deltaTime, 0.001f, 0.033f) * m_relax.speed;
 		constexpr float maxStep = 0.08f;
 		float maxDrift = 0.0f;
 
@@ -686,7 +686,7 @@ namespace WeirdEngine::Tools
 			}
 
 			Entity ent = m_balls[i].entity;
-			vec2 vel = m_relaxationVelocities[ent];
+			vec2 vel = m_relax.velocities[ent];
 			vel += forces[i] * dt;
 			vel *= (std::max)(0.0f, 1.0f - 8.0f * dt);
 
@@ -699,7 +699,7 @@ namespace WeirdEngine::Tools
 			}
 
 			positions[i] += disp;
-			m_relaxationVelocities[ent] = vel;
+			m_relax.velocities[ent] = vel;
 			maxDrift = (std::max)(maxDrift, stepLen);
 		}
 
@@ -794,33 +794,33 @@ namespace WeirdEngine::Tools
 		}
 
 		// 7. Convergence check
-		m_relaxationMaxDrift = maxDrift;
-		m_relaxationStepCount++;
+		m_relax.maxDrift = maxDrift;
+		m_relax.stepCount++;
 
 		constexpr float STABILITY_DRIFT_THRESHOLD = 0.0015f;
 		if (maxDrift < STABILITY_DRIFT_THRESHOLD)
 		{
-			m_relaxationStableFrames++;
-			if (m_relaxationStableFrames >= 25)
+			m_relax.stableFrames++;
+			if (m_relax.stableFrames >= 25)
 			{
-				m_isRelaxing = false;
-				m_relaxationStable = true;
-				m_relaxationVelocities.clear();
+				m_relax.active = false;
+				m_relax.stable = true;
+				m_relax.velocities.clear();
 				WeirdEngine::Logger::log("[ClusterEditor] Cluster reached stable relaxed position in " +
-										 std::to_string(m_relaxationStepCount) + " steps.");
+										 std::to_string(m_relax.stepCount) + " steps.");
 			}
 		}
 		else
 		{
-			m_relaxationStableFrames = 0;
-			m_relaxationStable = false;
+			m_relax.stableFrames = 0;
+			m_relax.stable = false;
 		}
 
-		if (m_relaxationStepCount >= 600)
+		if (m_relax.stepCount >= 600)
 		{
-			m_isRelaxing = false;
-			m_relaxationStable = true;
-			m_relaxationVelocities.clear();
+			m_relax.active = false;
+			m_relax.stable = true;
+			m_relax.velocities.clear();
 			WeirdEngine::Logger::log("[ClusterEditor] Cluster relaxation finished (max steps reached).");
 		}
 	}

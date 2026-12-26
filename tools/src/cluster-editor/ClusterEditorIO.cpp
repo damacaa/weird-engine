@@ -175,32 +175,32 @@ namespace WeirdEngine::Tools
 		destroyClusterEntities();
 
 		m_leftAction = LeftAction::None;
-		m_draggedBalls.clear();
-		m_draggedShape = INVALID_ENTITY;
-		m_draggingBoundShapeHint = false;
-		m_boxSelectBaseBalls.clear();
-		m_draggedLinkConstraint = static_cast<Entity>(-1);
+		m_ballDrag.balls.clear();
+		m_shapeDrag.shape = INVALID_ENTITY;
+		m_shapeDrag.boundHint = false;
+		m_boxSelect.baseBalls.clear();
+		m_linkModify.draggedConstraint = static_cast<Entity>(-1);
 		m_constraintStartBall = static_cast<Entity>(-1);
 		m_uiHoveredLink = static_cast<Entity>(-1);
 		m_uiHoveredShape = INVALID_ENTITY;
-		m_modifyPressPending = false;
-		m_modifyDragActive = false;
-		m_modifyPressedLink = static_cast<Entity>(-1);
-		m_hasPendingBallDragUndo = false;
-		m_resizedLinksDuringBallDrag = false;
-		m_hasPendingShapeDragUndo = false;
-		m_hasPendingLinkDragUndo = false;
+		m_linkModify.pressPending = false;
+		m_linkModify.dragActive = false;
+		m_linkModify.pressedLink = static_cast<Entity>(-1);
+		m_ballDrag.hasPendingUndo = false;
+		m_ballDrag.resizedLinks = false;
+		m_shapeDrag.hasPendingUndo = false;
+		m_linkModify.hasPendingUndo = false;
 		m_hasUiDragUndo = false;
-		m_paintChangedAny = false;
+		m_paint.changedAny = false;
 		resetRotateDragState();
-		m_rightWasDown = false;
-		m_rightDidDrag = false;
+		m_rightPan.wasDown = false;
+		m_rightPan.didDrag = false;
 		clearAllSelection();
 		m_currentFilePath.clear();
 		std::snprintf(m_fileNameBuf, sizeof(m_fileNameBuf), "cluster");
-		m_isRelaxing = false;
-		m_relaxationStable = false;
-		m_relaxationVelocities.clear();
+		m_relax.active = false;
+		m_relax.stable = false;
+		m_relax.velocities.clear();
 	}
 
 	bool ClusterEditor::isClusterDirty() const
@@ -370,10 +370,9 @@ namespace WeirdEngine::Tools
 #ifdef __EMSCRIPTEN__
 		loadClusterFromName();
 #else
-		static SDL_DialogFileFilter filters[1] = {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}};
 		std::string defaultLoc = getDefaultDialogDirectory();
-		SDL_ShowOpenFileDialog(onOpenFileCallback, this, nullptr, filters, 1,
-							   defaultLoc.empty() ? nullptr : defaultLoc.c_str(), false);
+		m_fileDialogs.openFile(FileDialogTag::OpenCluster, {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}},
+							   defaultLoc);
 #endif
 	}
 
@@ -382,131 +381,72 @@ namespace WeirdEngine::Tools
 #ifdef __EMSCRIPTEN__
 		saveClusterFromName();
 #else
-		static SDL_DialogFileFilter filters[1] = {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}};
 		std::string defaultLoc = currentFileName();
 		std::string defaultDir = getDefaultDialogDirectory();
 		if (!defaultDir.empty())
 		{
 			defaultLoc = (std::filesystem::path(defaultDir) / defaultLoc).string();
 		}
-		SDL_ShowSaveFileDialog(onSaveFileCallback, this, nullptr, filters, 1, defaultLoc.c_str());
+		m_fileDialogs.saveFile(FileDialogTag::SaveCluster, {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}},
+							   defaultLoc);
 #endif
 	}
 
 	void ClusterEditor::openCustomShapeDialog()
 	{
 #ifndef __EMSCRIPTEN__
-		static SDL_DialogFileFilter filters[1] = {{"Weird Shape (*.weirdshape)", "weirdshape"}};
 		std::string defaultLoc = getDefaultDialogDirectory();
-		SDL_ShowOpenFileDialog(onOpenCustomShapeCallback, this, nullptr, filters, 1,
-							   defaultLoc.empty() ? nullptr : defaultLoc.c_str(), false);
+		m_fileDialogs.openFile(FileDialogTag::OpenCustomShape, {{"Weird Shape (*.weirdshape)", "weirdshape"}},
+							   defaultLoc);
 #endif
 	}
 
 	void ClusterEditor::pollFileActions()
 	{
-		std::string loadPath;
-		std::string savePath;
-		std::string customShapePath;
-		bool saveCancelled = false;
+		for (auto& res : m_fileDialogs.drain())
 		{
-			std::lock_guard<std::mutex> lock(m_fileMutex);
-			loadPath = std::exchange(m_pendingLoadPath, {});
-			savePath = std::exchange(m_pendingSavePath, {});
-			customShapePath = std::exchange(m_pendingCustomShapePath, {});
-			saveCancelled = std::exchange(m_pendingSaveCancelled, false);
-		}
-
-		if (!loadPath.empty())
-		{
-			loadCluster(loadPath, true);
-			m_currentFilePath = loadPath;
-		}
-
-		if (!customShapePath.empty())
-		{
-			const Entity created =
-				addCustomShape(customShapePath, m_hasPendingCustomShapePos ? &m_pendingCustomShapePos : nullptr);
-			m_hasPendingCustomShapePos = false;
-			if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector && m_activeSideTab != SideTab::Shapes)
+			if (res.error && !res.errorMessage.empty())
 			{
-				requestSideTab(SideTab::Inspector);
+				Logger::error("[ClusterEditor] File dialog failed: " + res.errorMessage);
+			}
+
+			switch (res.tag)
+			{
+				case FileDialogTag::OpenCluster:
+					if (!res.cancelled && !res.path.empty())
+					{
+						loadCluster(res.path, true);
+						m_currentFilePath = res.path;
+					}
+					break;
+				case FileDialogTag::OpenCustomShape:
+					if (!res.cancelled && !res.path.empty())
+					{
+						const Entity created =
+							addCustomShape(res.path, m_hasPendingCustomShapePos ? &m_pendingCustomShapePos : nullptr);
+						m_hasPendingCustomShapePos = false;
+						if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector &&
+							m_activeSideTab != SideTab::Shapes)
+						{
+							requestSideTab(SideTab::Inspector);
+						}
+					}
+					break;
+				case FileDialogTag::SaveCluster:
+					if (!res.cancelled && !res.path.empty())
+					{
+						saveClusterTo(res.path);
+						m_unsavedPrompt.notifySaveFinished(!isClusterDirty());
+					}
+					else
+					{
+						m_unsavedPrompt.notifySaveFinished(false);
+					}
+					break;
 			}
 		}
-
-		if (!savePath.empty())
-		{
-			saveClusterTo(savePath);
-			m_unsavedPrompt.notifySaveFinished(!isClusterDirty());
-		}
-		else if (saveCancelled)
-		{
-			m_unsavedPrompt.notifySaveFinished(false);
-		}
 	}
 
-#ifndef __EMSCRIPTEN__
-	void SDLCALL ClusterEditor::onOpenCustomShapeCallback(void* userdata, const char* const* filelist, int filter)
-	{
-		(void)filter;
-		auto* editor = static_cast<ClusterEditor*>(userdata);
-		if (!filelist || !*filelist)
-		{
-			return;
-		}
-
-		std::lock_guard<std::mutex> liveLock(s_liveClusterMutex);
-		if (!isLiveEditor(editor))
-		{
-			return;
-		}
-		std::lock_guard<std::mutex> lock(editor->m_fileMutex);
-		editor->m_pendingCustomShapePath = *filelist;
-	}
-
-	void SDLCALL ClusterEditor::onOpenFileCallback(void* userdata, const char* const* filelist, int filter)
-	{
-		(void)filter;
-		auto* editor = static_cast<ClusterEditor*>(userdata);
-		if (!filelist || !*filelist)
-		{
-			return;
-		}
-
-		std::lock_guard<std::mutex> liveLock(s_liveClusterMutex);
-		if (!isLiveEditor(editor))
-		{
-			return;
-		}
-		std::lock_guard<std::mutex> lock(editor->m_fileMutex);
-		editor->m_pendingLoadPath = *filelist;
-	}
-
-	void SDLCALL ClusterEditor::onSaveFileCallback(void* userdata, const char* const* filelist, int filter)
-	{
-		(void)filter;
-		auto* editor = static_cast<ClusterEditor*>(userdata);
-		if (!editor)
-		{
-			return;
-		}
-
-		std::lock_guard<std::mutex> liveLock(s_liveClusterMutex);
-		if (!isLiveEditor(editor))
-		{
-			return;
-		}
-		std::lock_guard<std::mutex> lock(editor->m_fileMutex);
-		if (!filelist || !*filelist)
-		{
-			editor->m_pendingSaveCancelled = true;
-			return;
-		}
-		editor->m_pendingSavePath = *filelist;
-		editor->m_pendingSaveCancelled = false;
-	}
-
-#endif
 	std::string ClusterEditor::currentFileName() const
 	{
 		std::string fileName(m_fileNameBuf);

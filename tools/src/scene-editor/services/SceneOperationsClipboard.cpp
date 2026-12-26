@@ -40,6 +40,212 @@ namespace WeirdEngine::Tools::SceneEd
 			return p.x >= boxMin.x && p.x <= boxMax.x && p.y >= boxMin.y && p.y <= boxMax.y;
 		}
 
+		nlohmann::json serializeShapeParamBindingsEntry(Registry& reg, Entity owner, size_t ownerIdx,
+														const std::unordered_map<Entity, size_t>& entityToIdx)
+		{
+			if (!reg.hasComponent<ShapeParamBindings>(owner))
+			{
+				return {};
+			}
+			const auto& b = reg.getComponent<ShapeParamBindings>(owner);
+			if (!b.hasAnyBinding())
+			{
+				return {};
+			}
+
+			nlohmann::json slotsJson = nlohmann::json::array();
+			for (size_t slot = 0; slot < ShapeParamBindings::MAX_SLOTS; ++slot)
+			{
+				const auto& s = b.slots[slot];
+				if (s.source == ShapeParamBindingSource::None)
+				{
+					continue;
+				}
+				nlohmann::json sj = {
+					{"param", slot},	  {"source", shapeParamBindingSourceToString(s.source)},
+					{"offset", s.offset}, {"offsetY", s.offsetY},
+					{"scale", s.scale},
+				};
+				if (s.entityA != INVALID_ENTITY)
+				{
+					if (auto itA = entityToIdx.find(s.entityA); itA != entityToIdx.end())
+					{
+						sj["indexA"] = itA->second;
+					}
+					else
+					{
+						sj["entityA"] = s.entityA;
+					}
+				}
+				if (bindingUsesEntityB(s.source) && s.entityB != INVALID_ENTITY)
+				{
+					if (auto itB = entityToIdx.find(s.entityB); itB != entityToIdx.end())
+					{
+						sj["indexB"] = itB->second;
+					}
+					else
+					{
+						sj["entityB"] = s.entityB;
+					}
+				}
+				slotsJson.push_back(std::move(sj));
+			}
+
+			if (slotsJson.empty())
+			{
+				return {};
+			}
+			return {{"ownerIndex", ownerIdx}, {"slots", std::move(slotsJson)}};
+		}
+
+		void deserializeShapeParamBindingsArray(Registry& reg, const nlohmann::json& bindingsArray,
+												const std::vector<Entity>& entities)
+		{
+			if (!bindingsArray.is_array())
+			{
+				return;
+			}
+			for (const auto& bj : bindingsArray)
+			{
+				const size_t ownerIdx = bj.value("ownerIndex", static_cast<size_t>(-1));
+				if (ownerIdx >= entities.size() || !bj.contains("slots") || !bj["slots"].is_array())
+				{
+					continue;
+				}
+				Entity owner = entities[ownerIdx];
+				ShapeParamBindings comp{};
+				for (const auto& sj : bj["slots"])
+				{
+					const int paramIdx = sj.value("param", -1);
+					if (paramIdx < 0 || paramIdx >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+					{
+						continue;
+					}
+					ShapeParamBindingSource src = ShapeParamBindingSource::None;
+					if (!shapeParamBindingSourceFromString(sj.value("source", std::string{}), src) ||
+						src == ShapeParamBindingSource::None)
+					{
+						continue;
+					}
+
+					ShapeParamBinding slot{};
+					slot.source = src;
+					if (sj.contains("indexA"))
+					{
+						const size_t idxA = sj.value("indexA", static_cast<size_t>(-1));
+						if (idxA < entities.size())
+						{
+							slot.entityA = entities[idxA];
+						}
+						else
+						{
+							continue;
+						}
+					}
+					else if (sj.contains("entityA"))
+					{
+						slot.entityA = sj["entityA"].get<Entity>();
+					}
+					if (bindingUsesEntityB(src))
+					{
+						if (sj.contains("indexB"))
+						{
+							const size_t idxB = sj.value("indexB", static_cast<size_t>(-1));
+							if (idxB < entities.size())
+							{
+								slot.entityB = entities[idxB];
+							}
+							else
+							{
+								continue;
+							}
+						}
+						else if (sj.contains("entityB"))
+						{
+							slot.entityB = sj["entityB"].get<Entity>();
+						}
+					}
+					slot.offset = sj.value("offset", 0.0f);
+					slot.offsetY = sj.value("offsetY", 0.0f);
+					slot.scale = sj.value(
+						"scale", (src == ShapeParamBindingSource::MidPosX || src == ShapeParamBindingSource::MidPosY)
+									 ? 0.5f
+									 : 1.0f);
+					comp.slots[static_cast<size_t>(paramIdx)] = slot;
+				}
+				if (comp.hasAnyBinding())
+				{
+					auto& dst = reg.hasComponent<ShapeParamBindings>(owner)
+									? reg.getComponent<ShapeParamBindings>(owner)
+									: reg.addComponent<ShapeParamBindings>(owner);
+					dst = comp;
+					reg.setComponentDirty(dst);
+				}
+			}
+		}
+
+		nlohmann::json serializeConstraintsBetweenEntities(Registry& reg,
+														   const std::unordered_map<Entity, size_t>& entityToIdx,
+														   const NameService* names = nullptr)
+		{
+			nlohmann::json constraintsJson = nlohmann::json::array();
+			if (auto springArray = reg.getComponentArray<Spring>())
+			{
+				for (size_t i = 0; i < springArray->getSize(); ++i)
+				{
+					const auto& sp = springArray->getDataAtIdx(i);
+					auto itA = entityToIdx.find(sp.entityA);
+					auto itB = entityToIdx.find(sp.entityB);
+					if (itA == entityToIdx.end() || itB == entityToIdx.end())
+					{
+						continue;
+					}
+					nlohmann::json entry = {
+						{"kind", "spring"},			 {"indexA", itA->second},			{"indexB", itB->second},
+						{"stiffness", sp.stiffness}, {"restDistance", sp.restDistance},
+					};
+					if (names != nullptr)
+					{
+						std::string cName = names->getName(springArray->getEntityAtIdx(i));
+						if (!cName.empty())
+						{
+							entry["name"] = cName;
+						}
+					}
+					constraintsJson.push_back(std::move(entry));
+				}
+			}
+			if (auto dcArray = reg.getComponentArray<DistanceConstraint>())
+			{
+				for (size_t i = 0; i < dcArray->getSize(); ++i)
+				{
+					const auto& dc = dcArray->getDataAtIdx(i);
+					auto itA = entityToIdx.find(dc.entityA);
+					auto itB = entityToIdx.find(dc.entityB);
+					if (itA == entityToIdx.end() || itB == entityToIdx.end())
+					{
+						continue;
+					}
+					nlohmann::json entry = {
+						{"kind", "distanceConstraint"},
+						{"indexA", itA->second},
+						{"indexB", itB->second},
+						{"distance", dc.distance},
+					};
+					if (names != nullptr)
+					{
+						std::string cName = names->getName(dcArray->getEntityAtIdx(i));
+						if (!cName.empty())
+						{
+							entry["name"] = cName;
+						}
+					}
+					constraintsJson.push_back(std::move(entry));
+				}
+			}
+			return constraintsJson;
+		}
+
 		template <typename ShapeClass>
 		nlohmann::json serializeShapeFields(const ShapeClass& s, const ShapeService& shapeSvc)
 		{
@@ -871,51 +1077,11 @@ namespace WeirdEngine::Tools::SceneEd
 		nlohmann::json shapeBindingsJson = nlohmann::json::array();
 		for (size_t ownerIdx = 0; ownerIdx < standaloneEntities.size(); ++ownerIdx)
 		{
-			Entity owner = standaloneEntities[ownerIdx];
-			if (!m_ctx.registry->hasComponent<ShapeParamBindings>(owner))
-				continue;
-			const auto& b = m_ctx.registry->getComponent<ShapeParamBindings>(owner);
-			if (!b.hasAnyBinding())
-				continue;
-
-			nlohmann::json slotsJson = nlohmann::json::array();
-			for (size_t slot = 0; slot < ShapeParamBindings::MAX_SLOTS; ++slot)
+			nlohmann::json entry = serializeShapeParamBindingsEntry(*m_ctx.registry, standaloneEntities[ownerIdx],
+																	ownerIdx, entityToPayloadIdx);
+			if (!entry.is_null())
 			{
-				const auto& s = b.slots[slot];
-				if (s.source == ShapeParamBindingSource::None)
-					continue;
-				nlohmann::json sj = {
-					{"param", slot},	  {"source", shapeParamBindingSourceToString(s.source)},
-					{"offset", s.offset}, {"offsetY", s.offsetY},
-					{"scale", s.scale},
-				};
-				if (s.entityA != INVALID_ENTITY)
-				{
-					if (auto itA = entityToPayloadIdx.find(s.entityA); itA != entityToPayloadIdx.end())
-					{
-						sj["indexA"] = itA->second;
-					}
-					else
-					{
-						sj["entityA"] = s.entityA;
-					}
-				}
-				if (bindingUsesEntityB(s.source) && s.entityB != INVALID_ENTITY)
-				{
-					if (auto itB = entityToPayloadIdx.find(s.entityB); itB != entityToPayloadIdx.end())
-					{
-						sj["indexB"] = itB->second;
-					}
-					else
-					{
-						sj["entityB"] = s.entityB;
-					}
-				}
-				slotsJson.push_back(std::move(sj));
-			}
-			if (!slotsJson.empty())
-			{
-				shapeBindingsJson.push_back({{"ownerIndex", ownerIdx}, {"slots", std::move(slotsJson)}});
+				shapeBindingsJson.push_back(std::move(entry));
 			}
 		}
 		outJson["shapeBindings"] = std::move(shapeBindingsJson);
@@ -986,88 +1152,15 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 
 			// Fallback internal constraints in case asset file is unavailable when pasting
-			nlohmann::json clusterConstraintsJson = nlohmann::json::array();
-			if (auto springArray = m_ctx.registry->getComponentArray<Spring>())
-			{
-				for (size_t i = 0; i < springArray->getSize(); ++i)
-				{
-					const auto& sp = springArray->getDataAtIdx(i);
-					auto itA = memberToIdx.find(sp.entityA);
-					auto itB = memberToIdx.find(sp.entityB);
-					if (itA != memberToIdx.end() && itB != memberToIdx.end())
-					{
-						clusterConstraintsJson.push_back({{"kind", "spring"},
-														  {"indexA", itA->second},
-														  {"indexB", itB->second},
-														  {"stiffness", sp.stiffness},
-														  {"restDistance", sp.restDistance}});
-					}
-				}
-			}
-			if (auto dcArray = m_ctx.registry->getComponentArray<DistanceConstraint>())
-			{
-				for (size_t i = 0; i < dcArray->getSize(); ++i)
-				{
-					const auto& dc = dcArray->getDataAtIdx(i);
-					auto itA = memberToIdx.find(dc.entityA);
-					auto itB = memberToIdx.find(dc.entityB);
-					if (itA != memberToIdx.end() && itB != memberToIdx.end())
-					{
-						clusterConstraintsJson.push_back({{"kind", "distanceConstraint"},
-														  {"indexA", itA->second},
-														  {"indexB", itB->second},
-														  {"distance", dc.distance}});
-					}
-				}
-			}
-			cj["constraints"] = std::move(clusterConstraintsJson);
+			cj["constraints"] = serializeConstraintsBetweenEntities(*m_ctx.registry, memberToIdx);
 
 			nlohmann::json clusterBindingsJson = nlohmann::json::array();
 			for (const auto& [me, ownerIdx] : memberToIdx)
 			{
-				if (!m_ctx.registry->hasComponent<ShapeParamBindings>(me))
-					continue;
-				const auto& b = m_ctx.registry->getComponent<ShapeParamBindings>(me);
-				if (!b.hasAnyBinding())
-					continue;
-				nlohmann::json slotsJson = nlohmann::json::array();
-				for (size_t slot = 0; slot < ShapeParamBindings::MAX_SLOTS; ++slot)
+				nlohmann::json entry = serializeShapeParamBindingsEntry(*m_ctx.registry, me, ownerIdx, memberToIdx);
+				if (!entry.is_null())
 				{
-					const auto& s = b.slots[slot];
-					if (s.source == ShapeParamBindingSource::None)
-						continue;
-					nlohmann::json sj = {
-						{"param", slot},	  {"source", shapeParamBindingSourceToString(s.source)},
-						{"offset", s.offset}, {"offsetY", s.offsetY},
-						{"scale", s.scale},
-					};
-					if (s.entityA != INVALID_ENTITY)
-					{
-						if (auto itA = memberToIdx.find(s.entityA); itA != memberToIdx.end())
-						{
-							sj["indexA"] = itA->second;
-						}
-						else
-						{
-							sj["entityA"] = s.entityA;
-						}
-					}
-					if (bindingUsesEntityB(s.source) && s.entityB != INVALID_ENTITY)
-					{
-						if (auto itB = memberToIdx.find(s.entityB); itB != memberToIdx.end())
-						{
-							sj["indexB"] = itB->second;
-						}
-						else
-						{
-							sj["entityB"] = s.entityB;
-						}
-					}
-					slotsJson.push_back(std::move(sj));
-				}
-				if (!slotsJson.empty())
-				{
-					clusterBindingsJson.push_back({{"ownerIndex", ownerIdx}, {"slots", std::move(slotsJson)}});
+					clusterBindingsJson.push_back(std::move(entry));
 				}
 			}
 			cj["shapeBindings"] = std::move(clusterBindingsJson);
@@ -1180,71 +1273,9 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 		}
 
-		if (j.contains("shapeBindings") && j["shapeBindings"].is_array())
+		if (j.contains("shapeBindings"))
 		{
-			for (const auto& bj : j["shapeBindings"])
-			{
-				const size_t ownerIdx = bj.value("ownerIndex", static_cast<size_t>(-1));
-				if (ownerIdx >= spawnedEntities.size() || !bj.contains("slots") || !bj["slots"].is_array())
-					continue;
-				Entity owner = spawnedEntities[ownerIdx];
-				ShapeParamBindings comp{};
-				for (const auto& sj : bj["slots"])
-				{
-					const int paramIdx = sj.value("param", -1);
-					if (paramIdx < 0 || paramIdx >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
-						continue;
-					ShapeParamBindingSource src = ShapeParamBindingSource::None;
-					if (!shapeParamBindingSourceFromString(sj.value("source", std::string{}), src) ||
-						src == ShapeParamBindingSource::None)
-						continue;
-
-					ShapeParamBinding slot{};
-					slot.source = src;
-					if (sj.contains("indexA"))
-					{
-						const size_t idxA = sj.value("indexA", static_cast<size_t>(-1));
-						if (idxA < spawnedEntities.size())
-							slot.entityA = spawnedEntities[idxA];
-						else
-							continue;
-					}
-					else if (sj.contains("entityA"))
-					{
-						slot.entityA = sj["entityA"].get<Entity>();
-					}
-					if (bindingUsesEntityB(src))
-					{
-						if (sj.contains("indexB"))
-						{
-							const size_t idxB = sj.value("indexB", static_cast<size_t>(-1));
-							if (idxB < spawnedEntities.size())
-								slot.entityB = spawnedEntities[idxB];
-							else
-								continue;
-						}
-						else if (sj.contains("entityB"))
-						{
-							slot.entityB = sj["entityB"].get<Entity>();
-						}
-					}
-					slot.offset = sj.value("offset", 0.0f);
-					slot.offsetY = sj.value("offsetY", 0.0f);
-					slot.scale = sj.value(
-						"scale", (src == ShapeParamBindingSource::MidPosX || src == ShapeParamBindingSource::MidPosY)
-									 ? 0.5f
-									 : 1.0f);
-					comp.slots[static_cast<size_t>(paramIdx)] = slot;
-				}
-				if (comp.hasAnyBinding())
-				{
-					auto& dst = m_ctx.registry->hasComponent<ShapeParamBindings>(owner)
-									? m_ctx.registry->getComponent<ShapeParamBindings>(owner)
-									: m_ctx.registry->addComponent<ShapeParamBindings>(owner);
-					dst = comp;
-					m_ctx.registry->setComponentDirty(dst);
-				}
-			}
+			deserializeShapeParamBindingsArray(*m_ctx.registry, j["shapeBindings"], spawnedEntities);
 		}
 
 		if (j.contains("clusters") && j["clusters"].is_array())
@@ -1426,71 +1457,9 @@ namespace WeirdEngine::Tools::SceneEd
 							}
 						}
 					}
-					if (cj.contains("shapeBindings") && cj["shapeBindings"].is_array())
+					if (cj.contains("shapeBindings"))
 					{
-						for (const auto& bj : cj["shapeBindings"])
-						{
-							const size_t ownerIdx = bj.value("ownerIndex", static_cast<size_t>(-1));
-							if (ownerIdx >= matchedByOrder.size() || !bj.contains("slots") || !bj["slots"].is_array())
-								continue;
-							Entity owner = matchedByOrder[ownerIdx];
-							ShapeParamBindings comp{};
-							for (const auto& sj : bj["slots"])
-							{
-								const int paramIdx = sj.value("param", -1);
-								if (paramIdx < 0 || paramIdx >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
-									continue;
-								ShapeParamBindingSource src = ShapeParamBindingSource::None;
-								if (!shapeParamBindingSourceFromString(sj.value("source", std::string{}), src) ||
-									src == ShapeParamBindingSource::None)
-									continue;
-
-								ShapeParamBinding slot{};
-								slot.source = src;
-								if (sj.contains("indexA"))
-								{
-									const size_t idxA = sj.value("indexA", static_cast<size_t>(-1));
-									if (idxA < matchedByOrder.size())
-										slot.entityA = matchedByOrder[idxA];
-									else
-										continue;
-								}
-								else if (sj.contains("entityA"))
-								{
-									slot.entityA = sj["entityA"].get<Entity>();
-								}
-								if (bindingUsesEntityB(src))
-								{
-									if (sj.contains("indexB"))
-									{
-										const size_t idxB = sj.value("indexB", static_cast<size_t>(-1));
-										if (idxB < matchedByOrder.size())
-											slot.entityB = matchedByOrder[idxB];
-										else
-											continue;
-									}
-									else if (sj.contains("entityB"))
-									{
-										slot.entityB = sj["entityB"].get<Entity>();
-									}
-								}
-								slot.offset = sj.value("offset", 0.0f);
-								slot.offsetY = sj.value("offsetY", 0.0f);
-								slot.scale = sj.value("scale", (src == ShapeParamBindingSource::MidPosX ||
-																src == ShapeParamBindingSource::MidPosY)
-																   ? 0.5f
-																   : 1.0f);
-								comp.slots[static_cast<size_t>(paramIdx)] = slot;
-							}
-							if (comp.hasAnyBinding())
-							{
-								auto& dst = m_ctx.registry->hasComponent<ShapeParamBindings>(owner)
-												? m_ctx.registry->getComponent<ShapeParamBindings>(owner)
-												: m_ctx.registry->addComponent<ShapeParamBindings>(owner);
-								dst = comp;
-								m_ctx.registry->setComponentDirty(dst);
-							}
-						}
+						deserializeShapeParamBindingsArray(*m_ctx.registry, cj["shapeBindings"], matchedByOrder);
 					}
 				}
 

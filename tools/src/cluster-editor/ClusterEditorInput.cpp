@@ -16,7 +16,7 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		const bool allowUndo = !m_isSimulating && !m_isRotatingDrag && m_leftAction == LeftAction::None;
+		const bool allowUndo = !m_isSimulating && !m_rotate.dragging && m_leftAction == LeftAction::None;
 		switch (pollUndoShortcut(allowUndo))
 		{
 			case UndoShortcutAction::Undo:
@@ -372,10 +372,10 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		if (m_leftAction == LeftAction::DragBalls && !m_draggedBalls.empty())
+		if (m_leftAction == LeftAction::DragBalls && !m_ballDrag.balls.empty())
 		{
 			bool allPinned = true;
-			for (const auto& entry : m_draggedBalls)
+			for (const auto& entry : m_ballDrag.balls)
 			{
 				if (!entry.keepFixed)
 				{
@@ -384,7 +384,7 @@ namespace WeirdEngine::Tools
 				}
 			}
 			const bool nextPin = !allPinned;
-			for (auto& entry : m_draggedBalls)
+			for (auto& entry : m_ballDrag.balls)
 			{
 				entry.keepFixed = nextPin;
 			}
@@ -490,23 +490,23 @@ namespace WeirdEngine::Tools
 		const bool rightDown = m_tempSvc->input().getMouseButton(Input::RightClick);
 		const vec2 mousePx(m_tempSvc->input().getMouseX(), m_tempSvc->input().getMouseY());
 
-		if (rightDown && !m_rightWasDown)
+		if (rightDown && !m_rightPan.wasDown)
 		{
 			if (isMouseInViewport())
 			{
-				m_rightWasDown = true;
-				m_rightDidDrag = false;
-				m_rightPressMousePx = mousePx;
-				m_rightPressWorldPos = getMouseWorldPosition();
+				m_rightPan.wasDown = true;
+				m_rightPan.didDrag = false;
+				m_rightPan.pressMousePx = mousePx;
+				m_rightPan.pressWorldPos = getMouseWorldPosition();
 			}
 			return;
 		}
 
-		if (rightDown && m_rightWasDown)
+		if (rightDown && m_rightPan.wasDown)
 		{
-			if (glm::length(mousePx - m_rightPressMousePx) > 3.5f)
+			if (glm::length(mousePx - m_rightPan.pressMousePx) > 3.5f)
 			{
-				m_rightDidDrag = true;
+				m_rightPan.didDrag = true;
 			}
 			if (!m_middleWasDown)
 			{
@@ -515,9 +515,9 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		if (!rightDown && m_rightWasDown)
+		if (!rightDown && m_rightPan.wasDown)
 		{
-			if (!m_rightDidDrag)
+			if (!m_rightPan.didDrag)
 			{
 				if (m_bindingPick.active)
 				{
@@ -529,12 +529,12 @@ namespace WeirdEngine::Tools
 				}
 				else
 				{
-					m_contextMenuWorldPos = m_rightPressWorldPos;
+					m_contextMenuWorldPos = m_rightPan.pressWorldPos;
 					m_openViewportContextMenu = true;
 				}
 			}
-			m_rightWasDown = false;
-			m_rightDidDrag = false;
+			m_rightPan.wasDown = false;
+			m_rightPan.didDrag = false;
 		}
 	}
 
@@ -583,436 +583,435 @@ namespace WeirdEngine::Tools
 
 		if (m_toolMode == ToolMode::Paint)
 		{
-			if (freshClick)
-			{
-				m_leftAction = LeftAction::PaintStroke;
-				m_pendingPaintUndo = captureUndoState();
-				m_paintChangedAny = false;
-				paintBallAtMouseNoUndo();
-			}
-			else if (m_leftAction == LeftAction::PaintStroke && leftHeld)
-			{
-				if (isMouseInViewport())
-				{
-					paintBallAtMouseNoUndo();
-				}
-			}
-			else if (m_leftAction == LeftAction::PaintStroke && !leftHeld)
-			{
-				if (m_paintChangedAny)
-				{
-					commitUndoState(m_pendingPaintUndo);
-				}
-				m_paintChangedAny = false;
-				m_leftAction = LeftAction::None;
-			}
+			handlePaintToolInput(freshClick, leftHeld);
 			return;
 		}
 
-		// ToolMode::Select
 		if (freshClick)
 		{
-			Entity hitBall = INVALID_ENTITY;
-			int hitLinkIdx = -1;
-			Entity hitShape = INVALID_ENTITY;
-			pickViewportTarget(hitBall, hitLinkIdx, hitShape);
-
-			if (isValidEntityId(hitBall))
-			{
-				if (isShiftHeld())
-				{
-					toggleBallSelection(hitBall);
-				}
-				else
-				{
-					if (!isBallSelected(hitBall))
-					{
-						selectSingleBall(hitBall);
-					}
-					m_leftAction = LeftAction::DragBalls;
-					m_dragHasMoved = false;
-					m_resizedLinksDuringBallDrag = false;
-					m_dragStartMouseWorld = mouseWorld;
-					m_pendingBallDragUndo = captureUndoState();
-					m_hasPendingBallDragUndo = true;
-					m_draggedBalls.clear();
-					m_draggedBalls.reserve(m_selectedBalls.size());
-					for (Entity e : m_selectedBalls)
-					{
-						if (!hasTransform(e) || !m_tempRegistry->hasComponent<RigidBody2D>(e))
-						{
-							continue;
-						}
-						const auto& t = m_tempRegistry->getComponent<Transform>(e);
-						const auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
-						m_draggedBalls.push_back({e, vec2(t.position.x, t.position.y), rb.isFixed, rb.isFixed});
-					}
-					if (m_draggedBalls.size() == 1)
-					{
-						m_dragPrimaryOffset = m_draggedBalls[0].startPos - mouseWorld;
-					}
-					else
-					{
-						m_dragPrimaryOffset = vec2(0.0f);
-					}
-				}
-				if (m_activeSideTab != SideTab::Inspector)
-				{
-					requestSideTab(SideTab::Inspector);
-				}
-			}
-			else if (hitLinkIdx >= 0 && hitLinkIdx < static_cast<int>(m_links.size()))
-			{
-				DistanceLink& picked = m_links[static_cast<size_t>(hitLinkIdx)];
-				m_leftAction = LeftAction::DragLink;
-				m_modifyPressPending = true;
-				m_modifyDragActive = false;
-				m_modifyPressMouseX = m_tempSvc->input().getMouseX();
-				m_modifyPressMouseY = m_tempSvc->input().getMouseY();
-				m_pendingLinkDragUndo = captureUndoState();
-				m_hasPendingLinkDragUndo = true;
-				m_modifyPressedLink = picked.constraintEntity;
-				m_linkDragStartX = m_modifyPressMouseX;
-				m_linkDragStartDist = picked.restDistance;
-			}
-			else if (isValidEntityId(hitShape))
-			{
-				selectShape(hitShape);
-				if (m_activeSideTab != SideTab::Inspector && m_activeSideTab != SideTab::Shapes)
-				{
-					requestSideTab(SideTab::Inspector);
-				}
-				const bool hasBindings = m_tempRegistry->hasComponent<ShapeParamBindings>(hitShape) &&
-										 m_tempRegistry->getComponent<ShapeParamBindings>(hitShape).hasAnyBinding();
-				m_leftAction = LeftAction::DragShape;
-				m_draggedShape = hitShape;
-				m_dragStartMouseWorld = mouseWorld;
-				m_dragHasMoved = false;
-				m_draggingBoundShapeHint = hasBindings;
-				m_hasPendingShapeDragUndo = false;
-				if (!hasBindings && m_tempRegistry->hasComponent<Shape>(hitShape))
-				{
-					const auto& s = m_tempRegistry->getComponent<Shape>(hitShape);
-					std::copy(std::begin(s.parameters), std::end(s.parameters), std::begin(m_dragShapeStartParams));
-					m_pendingShapeDragUndo = captureUndoState();
-					m_hasPendingShapeDragUndo = true;
-				}
-			}
-			else
-			{
-				m_leftAction = LeftAction::BoxSelect;
-				m_boxSelectStartWorld = mouseWorld;
-				m_boxSelectCurrentWorld = mouseWorld;
-				if (isShiftHeld())
-				{
-					m_boxSelectBaseBalls = m_selectedBalls;
-				}
-				else
-				{
-					m_boxSelectBaseBalls.clear();
-					clearAllSelection();
-				}
-			}
+			handleSelectModePress(mouseWorld);
 			return;
 		}
 
-		if (m_leftAction == LeftAction::DragBalls)
+		switch (m_leftAction)
 		{
-			if (leftHeld)
-			{
-				const float moveDist = glm::length(mouseWorld - m_dragStartMouseWorld);
-				if (!m_dragHasMoved && moveDist >= worldPerPixel() * 2.0f)
-				{
-					m_dragHasMoved = true;
-					if (m_isRelaxing)
-					{
-						m_isRelaxing = false;
-						m_relaxationVelocities.clear();
-					}
-					for (const auto& entry : m_draggedBalls)
-					{
-						if (m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
-						{
-							auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
-							rb.isFixed = true;
-							m_tempRegistry->setComponentDirty(rb);
-						}
-					}
-				}
+			case LeftAction::DragBalls:
+				handleBallDragInput(leftHeld, mouseWorld);
+				break;
+			case LeftAction::DragLink:
+				handleLinkDragInput(leftHeld);
+				break;
+			case LeftAction::DragShape:
+				handleShapeDragInput(leftHeld, mouseWorld);
+				break;
+			case LeftAction::BoxSelect:
+				handleBoxSelectInput(leftHeld, mouseWorld);
+				break;
+			case LeftAction::None:
+			case LeftAction::PaintStroke:
+				break;
+		}
+	}
 
-				if (m_dragHasMoved && !m_draggedBalls.empty())
-				{
-					if (m_draggedBalls.size() == 1)
-					{
-						const Entity ent = m_draggedBalls[0].entity;
-						if (hasTransform(ent))
-						{
-							auto& t = m_tempRegistry->getComponent<Transform>(ent);
-							const vec2 prev(t.position.x, t.position.y);
-							const vec2 next =
-								computeNonOverlappingPlacement(mouseWorld + m_dragPrimaryOffset, prev, ent);
-							t.position = vec3(next.x, next.y, 0.0f);
-							m_tempRegistry->setComponentDirty(t);
-							if (isCtrlHeld() || (gridEnabled() && glm::length2(next - prev) > 0.0f))
-							{
-								resizeLinksForBall(ent);
-							}
-						}
-					}
-					else
-					{
-						vec2 delta = mouseWorld - m_dragStartMouseWorld;
-						if (gridEnabled())
-						{
-							const vec2 anchor = m_draggedBalls[0].startPos + delta;
-							if (m_grid == GridMode::Hex)
-							{
-								delta = nearestHexCellCenter(anchor) - m_draggedBalls[0].startPos;
-							}
-							else
-							{
-								const vec2 snapped(std::round(anchor.x / GRID_CELL) * GRID_CELL,
-												   std::round(anchor.y / GRID_CELL) * GRID_CELL);
-								delta = snapped - m_draggedBalls[0].startPos;
-							}
-						}
-						std::unordered_set<Entity> draggedSet;
-						if (isCtrlHeld() || gridEnabled())
-						{
-							draggedSet.reserve(m_draggedBalls.size());
-							for (const auto& entry : m_draggedBalls)
-							{
-								draggedSet.insert(entry.entity);
-							}
-						}
-						for (const auto& entry : m_draggedBalls)
-						{
-							if (hasTransform(entry.entity))
-							{
-								auto& t = m_tempRegistry->getComponent<Transform>(entry.entity);
-								t.position = vec3(entry.startPos.x + delta.x, entry.startPos.y + delta.y, 0.0f);
-								m_tempRegistry->setComponentDirty(t);
-							}
-							if (m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
-							{
-								auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
-								rb.velocity = vec2(0.0f);
-								m_tempRegistry->setComponentDirty(rb);
-							}
-						}
-						if (!draggedSet.empty())
-						{
-							for (const auto& entry : m_draggedBalls)
-							{
-								resizeLinksForBall(entry.entity, &draggedSet);
-							}
-						}
-					}
-					ShapeBindingSystem::update(*m_tempRegistry);
-				}
+	void ClusterEditor::handlePaintToolInput(bool freshClick, bool leftHeld)
+	{
+		if (freshClick)
+		{
+			m_leftAction = LeftAction::PaintStroke;
+			m_paint.pendingUndo = captureUndoState();
+			m_paint.changedAny = false;
+			paintBallAtMouseNoUndo();
+		}
+		else if (m_leftAction == LeftAction::PaintStroke && leftHeld)
+		{
+			if (isMouseInViewport())
+			{
+				paintBallAtMouseNoUndo();
+			}
+		}
+		else if (m_leftAction == LeftAction::PaintStroke && !leftHeld)
+		{
+			if (m_paint.changedAny)
+			{
+				commitUndoState(m_paint.pendingUndo);
+			}
+			m_paint.reset();
+			m_leftAction = LeftAction::None;
+		}
+	}
+
+	void ClusterEditor::handleSelectModePress(vec2 mouseWorld)
+	{
+		Entity hitBall = INVALID_ENTITY;
+		int hitLinkIdx = -1;
+		Entity hitShape = INVALID_ENTITY;
+		pickViewportTarget(hitBall, hitLinkIdx, hitShape);
+
+		if (isValidEntityId(hitBall))
+		{
+			if (isShiftHeld())
+			{
+				toggleBallSelection(hitBall);
 			}
 			else
 			{
-				bool anyMoved = false;
-				bool anyPinChanged = false;
-				for (const auto& entry : m_draggedBalls)
+				if (!isBallSelected(hitBall))
+				{
+					selectSingleBall(hitBall);
+				}
+				m_leftAction = LeftAction::DragBalls;
+				m_ballDrag.hasMoved = false;
+				m_ballDrag.resizedLinks = false;
+				m_ballDrag.startMouseWorld = mouseWorld;
+				m_ballDrag.pendingUndo = captureUndoState();
+				m_ballDrag.hasPendingUndo = true;
+				m_ballDrag.balls.clear();
+				m_ballDrag.balls.reserve(m_selectedBalls.size());
+				for (Entity e : m_selectedBalls)
+				{
+					if (!hasTransform(e) || !m_tempRegistry->hasComponent<RigidBody2D>(e))
+					{
+						continue;
+					}
+					const auto& t = m_tempRegistry->getComponent<Transform>(e);
+					const auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+					m_ballDrag.balls.push_back({e, vec2(t.position.x, t.position.y), rb.isFixed, rb.isFixed});
+				}
+				m_ballDrag.primaryOffset =
+					(m_ballDrag.balls.size() == 1) ? (m_ballDrag.balls[0].startPos - mouseWorld) : vec2(0.0f);
+			}
+			if (m_activeSideTab != SideTab::Inspector)
+			{
+				requestSideTab(SideTab::Inspector);
+			}
+		}
+		else if (hitLinkIdx >= 0 && hitLinkIdx < static_cast<int>(m_links.size()))
+		{
+			DistanceLink& picked = m_links[static_cast<size_t>(hitLinkIdx)];
+			m_leftAction = LeftAction::DragLink;
+			m_linkModify.pressPending = true;
+			m_linkModify.dragActive = false;
+			m_linkModify.pressMouseX = m_tempSvc->input().getMouseX();
+			m_linkModify.pressMouseY = m_tempSvc->input().getMouseY();
+			m_linkModify.pendingUndo = captureUndoState();
+			m_linkModify.hasPendingUndo = true;
+			m_linkModify.pressedLink = picked.constraintEntity;
+			m_linkModify.dragStartX = m_linkModify.pressMouseX;
+			m_linkModify.dragStartDist = picked.restDistance;
+		}
+		else if (isValidEntityId(hitShape))
+		{
+			selectShape(hitShape);
+			if (m_activeSideTab != SideTab::Inspector && m_activeSideTab != SideTab::Shapes)
+			{
+				requestSideTab(SideTab::Inspector);
+			}
+			const bool hasBindings = m_tempRegistry->hasComponent<ShapeParamBindings>(hitShape) &&
+									 m_tempRegistry->getComponent<ShapeParamBindings>(hitShape).hasAnyBinding();
+			m_leftAction = LeftAction::DragShape;
+			m_shapeDrag.shape = hitShape;
+			m_shapeDrag.startMouseWorld = mouseWorld;
+			m_shapeDrag.hasMoved = false;
+			m_shapeDrag.boundHint = hasBindings;
+			m_shapeDrag.hasPendingUndo = false;
+			if (!hasBindings && m_tempRegistry->hasComponent<Shape>(hitShape))
+			{
+				const auto& s = m_tempRegistry->getComponent<Shape>(hitShape);
+				std::copy(std::begin(s.parameters), std::end(s.parameters), std::begin(m_shapeDrag.startParams));
+				m_shapeDrag.pendingUndo = captureUndoState();
+				m_shapeDrag.hasPendingUndo = true;
+			}
+		}
+		else
+		{
+			m_leftAction = LeftAction::BoxSelect;
+			m_boxSelect.startWorld = mouseWorld;
+			m_boxSelect.currentWorld = mouseWorld;
+			if (isShiftHeld())
+			{
+				m_boxSelect.baseBalls = m_selectedBalls;
+			}
+			else
+			{
+				m_boxSelect.baseBalls.clear();
+				clearAllSelection();
+			}
+		}
+	}
+
+	void ClusterEditor::handleBallDragInput(bool leftHeld, vec2 mouseWorld)
+	{
+		if (leftHeld)
+		{
+			const float moveDist = glm::length(mouseWorld - m_ballDrag.startMouseWorld);
+			if (!m_ballDrag.hasMoved && moveDist >= worldPerPixel() * 2.0f)
+			{
+				m_ballDrag.hasMoved = true;
+				if (m_relax.active)
+				{
+					m_relax.stop();
+				}
+				for (const auto& entry : m_ballDrag.balls)
 				{
 					if (m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
 					{
 						auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
-						rb.isFixed = entry.keepFixed;
+						rb.isFixed = true;
 						m_tempRegistry->setComponentDirty(rb);
 					}
-					if (entry.keepFixed != entry.wasFixed)
+				}
+			}
+
+			if (m_ballDrag.hasMoved && !m_ballDrag.balls.empty())
+			{
+				if (m_ballDrag.balls.size() == 1)
+				{
+					const Entity ent = m_ballDrag.balls[0].entity;
+					if (hasTransform(ent))
 					{
-						anyPinChanged = true;
-					}
-					if (hasTransform(entry.entity))
-					{
-						const auto& t = m_tempRegistry->getComponent<Transform>(entry.entity);
-						if (glm::length2(vec2(t.position.x, t.position.y) - entry.startPos) > 1e-6f)
+						auto& t = m_tempRegistry->getComponent<Transform>(ent);
+						const vec2 prev(t.position.x, t.position.y);
+						const vec2 next =
+							computeNonOverlappingPlacement(mouseWorld + m_ballDrag.primaryOffset, prev, ent);
+						t.position = vec3(next.x, next.y, 0.0f);
+						m_tempRegistry->setComponentDirty(t);
+						if (isCtrlHeld() || (gridEnabled() && glm::length2(next - prev) > 0.0f))
 						{
-							anyMoved = true;
+							resizeLinksForBall(ent);
 						}
 					}
 				}
-				if (m_hasPendingBallDragUndo && (anyMoved || anyPinChanged || m_resizedLinksDuringBallDrag))
+				else
 				{
-					commitUndoState(m_pendingBallDragUndo);
-				}
-				m_hasPendingBallDragUndo = false;
-				m_resizedLinksDuringBallDrag = false;
-				m_dragHasMoved = false;
-				m_draggedBalls.clear();
-				m_leftAction = LeftAction::None;
-			}
-			return;
-		}
-
-		if (m_leftAction == LeftAction::DragLink)
-		{
-			if (!leftHeld)
-			{
-				if (m_modifyDragActive)
-				{
-					DistanceLink* released = findLinkByConstraint(m_draggedLinkConstraint);
-					if (released != nullptr && std::abs(released->restDistance - m_linkDragStartDist) > 1e-4f)
+					vec2 delta = mouseWorld - m_ballDrag.startMouseWorld;
+					if (gridEnabled())
 					{
-						commitUndoState(m_pendingLinkDragUndo);
-					}
-					m_hasPendingLinkDragUndo = false;
-				}
-				else if (m_modifyPressPending)
-				{
-					m_hasPendingLinkDragUndo = false;
-					if (isValidEntityId(m_modifyPressedLink))
-					{
-						if (isShiftHeld())
+						const vec2 anchor = m_ballDrag.balls[0].startPos + delta;
+						if (m_grid == GridMode::Hex)
 						{
-							toggleLinkSelection(m_modifyPressedLink);
+							delta = nearestHexCellCenter(anchor) - m_ballDrag.balls[0].startPos;
 						}
 						else
 						{
-							selectSingleLink(m_modifyPressedLink);
-						}
-						if (m_activeSideTab != SideTab::Inspector && m_activeSideTab != SideTab::Links)
-						{
-							requestSideTab(SideTab::Inspector);
+							const vec2 snapped(std::round(anchor.x / GRID_CELL) * GRID_CELL,
+											   std::round(anchor.y / GRID_CELL) * GRID_CELL);
+							delta = snapped - m_ballDrag.balls[0].startPos;
 						}
 					}
-				}
-				m_modifyPressPending = false;
-				m_modifyDragActive = false;
-				m_modifyPressedLink = static_cast<Entity>(-1);
-				m_draggedLinkConstraint = static_cast<Entity>(-1);
-				m_leftAction = LeftAction::None;
-				return;
-			}
-
-			if (!m_modifyPressPending || !isValidEntityId(m_modifyPressedLink))
-			{
-				m_leftAction = LeftAction::None;
-				return;
-			}
-
-			const float mouseX = m_tempSvc->input().getMouseX();
-			const float mouseY = m_tempSvc->input().getMouseY();
-			if (!m_modifyDragActive)
-			{
-				const float moveSq = (mouseX - m_modifyPressMouseX) * (mouseX - m_modifyPressMouseX) +
-									 (mouseY - m_modifyPressMouseY) * (mouseY - m_modifyPressMouseY);
-				if (moveSq <= MODIFY_DRAG_THRESHOLD_PX * MODIFY_DRAG_THRESHOLD_PX)
-				{
-					return;
-				}
-				m_modifyDragActive = true;
-				m_draggedLinkConstraint = m_modifyPressedLink;
-				if (!isLinkSelected(m_draggedLinkConstraint))
-				{
-					selectSingleLink(m_draggedLinkConstraint);
-				}
-			}
-
-			DistanceLink* dragged = findLinkByConstraint(m_draggedLinkConstraint);
-			if (dragged == nullptr)
-			{
-				m_modifyPressPending = false;
-				m_modifyDragActive = false;
-				m_modifyPressedLink = static_cast<Entity>(-1);
-				m_draggedLinkConstraint = static_cast<Entity>(-1);
-				m_leftAction = LeftAction::None;
-				return;
-			}
-
-			const bool fineMode = isShiftHeld();
-			const float scale = fineMode ? 0.008f : 0.03f;
-			const float snapDiv = fineMode ? 100.0f : 20.0f;
-			const float dx = (mouseX - m_linkDragStartX) * scale;
-			float newDist = std::round((m_linkDragStartDist + dx) * snapDiv) / snapDiv;
-			newDist = (std::clamp)(newDist, minAllowedLinkDistance(dragged->type), MAX_LINK_DISTANCE);
-			dragged->restDistance = newDist;
-			applyLinkDistance(*dragged);
-			return;
-		}
-
-		if (m_leftAction == LeftAction::DragShape)
-		{
-			if (leftHeld)
-			{
-				const float moveDist = glm::length(mouseWorld - m_dragStartMouseWorld);
-				if (moveDist >= worldPerPixel() * 2.0f)
-				{
-					m_dragHasMoved = true;
-					if (!m_draggingBoundShapeHint && isValidEntityId(m_draggedShape) &&
-						m_tempRegistry->isEntityAlive(m_draggedShape) &&
-						m_tempRegistry->hasComponent<Shape>(m_draggedShape))
+					std::unordered_set<Entity> draggedSet;
+					if (isCtrlHeld() || gridEnabled())
 					{
-						vec2 delta = mouseWorld - m_dragStartMouseWorld;
-						if (gridEnabled())
+						draggedSet.reserve(m_ballDrag.balls.size());
+						for (const auto& entry : m_ballDrag.balls)
 						{
-							delta.x = std::round(delta.x / GRID_CELL) * GRID_CELL;
-							delta.y = std::round(delta.y / GRID_CELL) * GRID_CELL;
+							draggedSet.insert(entry.entity);
 						}
-						auto& s = m_tempRegistry->getComponent<Shape>(m_draggedShape);
-						std::copy(std::begin(m_dragShapeStartParams), std::end(m_dragShapeStartParams),
-								  std::begin(s.parameters));
-						Shared::offsetShapeParameters(s, m_tempSvc->shapes(), delta);
-						m_tempRegistry->setComponentDirty(s);
+					}
+					for (const auto& entry : m_ballDrag.balls)
+					{
+						if (hasTransform(entry.entity))
+						{
+							auto& t = m_tempRegistry->getComponent<Transform>(entry.entity);
+							t.position = vec3(entry.startPos.x + delta.x, entry.startPos.y + delta.y, 0.0f);
+							m_tempRegistry->setComponentDirty(t);
+						}
+						if (m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
+						{
+							auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
+							rb.velocity = vec2(0.0f);
+							m_tempRegistry->setComponentDirty(rb);
+						}
+					}
+					if (!draggedSet.empty())
+					{
+						for (const auto& entry : m_ballDrag.balls)
+						{
+							resizeLinksForBall(entry.entity, &draggedSet);
+						}
 					}
 				}
-			}
-			else
-			{
-				if (m_hasPendingShapeDragUndo && m_dragHasMoved && !m_draggingBoundShapeHint)
-				{
-					commitUndoState(m_pendingShapeDragUndo);
-				}
-				m_hasPendingShapeDragUndo = false;
-				m_dragHasMoved = false;
-				m_draggingBoundShapeHint = false;
-				m_draggedShape = INVALID_ENTITY;
-				m_leftAction = LeftAction::None;
+				ShapeBindingSystem::update(*m_tempRegistry);
 			}
 			return;
 		}
 
-		if (m_leftAction == LeftAction::BoxSelect)
+		bool anyMoved = false;
+		bool anyPinChanged = false;
+		for (const auto& entry : m_ballDrag.balls)
 		{
-			m_boxSelectCurrentWorld = mouseWorld;
-			const float dragDistWorld = glm::distance(m_boxSelectStartWorld, m_boxSelectCurrentWorld);
-			if (dragDistWorld >= worldPerPixel() * 4.0f)
+			if (m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
 			{
-				const vec2 rMin = glm::min(m_boxSelectStartWorld, m_boxSelectCurrentWorld);
-				const vec2 rMax = glm::max(m_boxSelectStartWorld, m_boxSelectCurrentWorld);
-				clearLinkSelection();
-				clearShapeSelection();
-				m_selectedBalls = m_boxSelectBaseBalls;
-				for (const auto& b : m_balls)
+				auto& rb = m_tempRegistry->getComponent<RigidBody2D>(entry.entity);
+				rb.isFixed = entry.keepFixed;
+				m_tempRegistry->setComponentDirty(rb);
+			}
+			if (entry.keepFixed != entry.wasFixed)
+			{
+				anyPinChanged = true;
+			}
+			if (hasTransform(entry.entity))
+			{
+				const auto& t = m_tempRegistry->getComponent<Transform>(entry.entity);
+				if (glm::length2(vec2(t.position.x, t.position.y) - entry.startPos) > 1e-6f)
 				{
-					if (!hasTransform(b.entity))
-					{
-						continue;
-					}
-					const auto& t = m_tempRegistry->getComponent<Transform>(b.entity);
-					if (t.position.x >= rMin.x && t.position.x <= rMax.x && t.position.y >= rMin.y &&
-						t.position.y <= rMax.y)
-					{
-						if (!isBallSelected(b.entity))
-						{
-							m_selectedBalls.push_back(b.entity);
-						}
-					}
+					anyMoved = true;
 				}
 			}
-			if (!leftHeld)
+		}
+		if (m_ballDrag.hasPendingUndo && (anyMoved || anyPinChanged || m_ballDrag.resizedLinks))
+		{
+			commitUndoState(m_ballDrag.pendingUndo);
+		}
+		m_ballDrag.reset();
+		m_leftAction = LeftAction::None;
+	}
+
+	void ClusterEditor::handleLinkDragInput(bool leftHeld)
+	{
+		if (!leftHeld)
+		{
+			if (m_linkModify.dragActive)
 			{
-				if (!m_selectedBalls.empty() && m_activeSideTab != SideTab::Inspector)
+				DistanceLink* released = findLinkByConstraint(m_linkModify.draggedConstraint);
+				if (released != nullptr && std::abs(released->restDistance - m_linkModify.dragStartDist) > 1e-4f)
+				{
+					commitUndoState(m_linkModify.pendingUndo);
+				}
+			}
+			else if (m_linkModify.pressPending && isValidEntityId(m_linkModify.pressedLink))
+			{
+				if (isShiftHeld())
+				{
+					toggleLinkSelection(m_linkModify.pressedLink);
+				}
+				else
+				{
+					selectSingleLink(m_linkModify.pressedLink);
+				}
+				if (m_activeSideTab != SideTab::Inspector && m_activeSideTab != SideTab::Links)
 				{
 					requestSideTab(SideTab::Inspector);
 				}
-				m_boxSelectBaseBalls.clear();
-				m_leftAction = LeftAction::None;
 			}
+			m_linkModify.reset();
+			m_leftAction = LeftAction::None;
+			return;
+		}
+
+		if (!m_linkModify.pressPending || !isValidEntityId(m_linkModify.pressedLink))
+		{
+			m_leftAction = LeftAction::None;
+			return;
+		}
+
+		const float mouseX = m_tempSvc->input().getMouseX();
+		const float mouseY = m_tempSvc->input().getMouseY();
+		if (!m_linkModify.dragActive)
+		{
+			const float moveSq = (mouseX - m_linkModify.pressMouseX) * (mouseX - m_linkModify.pressMouseX) +
+								 (mouseY - m_linkModify.pressMouseY) * (mouseY - m_linkModify.pressMouseY);
+			if (moveSq <= MODIFY_DRAG_THRESHOLD_PX * MODIFY_DRAG_THRESHOLD_PX)
+			{
+				return;
+			}
+			m_linkModify.dragActive = true;
+			m_linkModify.draggedConstraint = m_linkModify.pressedLink;
+			if (!isLinkSelected(m_linkModify.draggedConstraint))
+			{
+				selectSingleLink(m_linkModify.draggedConstraint);
+			}
+		}
+
+		DistanceLink* dragged = findLinkByConstraint(m_linkModify.draggedConstraint);
+		if (dragged == nullptr)
+		{
+			m_linkModify.reset();
+			m_leftAction = LeftAction::None;
+			return;
+		}
+
+		const bool fineMode = isShiftHeld();
+		const float scale = fineMode ? 0.008f : 0.03f;
+		const float snapDiv = fineMode ? 100.0f : 20.0f;
+		const float dx = (mouseX - m_linkModify.dragStartX) * scale;
+		float newDist = std::round((m_linkModify.dragStartDist + dx) * snapDiv) / snapDiv;
+		newDist = (std::clamp)(newDist, minAllowedLinkDistance(dragged->type), MAX_LINK_DISTANCE);
+		dragged->restDistance = newDist;
+		applyLinkDistance(*dragged);
+	}
+
+	void ClusterEditor::handleShapeDragInput(bool leftHeld, vec2 mouseWorld)
+	{
+		if (leftHeld)
+		{
+			const float moveDist = glm::length(mouseWorld - m_shapeDrag.startMouseWorld);
+			if (moveDist >= worldPerPixel() * 2.0f)
+			{
+				m_shapeDrag.hasMoved = true;
+				if (!m_shapeDrag.boundHint && isValidEntityId(m_shapeDrag.shape) &&
+					m_tempRegistry->isEntityAlive(m_shapeDrag.shape) &&
+					m_tempRegistry->hasComponent<Shape>(m_shapeDrag.shape))
+				{
+					vec2 delta = mouseWorld - m_shapeDrag.startMouseWorld;
+					if (gridEnabled())
+					{
+						delta.x = std::round(delta.x / GRID_CELL) * GRID_CELL;
+						delta.y = std::round(delta.y / GRID_CELL) * GRID_CELL;
+					}
+					auto& s = m_tempRegistry->getComponent<Shape>(m_shapeDrag.shape);
+					std::copy(std::begin(m_shapeDrag.startParams), std::end(m_shapeDrag.startParams),
+							  std::begin(s.parameters));
+					Shared::offsetShapeParameters(s, m_tempSvc->shapes(), delta);
+					m_tempRegistry->setComponentDirty(s);
+				}
+			}
+			return;
+		}
+
+		if (m_shapeDrag.hasPendingUndo && m_shapeDrag.hasMoved && !m_shapeDrag.boundHint)
+		{
+			commitUndoState(m_shapeDrag.pendingUndo);
+		}
+		m_shapeDrag.reset();
+		m_leftAction = LeftAction::None;
+	}
+
+	void ClusterEditor::handleBoxSelectInput(bool leftHeld, vec2 mouseWorld)
+	{
+		m_boxSelect.currentWorld = mouseWorld;
+		const float dragDistWorld = glm::distance(m_boxSelect.startWorld, m_boxSelect.currentWorld);
+		if (dragDistWorld >= worldPerPixel() * 4.0f)
+		{
+			const vec2 rMin = glm::min(m_boxSelect.startWorld, m_boxSelect.currentWorld);
+			const vec2 rMax = glm::max(m_boxSelect.startWorld, m_boxSelect.currentWorld);
+			clearLinkSelection();
+			clearShapeSelection();
+			m_selectedBalls = m_boxSelect.baseBalls;
+			for (const auto& b : m_balls)
+			{
+				if (!hasTransform(b.entity))
+				{
+					continue;
+				}
+				const auto& t = m_tempRegistry->getComponent<Transform>(b.entity);
+				if (t.position.x >= rMin.x && t.position.x <= rMax.x && t.position.y >= rMin.y &&
+					t.position.y <= rMax.y)
+				{
+					if (!isBallSelected(b.entity))
+					{
+						m_selectedBalls.push_back(b.entity);
+					}
+				}
+			}
+		}
+		if (!leftHeld)
+		{
+			if (!m_selectedBalls.empty() && m_activeSideTab != SideTab::Inspector)
+			{
+				requestSideTab(SideTab::Inspector);
+			}
+			m_boxSelect.reset();
+			m_leftAction = LeftAction::None;
 		}
 	}
 
@@ -1257,7 +1256,7 @@ namespace WeirdEngine::Tools
 		}
 
 		dot.materialId = nextMaterial;
-		m_paintChangedAny = true;
+		m_paint.changedAny = true;
 	}
 
 	void ClusterEditor::handleBindingPickClick()

@@ -176,13 +176,6 @@ namespace WeirdEngine::Tools::SceneEd
 		bool relinkReloadClusters = true;
 
 		// File dialog states
-		std::mutex fileMutex;
-		std::string pendingLoadScenePath;
-		std::string pendingSaveScenePath;
-		bool pendingSaveSceneCancelled = false;
-		MissingAssetKind pendingBrowseAssetKind = MissingAssetKind::Cluster;
-		std::string pendingBrowseOriginalPath;
-		std::string pendingBrowsePickedPath;
 		Tools::UnsavedChangesPrompt unsavedPrompt;
 
 		// Asset hot-reloading

@@ -1,10 +1,10 @@
 #pragma once
 
 #include "scene-editor/core/EditorContext.h"
+#include "shared/AsyncFileDialog.h"
 #include "UndoHistory.h"
 #include <functional>
 #include <json/json.h>
-#include <SDL3/SDL_dialog.h>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -191,11 +191,16 @@ namespace WeirdEngine::Tools::SceneEd
 		SceneUndoState captureUndoState() const;
 		void applyUndoState(const SceneUndoState& state);
 
-		static void SDLCALL onOpenSceneCallback(void* userdata, const char* const* filelist, int filter);
-		static void SDLCALL onSaveSceneCallback(void* userdata, const char* const* filelist, int filter);
-		static void SDLCALL onBrowseMissingAssetCallback(void* userdata, const char* const* filelist, int filter);
+		enum class FileDialogTag
+		{
+			OpenScene,
+			SaveScene,
+			BrowseMissingCluster,
+			BrowseMissingShape
+		};
 
 		EditorContext& m_ctx;
+		Tools::Shared::AsyncFileDialogQueue<FileDialogTag> m_fileDialogs;
 		Tools::UndoHistory<SceneUndoState> m_undoHistory;
 		SceneUndoState m_committedState;
 		uint64_t m_lastSyncedEditCount = 0;

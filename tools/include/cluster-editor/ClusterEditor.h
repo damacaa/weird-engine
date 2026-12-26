@@ -19,6 +19,7 @@
 
 #include <SDL3/SDL_dialog.h>
 
+#include "shared/AsyncFileDialog.h"
 #include "shared/ShapeBindingInspectorWidget.h"
 #include "shared/ShapeEditorUtils.h"
 #include "shared/ShapeInspectorWidget.h"
@@ -42,9 +43,9 @@ namespace WeirdEngine::Tools
 	class ClusterEditor : public Scene2D
 	{
 	public:
-		ClusterEditor();
+		ClusterEditor() = default;
 
-		~ClusterEditor() override;
+		~ClusterEditor() override = default;
 
 		Registry* m_tempRegistry = nullptr;
 		ServiceProvider* m_tempSvc = nullptr;
@@ -139,34 +140,6 @@ namespace WeirdEngine::Tools
 		Entity m_shapeNameEntity = INVALID_ENTITY;
 		std::chrono::steady_clock::time_point m_lastShapePollTime = std::chrono::steady_clock::now();
 
-		std::vector<Entity> m_selectedBalls;
-		std::vector<DraggedBallEntry> m_draggedBalls;
-		Entity m_constraintStartBall = static_cast<Entity>(-1);
-		Entity m_draggedLinkConstraint = static_cast<Entity>(-1);
-		Entity m_uiHoveredLink = static_cast<Entity>(-1);
-		Entity m_uiHoveredShape = INVALID_ENTITY;
-		float m_linkDragStartX = 0.0f;
-		float m_linkDragStartDist = 0.0f;
-		bool m_modifyPressPending = false;
-		bool m_modifyDragActive = false;
-		Entity m_modifyPressedLink = static_cast<Entity>(-1);
-		float m_modifyPressMouseX = 0.0f;
-		float m_modifyPressMouseY = 0.0f;
-		bool m_rightWasDown = false;
-		bool m_rightDidDrag = false;
-		vec2 m_rightPressMousePx{0.0f};
-		vec2 m_rightPressWorldPos{0.0f};
-		bool m_openViewportContextMenu = false;
-		vec2 m_contextMenuWorldPos{0.0f};
-		std::vector<Shared::CustomShapeMenuEntry> m_cachedCustomShapeEntries;
-		bool m_hasPendingCustomShapePos = false;
-		vec2 m_pendingCustomShapePos{0.0f};
-		bool m_middleWasDown = false;
-		bool m_gravityEnabled = true;
-		bool m_isSimulating = false;
-		float m_playGravity = -10.0f;
-		float m_playDamping = 0.01f;
-
 		struct ClusterSnapshotState
 		{
 			std::vector<BallInfo> balls;
@@ -186,25 +159,163 @@ namespace WeirdEngine::Tools
 			std::vector<size_t> selectedLinkIndices;
 		};
 
+		struct LinkModifyState
+		{
+			bool pressPending = false;
+			bool dragActive = false;
+			Entity pressedLink = static_cast<Entity>(-1);
+			Entity draggedConstraint = static_cast<Entity>(-1);
+			float pressMouseX = 0.0f;
+			float pressMouseY = 0.0f;
+			float dragStartX = 0.0f;
+			float dragStartDist = 0.0f;
+			ClusterUndoState pendingUndo;
+			bool hasPendingUndo = false;
+
+			void reset()
+			{
+				pressPending = false;
+				dragActive = false;
+				pressedLink = static_cast<Entity>(-1);
+				draggedConstraint = static_cast<Entity>(-1);
+				hasPendingUndo = false;
+			}
+		};
+
+		struct BallDragState
+		{
+			std::vector<DraggedBallEntry> balls;
+			bool hasMoved = false;
+			vec2 startMouseWorld{0.0f};
+			vec2 primaryOffset{0.0f};
+			bool resizedLinks = false;
+			ClusterUndoState pendingUndo;
+			bool hasPendingUndo = false;
+
+			void reset()
+			{
+				balls.clear();
+				hasMoved = false;
+				resizedLinks = false;
+				hasPendingUndo = false;
+			}
+		};
+
+		struct ShapeDragState
+		{
+			Entity shape = INVALID_ENTITY;
+			float startParams[8] = {};
+			bool hasMoved = false;
+			vec2 startMouseWorld{0.0f};
+			bool boundHint = false;
+			ClusterUndoState pendingUndo;
+			bool hasPendingUndo = false;
+
+			void reset()
+			{
+				shape = INVALID_ENTITY;
+				hasMoved = false;
+				boundHint = false;
+				hasPendingUndo = false;
+			}
+		};
+
+		struct BoxSelectState
+		{
+			vec2 startWorld{0.0f};
+			vec2 currentWorld{0.0f};
+			std::vector<Entity> baseBalls;
+
+			void reset()
+			{
+				baseBalls.clear();
+			}
+		};
+
+		struct PaintStrokeState
+		{
+			ClusterUndoState pendingUndo;
+			bool changedAny = false;
+
+			void reset()
+			{
+				changedAny = false;
+			}
+		};
+
+		struct RightPanState
+		{
+			bool wasDown = false;
+			bool didDrag = false;
+			vec2 pressMousePx{0.0f};
+			vec2 pressWorldPos{0.0f};
+		};
+
+		struct RelaxationState
+		{
+			bool active = false;
+			bool stable = false;
+			int stableFrames = 0;
+			int stepCount = 0;
+			float maxDrift = 0.0f;
+			float repulsionStrength = 6.0f;
+			float speed = 1.0f;
+			std::unordered_map<Entity, vec2> velocities;
+
+			void stop()
+			{
+				active = false;
+				velocities.clear();
+			}
+		};
+
+		struct RotateState
+		{
+			bool dragging = false;
+			bool hasUndo = false;
+			ClusterUndoState undoState;
+			float dragAngleDeg = 0.0f;
+			vec2 startCenter{0.0f};
+			std::vector<vec2> startPositions;
+
+			void reset()
+			{
+				dragging = false;
+				hasUndo = false;
+				dragAngleDeg = 0.0f;
+				startPositions.clear();
+			}
+		};
+
+		enum class FileDialogTag
+		{
+			OpenCluster,
+			SaveCluster,
+			OpenCustomShape
+		};
+
+		std::vector<Entity> m_selectedBalls;
+		Entity m_constraintStartBall = static_cast<Entity>(-1);
+		Entity m_uiHoveredLink = static_cast<Entity>(-1);
+		Entity m_uiHoveredShape = INVALID_ENTITY;
+		LinkModifyState m_linkModify;
+		BallDragState m_ballDrag;
+		ShapeDragState m_shapeDrag;
+		BoxSelectState m_boxSelect;
+		PaintStrokeState m_paint;
+		RightPanState m_rightPan;
+		bool m_openViewportContextMenu = false;
+		vec2 m_contextMenuWorldPos{0.0f};
+		std::vector<Shared::CustomShapeMenuEntry> m_cachedCustomShapeEntries;
+		bool m_hasPendingCustomShapePos = false;
+		vec2 m_pendingCustomShapePos{0.0f};
+		bool m_middleWasDown = false;
+		bool m_gravityEnabled = true;
+		bool m_isSimulating = false;
+		float m_playGravity = -10.0f;
+		float m_playDamping = 0.01f;
+
 		UndoHistory<ClusterUndoState> m_undoHistory;
-		ClusterUndoState m_pendingBallDragUndo;
-		bool m_hasPendingBallDragUndo = false;
-		bool m_dragHasMoved = false;
-		vec2 m_dragStartMouseWorld{0.0f};
-		vec2 m_dragPrimaryOffset{0.0f};
-		bool m_resizedLinksDuringBallDrag = false;
-		Entity m_draggedShape = INVALID_ENTITY;
-		float m_dragShapeStartParams[8] = {};
-		ClusterUndoState m_pendingShapeDragUndo;
-		bool m_hasPendingShapeDragUndo = false;
-		bool m_draggingBoundShapeHint = false;
-		vec2 m_boxSelectStartWorld{0.0f};
-		vec2 m_boxSelectCurrentWorld{0.0f};
-		std::vector<Entity> m_boxSelectBaseBalls;
-		ClusterUndoState m_pendingPaintUndo;
-		bool m_paintChangedAny = false;
-		ClusterUndoState m_pendingLinkDragUndo;
-		bool m_hasPendingLinkDragUndo = false;
 		ClusterUndoState m_uiDragUndoState;
 		bool m_hasUiDragUndo = false;
 
@@ -239,42 +350,18 @@ namespace WeirdEngine::Tools
 		bool m_distTextActive = false;
 		bool m_stiffTextActive = false;
 
-		inline static std::mutex s_liveClusterMutex;
-		inline static std::unordered_set<ClusterEditor*> s_liveClusterEditors;
-
-		static bool isLiveEditor(ClusterEditor* editor)
-		{
-			return editor != nullptr && s_liveClusterEditors.count(editor) > 0;
-		}
-
 		// Scene file state
 		std::string m_currentFilePath;
 		bool m_suppressRecentForCurrentFile = false;
-		std::mutex m_fileMutex;
-		std::string m_pendingLoadPath;
-		std::string m_pendingSavePath;
-		std::string m_pendingCustomShapePath;
-		bool m_pendingSaveCancelled = false;
+		Shared::AsyncFileDialogQueue<FileDialogTag> m_fileDialogs;
 		bool m_pendingNewCluster = false;
 		UnsavedChangesPrompt m_unsavedPrompt;
 
 		// Relaxation state
-		bool m_isRelaxing = false;
-		bool m_relaxationStable = false;
-		int m_relaxationStableFrames = 0;
-		int m_relaxationStepCount = 0;
-		float m_relaxationMaxDrift = 0.0f;
-		float m_repulsionStrength = 6.0f;
-		float m_relaxationSpeed = 1.0f;
-		std::unordered_map<Entity, vec2> m_relaxationVelocities;
+		RelaxationState m_relax;
 
 		// Cluster rotation UI state
-		bool m_isRotatingDrag = false;
-		bool m_hasRotateUndo = false;
-		ClusterUndoState m_rotateUndoState;
-		float m_rotateDragAngleDeg = 0.0f;
-		vec2 m_rotateStartCenter = vec2(0.0f);
-		std::vector<vec2> m_rotateStartPositions;
+		RotateState m_rotate;
 
 		static constexpr float BALL_WORLD_RADIUS = 0.5f;
 		static constexpr float BALL_DIAMETER = BALL_WORLD_RADIUS * 2.0f;
@@ -614,13 +701,6 @@ namespace WeirdEngine::Tools
 
 		void pollFileActions();
 
-#ifndef __EMSCRIPTEN__
-		static void SDLCALL onOpenCustomShapeCallback(void* userdata, const char* const* filelist, int filter);
-
-		static void SDLCALL onOpenFileCallback(void* userdata, const char* const* filelist, int filter);
-
-		static void SDLCALL onSaveFileCallback(void* userdata, const char* const* filelist, int filter);
-#endif
 		std::string currentFileName() const;
 
 		void saveClusterFromName();
@@ -672,6 +752,12 @@ namespace WeirdEngine::Tools
 		void handleRightMouseInput();
 
 		void handleLeftMouseInput();
+		void handlePaintToolInput(bool freshClick, bool leftHeld);
+		void handleSelectModePress(vec2 mouseWorld);
+		void handleBallDragInput(bool leftHeld, vec2 mouseWorld);
+		void handleLinkDragInput(bool leftHeld);
+		void handleShapeDragInput(bool leftHeld, vec2 mouseWorld);
+		void handleBoxSelectInput(bool leftHeld, vec2 mouseWorld);
 
 		void handleDeleteKey();
 

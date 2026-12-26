@@ -2,18 +2,6 @@
 
 namespace WeirdEngine::Tools
 {
-	ClusterEditor::ClusterEditor()
-	{
-		std::lock_guard<std::mutex> lock(s_liveClusterMutex);
-		s_liveClusterEditors.insert(this);
-	}
-
-	ClusterEditor::~ClusterEditor()
-	{
-		std::lock_guard<std::mutex> lock(s_liveClusterMutex);
-		s_liveClusterEditors.erase(this);
-	}
-
 	void ClusterEditor::onStart(Registry& registry, ServiceProvider& services)
 	{
 		m_tempRegistry = &registry;
@@ -230,8 +218,8 @@ namespace WeirdEngine::Tools
 				}
 				else if (m_leftAction == LeftAction::BoxSelect)
 				{
-					m_selectedBalls = m_boxSelectBaseBalls;
-					m_boxSelectBaseBalls.clear();
+					m_selectedBalls = m_boxSelect.baseBalls;
+					m_boxSelect.baseBalls.clear();
 					m_leftAction = LeftAction::None;
 				}
 				else if (hasAnySelection())
@@ -260,13 +248,13 @@ namespace WeirdEngine::Tools
 				m_grid = static_cast<GridMode>(next);
 			}
 
-			if (m_leftAction == LeftAction::None && !m_isRotatingDrag && m_tempSvc->input().getKeyDown(Input::X))
+			if (m_leftAction == LeftAction::None && !m_rotate.dragging && m_tempSvc->input().getKeyDown(Input::X))
 			{
 				handleDeleteKey();
 			}
 		}
 
-		if (!wantText && !ImGui::IsAnyItemActive() && m_leftAction == LeftAction::None && !m_isRotatingDrag &&
+		if (!wantText && !ImGui::IsAnyItemActive() && m_leftAction == LeftAction::None && !m_rotate.dragging &&
 			(m_tempSvc->input().getKeyDown(Input::Delete) || m_tempSvc->input().getKeyDown(Input::Backspace)))
 		{
 			handleDeleteKey();
@@ -281,7 +269,7 @@ namespace WeirdEngine::Tools
 		handleCameraInput();
 		handleRightMouseInput();
 		handleLeftMouseInput();
-		if (m_isRelaxing)
+		if (m_relax.active)
 		{
 			stepRelaxation(m_tempSvc->time().deltaTime());
 		}
@@ -339,10 +327,10 @@ namespace WeirdEngine::Tools
 		}
 
 		const Entity oldConstraintEnt = link.constraintEntity;
-		if (m_draggedLinkConstraint == oldConstraintEnt)
+		if (m_linkModify.draggedConstraint == oldConstraintEnt)
 		{
-			m_draggedLinkConstraint = static_cast<Entity>(-1);
-			m_hasPendingLinkDragUndo = false;
+			m_linkModify.draggedConstraint = static_cast<Entity>(-1);
+			m_linkModify.hasPendingUndo = false;
 		}
 		if (m_uiHoveredLink == oldConstraintEnt)
 		{
@@ -367,9 +355,9 @@ namespace WeirdEngine::Tools
 				selected = constraintEnt;
 			}
 		}
-		if (m_modifyPressedLink == oldConstraintEnt)
+		if (m_linkModify.pressedLink == oldConstraintEnt)
 		{
-			m_modifyPressedLink = constraintEnt;
+			m_linkModify.pressedLink = constraintEnt;
 		}
 
 		link.type = newType;
@@ -775,21 +763,21 @@ namespace WeirdEngine::Tools
 		m_tempSvc->render().forceShaderRefresh2D();
 
 		m_leftAction = LeftAction::None;
-		m_draggedBalls.clear();
-		m_draggedShape = INVALID_ENTITY;
-		m_draggingBoundShapeHint = false;
-		m_boxSelectBaseBalls.clear();
+		m_ballDrag.balls.clear();
+		m_shapeDrag.shape = INVALID_ENTITY;
+		m_shapeDrag.boundHint = false;
+		m_boxSelect.baseBalls.clear();
 		m_constraintStartBall = static_cast<Entity>(-1);
-		m_draggedLinkConstraint = static_cast<Entity>(-1);
-		m_modifyPressPending = false;
-		m_modifyDragActive = false;
-		m_modifyPressedLink = static_cast<Entity>(-1);
-		m_hasPendingBallDragUndo = false;
-		m_resizedLinksDuringBallDrag = false;
-		m_hasPendingShapeDragUndo = false;
-		m_hasPendingLinkDragUndo = false;
+		m_linkModify.draggedConstraint = static_cast<Entity>(-1);
+		m_linkModify.pressPending = false;
+		m_linkModify.dragActive = false;
+		m_linkModify.pressedLink = static_cast<Entity>(-1);
+		m_ballDrag.hasPendingUndo = false;
+		m_ballDrag.resizedLinks = false;
+		m_shapeDrag.hasPendingUndo = false;
+		m_linkModify.hasPendingUndo = false;
 		m_hasUiDragUndo = false;
-		m_paintChangedAny = false;
+		m_paint.changedAny = false;
 		m_openViewportContextMenu = false;
 		m_hasPendingCustomShapePos = false;
 		resetRotateDragState();
@@ -819,7 +807,7 @@ namespace WeirdEngine::Tools
 		{
 			if (m_leftAction == LeftAction::DragBalls)
 			{
-				for (const auto& entry : m_draggedBalls)
+				for (const auto& entry : m_ballDrag.balls)
 				{
 					if (m_tempRegistry != nullptr && m_tempRegistry->hasComponent<RigidBody2D>(entry.entity))
 					{
@@ -828,32 +816,32 @@ namespace WeirdEngine::Tools
 						m_tempRegistry->setComponentDirty(rb);
 					}
 				}
-				m_draggedBalls.clear();
+				m_ballDrag.balls.clear();
 			}
 			m_leftAction = LeftAction::None;
-			m_draggedShape = INVALID_ENTITY;
-			m_draggingBoundShapeHint = false;
-			m_boxSelectBaseBalls.clear();
+			m_shapeDrag.shape = INVALID_ENTITY;
+			m_shapeDrag.boundHint = false;
+			m_boxSelect.baseBalls.clear();
 			m_constraintStartBall = static_cast<Entity>(-1);
-			m_draggedLinkConstraint = static_cast<Entity>(-1);
-			m_modifyPressPending = false;
-			m_modifyDragActive = false;
-			m_modifyPressedLink = static_cast<Entity>(-1);
+			m_linkModify.draggedConstraint = static_cast<Entity>(-1);
+			m_linkModify.pressPending = false;
+			m_linkModify.dragActive = false;
+			m_linkModify.pressedLink = static_cast<Entity>(-1);
 			m_bindingPick = {};
 			m_openViewportContextMenu = false;
 			m_hasPendingCustomShapePos = false;
-			m_hasPendingBallDragUndo = false;
-			m_resizedLinksDuringBallDrag = false;
-			m_hasPendingShapeDragUndo = false;
-			m_hasPendingLinkDragUndo = false;
+			m_ballDrag.hasPendingUndo = false;
+			m_ballDrag.resizedLinks = false;
+			m_shapeDrag.hasPendingUndo = false;
+			m_linkModify.hasPendingUndo = false;
 			m_hasUiDragUndo = false;
-			m_paintChangedAny = false;
+			m_paint.changedAny = false;
 			resetRotateDragState();
 
-			if (m_isRelaxing)
+			if (m_relax.active)
 			{
-				m_isRelaxing = false;
-				m_relaxationVelocities.clear();
+				m_relax.active = false;
+				m_relax.velocities.clear();
 			}
 
 			// Take temporary snapshot before physics simulation
@@ -937,9 +925,9 @@ namespace WeirdEngine::Tools
 	void ClusterEditor::clearUndoHistory()
 	{
 		m_undoHistory.clear();
-		m_hasPendingBallDragUndo = false;
-		m_resizedLinksDuringBallDrag = false;
-		m_hasPendingLinkDragUndo = false;
+		m_ballDrag.hasPendingUndo = false;
+		m_ballDrag.resizedLinks = false;
+		m_linkModify.hasPendingUndo = false;
 		m_hasUiDragUndo = false;
 		resetRotateDragState();
 	}
@@ -1088,28 +1076,28 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		m_isRelaxing = false;
-		m_relaxationStable = false;
-		m_relaxationVelocities.clear();
+		m_relax.active = false;
+		m_relax.stable = false;
+		m_relax.velocities.clear();
 
 		m_leftAction = LeftAction::None;
-		m_draggedBalls.clear();
-		m_draggedShape = INVALID_ENTITY;
-		m_draggingBoundShapeHint = false;
-		m_boxSelectBaseBalls.clear();
+		m_ballDrag.balls.clear();
+		m_shapeDrag.shape = INVALID_ENTITY;
+		m_shapeDrag.boundHint = false;
+		m_boxSelect.baseBalls.clear();
 		m_constraintStartBall = static_cast<Entity>(-1);
-		m_draggedLinkConstraint = static_cast<Entity>(-1);
+		m_linkModify.draggedConstraint = static_cast<Entity>(-1);
 		m_uiHoveredLink = static_cast<Entity>(-1);
 		m_uiHoveredShape = INVALID_ENTITY;
-		m_modifyPressPending = false;
-		m_modifyDragActive = false;
-		m_modifyPressedLink = static_cast<Entity>(-1);
-		m_hasPendingBallDragUndo = false;
-		m_resizedLinksDuringBallDrag = false;
-		m_hasPendingShapeDragUndo = false;
-		m_hasPendingLinkDragUndo = false;
+		m_linkModify.pressPending = false;
+		m_linkModify.dragActive = false;
+		m_linkModify.pressedLink = static_cast<Entity>(-1);
+		m_ballDrag.hasPendingUndo = false;
+		m_ballDrag.resizedLinks = false;
+		m_shapeDrag.hasPendingUndo = false;
+		m_linkModify.hasPendingUndo = false;
 		m_hasUiDragUndo = false;
-		m_paintChangedAny = false;
+		m_paint.changedAny = false;
 		m_bindingPick = {};
 		resetRotateDragState();
 		clearAllSelection();
@@ -1224,11 +1212,11 @@ namespace WeirdEngine::Tools
 			m_syncedLinkDist = -1.0f;
 			if (m_leftAction == LeftAction::DragBalls)
 			{
-				for (const auto& entry : m_draggedBalls)
+				for (const auto& entry : m_ballDrag.balls)
 				{
 					if (entry.entity == ball)
 					{
-						m_resizedLinksDuringBallDrag = true;
+						m_ballDrag.resizedLinks = true;
 						break;
 					}
 				}
@@ -1244,16 +1232,16 @@ namespace WeirdEngine::Tools
 		}
 
 		DistanceLink& link = m_links[index];
-		if (m_draggedLinkConstraint == link.constraintEntity)
+		if (m_linkModify.draggedConstraint == link.constraintEntity)
 		{
-			m_draggedLinkConstraint = static_cast<Entity>(-1);
-			m_hasPendingLinkDragUndo = false;
+			m_linkModify.draggedConstraint = static_cast<Entity>(-1);
+			m_linkModify.hasPendingUndo = false;
 		}
-		if (m_modifyPressedLink == link.constraintEntity)
+		if (m_linkModify.pressedLink == link.constraintEntity)
 		{
-			m_modifyPressedLink = static_cast<Entity>(-1);
-			m_modifyPressPending = false;
-			m_modifyDragActive = false;
+			m_linkModify.pressedLink = static_cast<Entity>(-1);
+			m_linkModify.pressPending = false;
+			m_linkModify.dragActive = false;
 		}
 		if (m_uiHoveredLink == link.constraintEntity)
 		{
@@ -1340,14 +1328,14 @@ namespace WeirdEngine::Tools
 					  m_balls.end());
 
 		// 5. Clean up state references
-		m_draggedBalls.erase(std::remove_if(m_draggedBalls.begin(), m_draggedBalls.end(),
-											[e](const DraggedBallEntry& d) { return d.entity == e; }),
-							 m_draggedBalls.end());
-		if (m_leftAction == LeftAction::DragBalls && m_draggedBalls.empty())
+		m_ballDrag.balls.erase(std::remove_if(m_ballDrag.balls.begin(), m_ballDrag.balls.end(),
+											  [e](const DraggedBallEntry& d) { return d.entity == e; }),
+							   m_ballDrag.balls.end());
+		if (m_leftAction == LeftAction::DragBalls && m_ballDrag.balls.empty())
 		{
 			m_leftAction = LeftAction::None;
-			m_hasPendingBallDragUndo = false;
-			m_resizedLinksDuringBallDrag = false;
+			m_ballDrag.hasPendingUndo = false;
+			m_ballDrag.resizedLinks = false;
 		}
 		if (m_constraintStartBall == e)
 		{
@@ -1358,7 +1346,7 @@ namespace WeirdEngine::Tools
 		{
 			m_tagBufferEntity = static_cast<Entity>(-1);
 		}
-		m_relaxationVelocities.erase(e);
+		m_relax.velocities.erase(e);
 
 		// 6. Destroy ball entity in registry and flush deferred ECS removals
 		m_tempRegistry->destroyEntity(e);
@@ -1539,19 +1527,19 @@ namespace WeirdEngine::Tools
 		}
 		m_toolMode = mode;
 		m_leftAction = LeftAction::None;
-		m_draggedBalls.clear();
-		m_draggedShape = INVALID_ENTITY;
-		m_draggingBoundShapeHint = false;
-		m_boxSelectBaseBalls.clear();
-		m_hasPendingBallDragUndo = false;
-		m_hasPendingShapeDragUndo = false;
-		m_paintChangedAny = false;
+		m_ballDrag.balls.clear();
+		m_shapeDrag.shape = INVALID_ENTITY;
+		m_shapeDrag.boundHint = false;
+		m_boxSelect.baseBalls.clear();
+		m_ballDrag.hasPendingUndo = false;
+		m_shapeDrag.hasPendingUndo = false;
+		m_paint.changedAny = false;
 		m_constraintStartBall = static_cast<Entity>(-1);
-		m_modifyPressPending = false;
-		m_modifyDragActive = false;
-		m_modifyPressedLink = static_cast<Entity>(-1);
-		m_draggedLinkConstraint = static_cast<Entity>(-1);
-		m_hasPendingLinkDragUndo = false;
+		m_linkModify.pressPending = false;
+		m_linkModify.dragActive = false;
+		m_linkModify.pressedLink = static_cast<Entity>(-1);
+		m_linkModify.draggedConstraint = static_cast<Entity>(-1);
+		m_linkModify.hasPendingUndo = false;
 	}
 
 	Entity ClusterEditor::addBuiltinShape(ShapeId shapeType, const vec2* spawnPos)

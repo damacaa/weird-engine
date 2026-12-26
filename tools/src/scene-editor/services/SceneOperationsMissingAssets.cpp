@@ -372,19 +372,18 @@ namespace WeirdEngine::Tools::SceneEd
 
 	void SceneOperations::openBrowseMissingAssetDialog(MissingAssetKind kind, const std::string& originalAssetPath)
 	{
+		const std::string defaultPath = m_ctx.project.isOpen() ? m_ctx.project.getAssetsPath().string() : "";
+		if (kind == MissingAssetKind::Cluster)
 		{
-			std::lock_guard<std::mutex> lock(m_ctx.fileMutex);
-			m_ctx.pendingBrowseAssetKind = kind;
-			m_ctx.pendingBrowseOriginalPath = originalAssetPath;
-			m_ctx.pendingBrowsePickedPath.clear();
+			m_fileDialogs.openFile(FileDialogTag::BrowseMissingCluster,
+								   {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}}, defaultPath,
+								   originalAssetPath);
 		}
-
-		static SDL_DialogFileFilter clusterFilters[1] = {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}};
-		static SDL_DialogFileFilter shapeFilters[1] = {{"Weird Shape (*.weirdshape)", "weirdshape"}};
-		const SDL_DialogFileFilter* filters = (kind == MissingAssetKind::Cluster) ? clusterFilters : shapeFilters;
-		std::string defaultPath = m_ctx.project.isOpen() ? m_ctx.project.getAssetsPath().string() : "";
-		SDL_ShowOpenFileDialog(onBrowseMissingAssetCallback, this, nullptr, filters, 1,
-							   defaultPath.empty() ? nullptr : defaultPath.c_str(), false);
+		else
+		{
+			m_fileDialogs.openFile(FileDialogTag::BrowseMissingShape, {{"Weird Shape (*.weirdshape)", "weirdshape"}},
+								   defaultPath, originalAssetPath);
+		}
 	}
 
 	bool SceneOperations::relinkMissingAsset(MissingAssetKind kind, const std::string& originalAssetPath,

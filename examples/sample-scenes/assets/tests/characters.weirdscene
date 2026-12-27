@@ -1,0 +1,1400 @@
+{
+    "camera": {
+        "position": [
+            -8.032768249511719,
+            7.277823448181152,
+            49.21855926513672
+        ],
+        "rotation": [
+            0.0,
+            0.0,
+            -1.0
+        ],
+        "scale": [
+            1.0,
+            1.0,
+            1.0
+        ]
+    },
+    "clusters": [
+        {
+            "assetPath": "tests/robert.weirdcluster",
+            "entities": [
+                16,
+                17,
+                18,
+                19,
+                31,
+                32,
+                33,
+                34,
+                35,
+                36,
+                41,
+                42,
+                43,
+                44,
+                45,
+                46,
+                47,
+                48,
+                49,
+                50,
+                51,
+                52,
+                53,
+                54,
+                55,
+                56,
+                57,
+                58,
+                59,
+                60,
+                61,
+                62,
+                63,
+                64,
+                65
+            ],
+            "hasOverrideMetadata": true,
+            "id": 1,
+            "name": "Group 1",
+            "names": {},
+            "position": [
+                0.5276873111724854,
+                -8.055510520935059
+            ],
+            "rotation": 0.0,
+            "sourceEntityIds": {
+                "16": 3,
+                "17": 4,
+                "18": 5,
+                "19": 6,
+                "31": 7,
+                "32": 8,
+                "33": 9,
+                "34": 10,
+                "35": 11,
+                "36": 12,
+                "41": 13,
+                "42": 14,
+                "43": 15,
+                "44": 16,
+                "45": 17,
+                "46": 18,
+                "47": 19,
+                "48": 20,
+                "49": 21,
+                "50": 22,
+                "51": 23,
+                "52": 24,
+                "53": 25,
+                "54": 26,
+                "55": 27,
+                "56": 28,
+                "57": 29,
+                "58": 30,
+                "59": 31,
+                "60": 32,
+                "61": 33,
+                "62": 34,
+                "63": 35,
+                "64": 36,
+                "65": 37
+            },
+            "tags": [],
+            "type": "robert"
+        }
+    ],
+    "editorGroups": [
+        {
+            "clusterIds": [],
+            "entities": [
+                87,
+                29,
+                86,
+                27,
+                28,
+                85,
+                26
+            ],
+            "id": 2,
+            "name": "Group 2"
+        },
+        {
+            "clusterIds": [],
+            "entities": [
+                30,
+                37,
+                96,
+                25,
+                84,
+                38,
+                97,
+                88
+            ],
+            "id": 3,
+            "name": "Group 3"
+        }
+    ],
+    "entities": [
+        {
+            "id": 16,
+            "shape": {
+                "combination": 1,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 20,
+                "parameters": [
+                    0.49084416031837463,
+                    -9.036158561706543,
+                    2.4000000953674316,
+                    -1.850000023841858,
+                    0.25,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Triangle"
+            },
+            "shapeParamBindings": [
+                {
+                    "entityA": 31,
+                    "offset": -0.034936338663101196,
+                    "param": 0,
+                    "scale": 1.0,
+                    "source": "PosX"
+                },
+                {
+                    "entityA": 31,
+                    "offset": 0.038563553243875504,
+                    "param": 1,
+                    "scale": 1.0,
+                    "source": "PosY"
+                }
+            ]
+        },
+        {
+            "id": 17,
+            "shape": {
+                "combination": 1,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 21,
+                "parameters": [
+                    -0.84075528383255,
+                    -7.956577777862549,
+                    0.44999998807907104,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Circle"
+            },
+            "shapeParamBindings": [
+                {
+                    "entityA": 31,
+                    "offset": -1.3665357828140259,
+                    "param": 0,
+                    "scale": 1.0,
+                    "source": "PosX"
+                },
+                {
+                    "entityA": 31,
+                    "offset": 1.1181443929672241,
+                    "param": 1,
+                    "scale": 1.0,
+                    "source": "PosY"
+                }
+            ]
+        },
+        {
+            "id": 18,
+            "shape": {
+                "combination": 1,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 22,
+                "parameters": [
+                    1.8819913864135742,
+                    -7.936729907989502,
+                    0.44999998807907104,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Circle"
+            },
+            "shapeParamBindings": [
+                {
+                    "entityA": 31,
+                    "offset": 1.3562108278274536,
+                    "param": 0,
+                    "scale": 1.0,
+                    "source": "PosX"
+                },
+                {
+                    "entityA": 31,
+                    "offset": 1.1379923820495605,
+                    "param": 1,
+                    "scale": 1.0,
+                    "source": "PosY"
+                }
+            ]
+        },
+        {
+            "id": 19,
+            "shape": {
+                "combination": 0,
+                "hasCollisions": false,
+                "layer": 0,
+                "material": 9,
+                "order": 19,
+                "parameters": [
+                    0.5278991460800171,
+                    -9.053376197814941,
+                    3.049999952316284,
+                    0.30000001192092896,
+                    12.0,
+                    3.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Star"
+            },
+            "shapeParamBindings": [
+                {
+                    "entityA": 31,
+                    "offset": 0.0021186769008636475,
+                    "param": 0,
+                    "scale": 1.0,
+                    "source": "PosX"
+                },
+                {
+                    "entityA": 31,
+                    "offset": 0.021345917135477066,
+                    "param": 1,
+                    "scale": 1.0,
+                    "source": "PosY"
+                }
+            ]
+        },
+        {
+            "id": 25,
+            "shape": {
+                "combination": 1,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 16,
+                "parameters": [
+                    15.81859016418457,
+                    -2.4996728897094727,
+                    1.5,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Circle"
+            }
+        },
+        {
+            "id": 26,
+            "shape": {
+                "combination": 0,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 0,
+                "parameters": [
+                    -11.523247718811035,
+                    -7.777302265167236,
+                    8.949999809265137,
+                    4.099999904632568,
+                    0.20000000298023224,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Triangle"
+            }
+        },
+        {
+            "id": 27,
+            "shape": {
+                "combination": 1,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 3,
+                "parameters": [
+                    -11.628686904907227,
+                    -4.060771465301514,
+                    1.149999976158142,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Circle"
+            }
+        },
+        {
+            "id": 28,
+            "shape": {
+                "combination": 3,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 7,
+                "order": 2,
+                "parameters": [
+                    -11.605315208435059,
+                    -11.089119911193848,
+                    0.0,
+                    3.450000047683716,
+                    0.3499999940395355,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 6.229000091552734,
+                "type": "Box"
+            }
+        },
+        {
+            "id": 29,
+            "shape": {
+                "combination": 0,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 5,
+                "parameters": [
+                    -11.290461540222168,
+                    -4.059685707092285,
+                    -10.821477890014648,
+                    -3.786938190460205,
+                    0.15000000596046448,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Line"
+            }
+        },
+        {
+            "id": 30,
+            "shape": {
+                "combination": 3,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 12,
+                "order": 12,
+                "parameters": [
+                    18.115251541137695,
+                    -4.122204780578613,
+                    0.800000011920929,
+                    1.0,
+                    0.44999998807907104,
+                    -0.699999988079071,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 0.41200000047683716,
+                "type": "Box"
+            }
+        },
+        {
+            "id": 31,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    0.5257805585861206,
+                    -9.074722290039063
+                ],
+                "simulationId": 0,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    0.5257805585861206,
+                    -9.074722290039063,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 32,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    0.5278992652893066,
+                    -6.053376197814941
+                ],
+                "simulationId": 1,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    0.5278992652893066,
+                    -6.053376197814941,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 33,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    -2.4721007347106934,
+                    -9.053376197814941
+                ],
+                "simulationId": 2,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    -2.4721007347106934,
+                    -9.053376197814941,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 34,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    0.5278991460800171,
+                    -12.053376197814941
+                ],
+                "simulationId": 3,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    0.5278991460800171,
+                    -12.053376197814941,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 35,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    3.5278992652893066,
+                    -9.053376197814941
+                ],
+                "simulationId": 4,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    3.5278992652893066,
+                    -9.053376197814941,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 36,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    -1.472100853919983,
+                    -11.053376197814941
+                ],
+                "simulationId": 5,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    -1.472100853919983,
+                    -11.053376197814941,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 37,
+            "shape": {
+                "combination": 3,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 13,
+                "order": 13,
+                "parameters": [
+                    12.226289749145508,
+                    0.5386343002319336,
+                    4.199999809265137,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 4.379000186920166,
+                "type": "Circle"
+            }
+        },
+        {
+            "id": 38,
+            "shape": {
+                "combination": 4,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 14,
+                "parameters": [
+                    16.14369010925293,
+                    -6.193521499633789,
+                    1.2000000476837158,
+                    0.699999988079071,
+                    0.30000001192092896,
+                    0.44999998807907104,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Box"
+            }
+        },
+        {
+            "id": 41,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    2.5278992652893066,
+                    -11.053376197814941
+                ],
+                "simulationId": 6,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    2.5278992652893066,
+                    -11.053376197814941,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 42,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    2.5278992652893066,
+                    -7.053376197814941
+                ],
+                "simulationId": 7,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    2.5278992652893066,
+                    -7.053376197814941,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 43,
+            "rigidBody2D": {
+                "bodyType": 0,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    -1.4721007347106934,
+                    -7.053376197814941
+                ],
+                "simulationId": 8,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    -1.4721007347106934,
+                    -7.053376197814941,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 44,
+            "rigidBody2D": {
+                "bodyType": 2,
+                "enableCollision": true,
+                "enableShapeCollision": true,
+                "mass": 1.0,
+                "physicsPosition": [
+                    0.5278991460800171,
+                    0.9466238021850586
+                ],
+                "simulationId": 9,
+                "velocity": [
+                    0.0,
+                    0.0
+                ]
+            },
+            "transform": {
+                "position": [
+                    0.5278991460800171,
+                    0.9466238021850586,
+                    0.0
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            }
+        },
+        {
+            "id": 84,
+            "shape": {
+                "combination": 4,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 15,
+                "parameters": [
+                    9.357156753540039,
+                    -7.672246932983398,
+                    3.75,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Circle"
+            }
+        },
+        {
+            "id": 85,
+            "shape": {
+                "combination": 3,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 7,
+                "order": 1,
+                "parameters": [
+                    -11.671804428100586,
+                    -3.9814093112945557,
+                    1.5,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 3.5950000286102295,
+                "type": "Circle"
+            }
+        },
+        {
+            "id": 86,
+            "shape": {
+                "combination": 0,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 4,
+                "parameters": [
+                    -12.456533432006836,
+                    -3.8025641441345215,
+                    -11.897822380065918,
+                    -4.041477203369141,
+                    0.15000000596046448,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Line"
+            }
+        },
+        {
+            "id": 87,
+            "shape": {
+                "combination": 0,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 6,
+                "parameters": [
+                    -11.584117889404297,
+                    -4.732423305511475,
+                    0.25,
+                    0.10000000149011612,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Circle"
+            }
+        },
+        {
+            "id": 88,
+            "shape": {
+                "combination": 1,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 18,
+                "parameters": [
+                    16.71455955505371,
+                    -11.393487930297852,
+                    2.5999999046325684,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Circle"
+            }
+        },
+        {
+            "id": 96,
+            "shape": {
+                "combination": 0,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 1,
+                "order": 17,
+                "parameters": [
+                    16.601274490356445,
+                    -2.95059871673584,
+                    0.75,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Circle"
+            }
+        },
+        {
+            "id": 97,
+            "shape": {
+                "combination": 0,
+                "hasCollisions": true,
+                "layer": 0,
+                "material": 13,
+                "order": 11,
+                "parameters": [
+                    14.135522842407227,
+                    -8.32825756072998,
+                    3.5999999046325684,
+                    7.150000095367432,
+                    0.6499999761581421,
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "smoothFactor": 1.0,
+                "type": "Box"
+            }
+        }
+    ],
+    "entityTags": [],
+    "materials2D": [
+        {
+            "color": [
+                0.7519999742507935,
+                0.7620000243186951,
+                0.7799999713897705,
+                1.0
+            ],
+            "id": 0,
+            "name": "default",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.02500000037252903,
+                0.02500000037252903,
+                0.05000000074505806,
+                1.0
+            ],
+            "id": 1,
+            "name": "mat_0",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+            ],
+            "id": 2,
+            "name": "mat_1",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.48399999737739563,
+                0.48399999737739563,
+                0.5839999914169312,
+                1.0
+            ],
+            "id": 3,
+            "name": "mat_2",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.7519999742507935,
+                0.7620000243186951,
+                0.7799999713897705,
+                1.0
+            ],
+            "id": 4,
+            "name": "mat_3",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.800000011920929,
+                0.20000000298023224,
+                0.20000000298023224,
+                1.0
+            ],
+            "id": 5,
+            "name": "mat_4",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.10000000149011612,
+                0.949999988079071,
+                0.10000000149011612,
+                1.0
+            ],
+            "id": 6,
+            "name": "mat_5",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.15000000596046448,
+                0.25,
+                0.8500000238418579,
+                1.0
+            ],
+            "id": 7,
+            "name": "mat_6",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                1.0,
+                0.8999999761581421,
+                0.20000000298023224,
+                1.0
+            ],
+            "id": 8,
+            "name": "mat_7",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.949999988079071,
+                0.4000000059604645,
+                0.10000000149011612,
+                1.0
+            ],
+            "id": 9,
+            "name": "mat_8",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.5,
+                0.0,
+                1.0,
+                1.0
+            ],
+            "id": 10,
+            "name": "mat_9",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.0,
+                0.8999999761581421,
+                0.8999999761581421,
+                1.0
+            ],
+            "id": 11,
+            "name": "mat_10",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                1.0,
+                0.30000001192092896,
+                0.6000000238418579,
+                1.0
+            ],
+            "id": 12,
+            "name": "mat_11",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.5,
+                1.0,
+                0.5,
+                1.0
+            ],
+            "id": 13,
+            "name": "mat_12",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                1.0,
+                0.5,
+                0.5,
+                1.0
+            ],
+            "id": 14,
+            "name": "mat_13",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        },
+        {
+            "color": [
+                0.4000000059604645,
+                0.25,
+                0.10000000149011612,
+                1.0
+            ],
+            "id": 15,
+            "name": "mat_15",
+            "pattern": 0,
+            "patternScale": 1.0,
+            "secondaryColor": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ]
+        }
+    ],
+    "names": [],
+    "physics": {
+        "distanceConstraints": [
+            {
+                "distance": 2.997957468032837,
+                "entity": 45,
+                "entityA": 33,
+                "entityB": 31
+            },
+            {
+                "distance": 2.9786548614501953,
+                "entity": 46,
+                "entityA": 31,
+                "entityB": 34
+            },
+            {
+                "distance": 4.242640495300293,
+                "entity": 47,
+                "entityA": 34,
+                "entityB": 35
+            },
+            {
+                "distance": 3.00219464302063,
+                "entity": 48,
+                "entityA": 35,
+                "entityB": 31
+            },
+            {
+                "distance": 3.0213465690612793,
+                "entity": 49,
+                "entityA": 31,
+                "entityB": 32
+            },
+            {
+                "distance": 4.242640495300293,
+                "entity": 50,
+                "entityA": 32,
+                "entityB": 35
+            },
+            {
+                "distance": 4.242640495300293,
+                "entity": 51,
+                "entityA": 32,
+                "entityB": 33
+            },
+            {
+                "distance": 4.242640495300293,
+                "entity": 52,
+                "entityA": 33,
+                "entityB": 34
+            },
+            {
+                "distance": 2.2360680103302,
+                "entity": 53,
+                "entityA": 43,
+                "entityB": 33
+            },
+            {
+                "distance": 2.2360680103302,
+                "entity": 54,
+                "entityA": 43,
+                "entityB": 32
+            },
+            {
+                "distance": 2.2360680103302,
+                "entity": 55,
+                "entityA": 32,
+                "entityB": 42
+            },
+            {
+                "distance": 2.2360680103302,
+                "entity": 56,
+                "entityA": 42,
+                "entityB": 35
+            },
+            {
+                "distance": 2.2360680103302,
+                "entity": 57,
+                "entityA": 35,
+                "entityB": 41
+            },
+            {
+                "distance": 2.2360680103302,
+                "entity": 58,
+                "entityA": 41,
+                "entityB": 34
+            },
+            {
+                "distance": 2.2360680103302,
+                "entity": 59,
+                "entityA": 34,
+                "entityB": 36
+            },
+            {
+                "distance": 2.2360680103302,
+                "entity": 60,
+                "entityA": 36,
+                "entityB": 33
+            },
+            {
+                "distance": 2.8118679523468018,
+                "entity": 61,
+                "entityA": 36,
+                "entityB": 31
+            },
+            {
+                "distance": 2.8450515270233154,
+                "entity": 62,
+                "entityA": 31,
+                "entityB": 42
+            },
+            {
+                "distance": 2.814880132675171,
+                "entity": 63,
+                "entityA": 31,
+                "entityB": 41
+            },
+            {
+                "distance": 2.842071294784546,
+                "entity": 64,
+                "entityA": 31,
+                "entityB": 43
+            }
+        ],
+        "springs": [
+            {
+                "distance": 10.021346092224121,
+                "entity": 65,
+                "entityA": 44,
+                "entityB": 31,
+                "k": 0.009999999776482582
+            }
+        ]
+    },
+    "version": 2
+}

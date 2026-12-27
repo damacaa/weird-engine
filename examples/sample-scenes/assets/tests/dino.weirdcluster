@@ -1,0 +1,2698 @@
+{
+  "camera": {
+    "position": [
+      19.111114501953125,
+      9.03028678894043,
+      36.70392608642578
+    ],
+    "rotation": [
+      0.0,
+      0.0,
+      -1.0
+    ],
+    "scale": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "clusters": [],
+  "entities": [
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 3,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -6.295082092285156,
+          2.2622950077056885
+        ],
+        "simulationId": 0,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -6.295082092285156,
+          2.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 4,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -6.295082092285156,
+          3.2622950077056885
+        ],
+        "simulationId": 1,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -6.295082092285156,
+          3.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 5,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -5.295082092285156,
+          3.2622950077056885
+        ],
+        "simulationId": 2,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -5.295082092285156,
+          3.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 6,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -5.295082092285156,
+          4.262294769287109
+        ],
+        "simulationId": 3,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -5.295082092285156,
+          4.262294769287109,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 7,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -3.2950820922851563,
+          3.2622950077056885
+        ],
+        "simulationId": 4,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -3.2950820922851563,
+          3.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 8,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -4.295082092285156,
+          4.262294769287109
+        ],
+        "simulationId": 5,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -4.295082092285156,
+          4.262294769287109,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 9,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -3.2950820922851563,
+          4.262294769287109
+        ],
+        "simulationId": 6,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -3.2950820922851563,
+          4.262294769287109,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 10,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -3.2950820922851563,
+          2.2622950077056885
+        ],
+        "simulationId": 7,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -3.2950820922851563,
+          2.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 11,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -4.295082092285156,
+          2.2622950077056885
+        ],
+        "simulationId": 8,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -4.295082092285156,
+          2.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 12,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -5.295082092285156,
+          2.2622950077056885
+        ],
+        "simulationId": 9,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -5.295082092285156,
+          2.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 13,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -2.2950820922851563,
+          4.262294769287109
+        ],
+        "simulationId": 10,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -2.2950820922851563,
+          4.262294769287109,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 14,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -2.2950820922851563,
+          3.2622950077056885
+        ],
+        "simulationId": 11,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -2.2950820922851563,
+          3.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 15,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -2.2950820922851563,
+          2.2622950077056885
+        ],
+        "simulationId": 12,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -2.2950820922851563,
+          2.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 16,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -1.2950820922851563,
+          2.2622950077056885
+        ],
+        "simulationId": 13,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -1.2950820922851563,
+          2.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 17,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -3.2950820922851563,
+          1.2622950077056885
+        ],
+        "simulationId": 14,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -3.2950820922851563,
+          1.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 18,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -0.29508209228515625,
+          1.2622950077056885
+        ],
+        "simulationId": 15,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -0.29508209228515625,
+          1.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 19,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -1.2950820922851563,
+          1.2622950077056885
+        ],
+        "simulationId": 16,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -1.2950820922851563,
+          1.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 20,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -2.2950820922851563,
+          1.2622950077056885
+        ],
+        "simulationId": 17,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -2.2950820922851563,
+          1.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 21,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -4.295082092285156,
+          0.2622950077056885
+        ],
+        "simulationId": 18,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -4.295082092285156,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 22,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -4.295082092285156,
+          -1.7377049922943115
+        ],
+        "simulationId": 19,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -4.295082092285156,
+          -1.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 23,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -3.2950820922851563,
+          -1.7377049922943115
+        ],
+        "simulationId": 20,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -3.2950820922851563,
+          -1.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 24,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -3.2950820922851563,
+          -0.7377049922943115
+        ],
+        "simulationId": 21,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -3.2950820922851563,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 25,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -3.2950820922851563,
+          0.2622950077056885
+        ],
+        "simulationId": 22,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -3.2950820922851563,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 26,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          0.7049179077148438,
+          0.2622950077056885
+        ],
+        "simulationId": 23,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          0.7049179077148438,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 27,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          1.7049179077148438,
+          0.2622950077056885
+        ],
+        "simulationId": 24,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          1.7049179077148438,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 28,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -0.29508209228515625,
+          0.2622950077056885
+        ],
+        "simulationId": 25,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -0.29508209228515625,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 29,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          2.7049179077148438,
+          0.2622950077056885
+        ],
+        "simulationId": 26,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          2.7049179077148438,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 30,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          4.704917907714844,
+          0.2622950077056885
+        ],
+        "simulationId": 27,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          4.704917907714844,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 31,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          6.704917907714844,
+          0.2622950077056885
+        ],
+        "simulationId": 28,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          6.704917907714844,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 32,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          7.704917907714844,
+          0.2622950077056885
+        ],
+        "simulationId": 29,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          7.704917907714844,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 33,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          8.704917907714844,
+          0.2622950077056885
+        ],
+        "simulationId": 30,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          8.704917907714844,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 34,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          5.704917907714844,
+          0.2622950077056885
+        ],
+        "simulationId": 31,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          5.704917907714844,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 35,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          3.7049179077148438,
+          0.2622950077056885
+        ],
+        "simulationId": 32,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          3.7049179077148438,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 36,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -2.2950820922851563,
+          -1.7377049922943115
+        ],
+        "simulationId": 33,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -2.2950820922851563,
+          -1.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 37,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -1.2950820922851563,
+          -1.7377049922943115
+        ],
+        "simulationId": 34,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -1.2950820922851563,
+          -1.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 38,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -1.2950820922851563,
+          -2.7377049922943115
+        ],
+        "simulationId": 35,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -1.2950820922851563,
+          -2.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 39,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -1.2950820922851563,
+          -3.7377049922943115
+        ],
+        "simulationId": 36,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -1.2950820922851563,
+          -3.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 40,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -1.2950820922851563,
+          -4.737705230712891
+        ],
+        "simulationId": 37,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -1.2950820922851563,
+          -4.737705230712891,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 41,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -2.2950820922851563,
+          -4.737705230712891
+        ],
+        "simulationId": 38,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -2.2950820922851563,
+          -4.737705230712891,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 42,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          0.7049179077148438,
+          -4.737705230712891
+        ],
+        "simulationId": 39,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          0.7049179077148438,
+          -4.737705230712891,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 43,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          1.7049179077148438,
+          -4.737705230712891
+        ],
+        "simulationId": 40,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          1.7049179077148438,
+          -4.737705230712891,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 44,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          1.7049179077148438,
+          -3.7377049922943115
+        ],
+        "simulationId": 41,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          1.7049179077148438,
+          -3.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 45,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          1.7049179077148438,
+          -2.7377049922943115
+        ],
+        "simulationId": 42,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          1.7049179077148438,
+          -2.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 46,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          1.7049179077148438,
+          -1.7377049922943115
+        ],
+        "simulationId": 43,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          1.7049179077148438,
+          -1.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 47,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -0.29508209228515625,
+          -1.7377049922943115
+        ],
+        "simulationId": 44,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -0.29508209228515625,
+          -1.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 48,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          0.7049179077148438,
+          -1.7377049922943115
+        ],
+        "simulationId": 45,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          0.7049179077148438,
+          -1.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 49,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          2.7049179077148438,
+          -1.7377049922943115
+        ],
+        "simulationId": 46,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          2.7049179077148438,
+          -1.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 50,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          3.7049179077148438,
+          -0.7377049922943115
+        ],
+        "simulationId": 47,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          3.7049179077148438,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 51,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          4.704917907714844,
+          -0.7377049922943115
+        ],
+        "simulationId": 48,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          4.704917907714844,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 52,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          5.704917907714844,
+          -0.7377049922943115
+        ],
+        "simulationId": 49,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          5.704917907714844,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 53,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          6.704917907714844,
+          -0.7377049922943115
+        ],
+        "simulationId": 50,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          6.704917907714844,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 54,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          9.704917907714844,
+          0.2622950077056885
+        ],
+        "simulationId": 51,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          9.704917907714844,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 55,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          9.704917907714844,
+          1.2622950077056885
+        ],
+        "simulationId": 52,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          9.704917907714844,
+          1.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 56,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          2.7049179077148438,
+          -0.7377049922943115
+        ],
+        "simulationId": 53,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          2.7049179077148438,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 57,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          1.7049179077148438,
+          -0.7377049922943115
+        ],
+        "simulationId": 54,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          1.7049179077148438,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 58,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          0.7049179077148438,
+          -0.7377049922943115
+        ],
+        "simulationId": 55,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          0.7049179077148438,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 59,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -0.29508209228515625,
+          -0.7377049922943115
+        ],
+        "simulationId": 56,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -0.29508209228515625,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 60,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -1.2950820922851563,
+          0.2622950077056885
+        ],
+        "simulationId": 57,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -1.2950820922851563,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 61,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -2.2950820922851563,
+          0.2622950077056885
+        ],
+        "simulationId": 58,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -2.2950820922851563,
+          0.2622950077056885,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 62,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -2.2950820922851563,
+          -0.7377049922943115
+        ],
+        "simulationId": 59,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -2.2950820922851563,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "dot": {
+        "isStatic": false,
+        "materialId": 12
+      },
+      "id": 63,
+      "rigidBody2D": {
+        "bodyType": 0,
+        "enableCollision": true,
+        "enableShapeCollision": true,
+        "mass": 1.0,
+        "physicsPosition": [
+          -1.2950820922851563,
+          -0.7377049922943115
+        ],
+        "simulationId": 60,
+        "velocity": [
+          0.0,
+          0.0
+        ]
+      },
+      "transform": {
+        "position": [
+          -1.2950820922851563,
+          -0.7377049922943115,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    }
+  ],
+  "entityTags": [],
+  "materials2D": [
+    {
+      "color": [
+        0.02500000037252903,
+        0.02500000037252903,
+        0.05000000074505806,
+        1.0
+      ],
+      "id": 0,
+      "name": "default",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "id": 1,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.48399999737739563,
+        0.48399999737739563,
+        0.5839999914169312,
+        1.0
+      ],
+      "id": 2,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.7519999742507935,
+        0.7620000243186951,
+        0.7799999713897705,
+        1.0
+      ],
+      "id": 3,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.800000011920929,
+        0.20000000298023224,
+        0.20000000298023224,
+        1.0
+      ],
+      "id": 4,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.10000000149011612,
+        0.949999988079071,
+        0.10000000149011612,
+        1.0
+      ],
+      "id": 5,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.15000000596046448,
+        0.25,
+        0.8500000238418579,
+        1.0
+      ],
+      "id": 6,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        1.0,
+        0.8999999761581421,
+        0.20000000298023224,
+        1.0
+      ],
+      "id": 7,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.949999988079071,
+        0.4000000059604645,
+        0.10000000149011612,
+        1.0
+      ],
+      "id": 8,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.5,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "id": 9,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.0,
+        0.8999999761581421,
+        0.8999999761581421,
+        1.0
+      ],
+      "id": 10,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        1.0,
+        0.30000001192092896,
+        0.6000000238418579,
+        1.0
+      ],
+      "id": 11,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.5,
+        1.0,
+        0.5,
+        1.0
+      ],
+      "id": 12,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        1.0,
+        0.5,
+        0.5,
+        1.0
+      ],
+      "id": 13,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.5,
+        0.5,
+        1.0,
+        1.0
+      ],
+      "id": 14,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "color": [
+        0.4000000059604645,
+        0.25,
+        0.10000000149011612,
+        1.0
+      ],
+      "id": 15,
+      "name": "",
+      "pattern": 0,
+      "patternScale": 1.0,
+      "secondaryColor": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ],
+  "names": [],
+  "physics": {
+    "distanceConstraints": [],
+    "springs": []
+  },
+  "version": 2
+}

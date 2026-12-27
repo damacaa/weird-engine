@@ -228,9 +228,11 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::renderModeToolbar()
 	{
-		const float viewW = viewportWidth();
+		const float winH = ImGui::GetIO().DisplaySize.y > 0.0f ? ImGui::GetIO().DisplaySize.y
+															   : static_cast<float>((std::max)(1, Display::height));
+		const float barH = (std::max)(1.0f, winH - m_menuBarHeight);
 		ImGui::SetNextWindowPos(ImVec2(0.0f, m_menuBarHeight), ImGuiCond_Always);
-		ImGui::SetNextWindowSize(ImVec2(viewW, TOP_BAR_HEIGHT), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(LEFT_BAR_WIDTH, barH), ImGuiCond_Always);
 
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
 									   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
@@ -239,7 +241,7 @@ namespace WeirdEngine::Tools
 
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.14f, 0.14f, 0.155f, 1.0f));
 
 		if (ImGui::Begin("##ClusterModeToolbar", nullptr, flags))
@@ -267,17 +269,13 @@ namespace WeirdEngine::Tools
 
 			for (int i = 0; i < 5; ++i)
 			{
-				if (i > 0)
-				{
-					ImGui::SameLine();
-				}
 				const bool selected = (m_toolMode == tools[i].mode);
 				if (selected)
 				{
 					ImGui::PushStyleColor(ImGuiCol_Button, tools[i].activeColor);
 					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, tools[i].activeColor);
 				}
-				if (ImGui::Button(tools[i].label, ImVec2(0.0f, 26.0f)))
+				if (ImGui::Button(tools[i].label, ImVec2(-1.0f, 28.0f)))
 				{
 					setToolMode(tools[i].mode);
 				}
@@ -291,66 +289,53 @@ namespace WeirdEngine::Tools
 				}
 			}
 
-			ImGui::SameLine(0.0f, 16.0f);
-			const vec4 activeCol =
-				m_tempSvc->materials2D().get(static_cast<uint16_t>((std::clamp)(m_selectedMaterial, 0, 15))).color;
-			if (ImGui::ColorButton("##ToolbarMatBtn", ImVec4(activeCol.x, activeCol.y, activeCol.z, 1.0f),
-								   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
-								   ImVec2(26.0f, 26.0f)))
-			{
-				ImGui::OpenPopup("##ToolbarMaterialPopup");
-			}
-			if (ImGui::IsItemHovered())
-			{
-				ImGui::SetTooltip("Active Material %d (click to pick)", m_selectedMaterial);
-			}
-			if (ImGui::BeginPopup("##ToolbarMaterialPopup"))
-			{
-				ImGui::TextDisabled("Active Material (%d)", m_selectedMaterial);
-				ImGui::Separator();
-				const float sw = 26.0f;
-				for (int i = 0; i < 16; ++i)
-				{
-					if (i % 4 != 0)
-					{
-						ImGui::SameLine();
-					}
-					ImGui::PushID(i);
-					const bool sel = (m_selectedMaterial == i);
-					const vec4 c = m_tempSvc->materials2D().get(static_cast<uint16_t>(i)).color;
-					if (sel)
-					{
-						ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.5f);
-						ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-					}
-					if (ImGui::ColorButton("##sw", ImVec4(c.x, c.y, c.z, 1.0f),
-										   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
-										   ImVec2(sw, sw)))
-					{
-						m_selectedMaterial = i;
-						ImGui::CloseCurrentPopup();
-					}
-					if (sel)
-					{
-						ImGui::PopStyleColor();
-						ImGui::PopStyleVar();
-					}
-					if (ImGui::IsItemHovered())
-					{
-						ImGui::SetTooltip("Material %d", i);
-					}
-					ImGui::PopID();
-				}
-				ImGui::EndPopup();
-			}
+			ImGui::Spacing();
+			ImGui::Separator();
+			ImGui::Spacing();
 
-			const float gridControlW = 122.0f;
-			const float rightX = (std::max)(ImGui::GetCursorPosX() + 12.0f, viewW - gridControlW - 10.0f);
-			ImGui::SameLine(rightX);
-			ImGui::AlignTextToFramePadding();
+			ImGui::TextDisabled("Material (%d)", m_selectedMaterial);
+			const float swSpacing = 4.0f;
+			const float sw =
+				(std::max)(16.0f, std::floor((ImGui::GetContentRegionAvail().x - swSpacing * 3.0f) / 4.0f));
+			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(swSpacing, swSpacing));
+			for (int i = 0; i < 16; ++i)
+			{
+				if (i % 4 != 0)
+				{
+					ImGui::SameLine(0.0f, swSpacing);
+				}
+				ImGui::PushID(i);
+				const bool sel = (m_selectedMaterial == i);
+				const vec4 c = m_tempSvc->materials2D().get(static_cast<uint16_t>(i)).color;
+				if (sel)
+				{
+					ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.5f);
+					ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+				}
+				if (ImGui::ColorButton("##ToolbarMatSw", ImVec4(c.x, c.y, c.z, 1.0f),
+									   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(sw, sw)))
+				{
+					m_selectedMaterial = i;
+				}
+				if (sel)
+				{
+					ImGui::PopStyleColor();
+					ImGui::PopStyleVar();
+				}
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("Material %d", i);
+				}
+				ImGui::PopID();
+			}
+			ImGui::PopStyleVar();
+
+			ImGui::Spacing();
+			ImGui::Separator();
+			ImGui::Spacing();
+
 			ImGui::TextDisabled("Grid");
-			ImGui::SameLine(0.0f, 6.0f);
-			ImGui::SetNextItemWidth(82.0f);
+			ImGui::SetNextItemWidth(-1.0f);
 			const char* gridItems[] = {"Off", "Square", "Hex"};
 			int gridIndex = static_cast<int>(m_grid);
 			if (ImGui::Combo("##ToolbarGrid", &gridIndex, gridItems, IM_ARRAYSIZE(gridItems)))
@@ -371,7 +356,7 @@ namespace WeirdEngine::Tools
 	void ClusterEditor::renderBottomBar()
 	{
 		const float viewW = viewportWidth();
-		ImGui::SetNextWindowPos(ImVec2(0.0f, viewportBottom()), ImGuiCond_Always);
+		ImGui::SetNextWindowPos(ImVec2(viewportLeft(), viewportBottom()), ImGuiCond_Always);
 		ImGui::SetNextWindowSize(ImVec2(viewW, BOTTOM_BAR_HEIGHT), ImGuiCond_Always);
 
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
@@ -896,9 +881,9 @@ namespace WeirdEngine::Tools
 		ImGui::PopStyleColor();
 		ImGui::PopStyleVar(3);
 
-		// Frame the interactive viewport between top/bottom toolbars and the right panel.
-		ImGui::GetForegroundDrawList()->AddRect(ImVec2(1.0f, viewportTop() + 1.0f),
-												ImVec2(viewportWidth() - 1.0f, viewportBottom() - 1.0f),
+		// Frame the interactive viewport between the left toolbar, bottom bar, and right panel.
+		ImGui::GetForegroundDrawList()->AddRect(ImVec2(viewportLeft() + 1.0f, viewportTop() + 1.0f),
+												ImVec2(viewportRight() - 1.0f, viewportBottom() - 1.0f),
 												IM_COL32(60, 60, 66, 255));
 	}
 
@@ -1002,10 +987,10 @@ namespace WeirdEngine::Tools
 		}
 
 		ImGui::SetNextWindowSize(ImVec2(450.0f, 380.0f), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowPos(ImVec2(40.0f, viewportTop() + 24.0f), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowPos(ImVec2(viewportLeft() + 24.0f, viewportTop() + 24.0f), ImGuiCond_FirstUseEver);
 		if (ImGui::Begin("Cluster Editor - Controls", &m_showControls))
 		{
-			ImGui::TextWrapped("Top toolbar switches tools (1-5):");
+			ImGui::TextWrapped("Left toolbar switches tools (1-5):");
 			ImGui::BulletText("1 Select: click dot, link, or shape; drag to move; drag empty space to box-select "
 							  "(Shift = multi-select)");
 			ImGui::BulletText("  - Dragging a link sideways adjusts its rest distance (Shift = fine)");

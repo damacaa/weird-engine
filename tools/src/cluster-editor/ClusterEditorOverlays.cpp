@@ -26,7 +26,7 @@ namespace WeirdEngine::Tools
 	void ClusterEditor::renderSceneOverlay()
 	{
 		ImDrawList* drawList = ImGui::GetBackgroundDrawList();
-		drawList->PushClipRect(ImVec2(0.0f, viewportTop()), ImVec2(viewportWidth(), viewportBottom()), true);
+		drawList->PushClipRect(ImVec2(viewportLeft(), viewportTop()), ImVec2(viewportRight(), viewportBottom()), true);
 		renderGridOverlay(drawList);
 		renderLinksOverlay(drawList);
 		renderHiddenDotsOverlay(drawList);
@@ -54,7 +54,8 @@ namespace WeirdEngine::Tools
 		const auto& s = m_tempRegistry->getComponent<Shape>(e);
 		const float winH = static_cast<float>((std::max)(1, Display::height));
 		const float timeNow = m_tempSvc->time().time();
-		if (Shared::drawShape2DOutline(drawList, s, cam, winH, 0.0f, viewportWidth(), timeNow, color, thickness, true))
+		if (Shared::drawShape2DOutline(drawList, s, cam, winH, viewportLeft(), viewportRight(), timeNow, color,
+									   thickness, true))
 		{
 			return;
 		}
@@ -141,8 +142,8 @@ namespace WeirdEngine::Tools
 	{
 		if (m_leftAction == LeftAction::DragBalls && m_ballDrag.hasMoved && isCtrlHeld())
 		{
-			const float rightEdge = viewportWidth() - 155.0f;
-			drawTextPill(drawList, ImVec2((std::max)(12.0f, rightEdge), viewportTop() + 10.0f),
+			const float rightEdge = viewportRight() - 155.0f;
+			drawTextPill(drawList, ImVec2((std::max)(viewportLeft() + 12.0f, rightEdge), viewportTop() + 10.0f),
 						 IM_COL32(18, 34, 44, 220), IM_COL32(85, 200, 240, 220), IM_COL32(210, 242, 255, 255),
 						 "Resize Links (Ctrl)");
 		}
@@ -542,7 +543,7 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		const float x0 = 12.0f;
+		const float x0 = viewportLeft() + 12.0f;
 		const float y0 = viewBottom - 36.0f;
 		const float w = 260.0f;
 		const float h = 26.0f;
@@ -737,7 +738,7 @@ namespace WeirdEngine::Tools
 			return;
 		}
 		const char* text = "SIMULATING (Preview)  |  Space: Pause & Rewind";
-		drawTextPill(drawList, ImVec2(12.0f, viewportTop() + 10.0f), IM_COL32(45, 26, 14, 225),
+		drawTextPill(drawList, ImVec2(viewportLeft() + 12.0f, viewportTop() + 10.0f), IM_COL32(45, 26, 14, 225),
 					 IM_COL32(235, 130, 50, 235), IM_COL32(255, 230, 200, 255), text);
 	}
 
@@ -798,7 +799,7 @@ namespace WeirdEngine::Tools
 
 		const bool pickingB = (m_bindingPick.slotIndex == -1 && m_bindingPick.presetEntityA != INVALID_ENTITY) ||
 							  (m_bindingPick.slotIndex >= 0 && m_bindingPick.targetSlotAB == 1);
-		drawTextPill(drawList, ImVec2(14.0f, viewportTop() + 10.0f), IM_COL32(18, 34, 44, 235),
+		drawTextPill(drawList, ImVec2(viewportLeft() + 14.0f, viewportTop() + 10.0f), IM_COL32(18, 34, 44, 235),
 					 IM_COL32(85, 200, 240, 240), IM_COL32(220, 245, 255, 255),
 					 pickingB ? "Pick Dot B for binding (Esc/RMB cancel)" : "Pick Dot A for binding (Esc/RMB cancel)");
 

@@ -474,6 +474,22 @@ namespace WeirdEngine::Tools
 						}
 					}
 				}
+				if (j.contains("projectLastScene") && j["projectLastScene"].is_object())
+				{
+					m_projectLastScenes.clear();
+					for (auto it = j["projectLastScene"].begin(); it != j["projectLastScene"].end(); ++it)
+					{
+						if (it.value().is_string())
+						{
+							std::string normKey = normalizePath(it.key());
+							std::string normScene = normalizePath(it.value().get<std::string>());
+							if (!normKey.empty() && !normScene.empty())
+							{
+								m_projectLastScenes[std::move(normKey)] = std::move(normScene);
+							}
+						}
+					}
+				}
 				return;
 			}
 			catch (const std::exception& e)
@@ -576,6 +592,16 @@ namespace WeirdEngine::Tools
 			}
 		}
 		j["projectRunArgs"] = runArgsObj;
+
+		nlohmann::json lastSceneObj = nlohmann::json::object();
+		for (const auto& [projectPath, scenePath] : m_projectLastScenes)
+		{
+			if (!projectPath.empty() && !scenePath.empty())
+			{
+				lastSceneObj[projectPath] = scenePath;
+			}
+		}
+		j["projectLastScene"] = lastSceneObj;
 
 		std::ofstream f(TOOLS_CONFIG_FILE);
 		if (f.is_open())
@@ -764,6 +790,37 @@ namespace WeirdEngine::Tools
 		{
 			saveConfig();
 		}
+	}
+
+	std::string ToolsSession::getLastSceneForProject(const std::string& projectRoot) const
+	{
+		const std::string normProj = normalizePath(projectRoot);
+		if (normProj.empty())
+		{
+			return {};
+		}
+		auto it = m_projectLastScenes.find(normProj);
+		return (it != m_projectLastScenes.end()) ? it->second : std::string();
+	}
+
+	void ToolsSession::setLastSceneForProject(const std::string& projectRoot, const std::string& scenePath)
+	{
+		loadConfig();
+		const std::string normProj = normalizePath(projectRoot);
+		if (normProj.empty())
+		{
+			return;
+		}
+		const std::string normScene = normalizePath(scenePath);
+		if (normScene.empty())
+		{
+			m_projectLastScenes.erase(normProj);
+		}
+		else
+		{
+			m_projectLastScenes[normProj] = normScene;
+		}
+		saveConfig();
 	}
 
 	void ToolsSession::navigateTo(ServiceProvider& services, const std::string& fromScene,

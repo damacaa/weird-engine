@@ -63,7 +63,15 @@ namespace WeirdEngine::Tools::SceneEd
 										{
 											if (ctx.project.open(path))
 											{
-												sceneOps.newScene();
+												if (ctx.services)
+												{
+													ctx.services->resources().setAssetsBasePath(
+														ctx.project.getAssetsPath().generic_string() + "/");
+												}
+												if (!sceneOps.loadLastSceneForProject())
+												{
+													sceneOps.newScene();
+												}
 											}
 										});
 								}
@@ -75,6 +83,12 @@ namespace WeirdEngine::Tools::SceneEd
 						}
 					}
 					ImGui::EndMenu();
+				}
+
+				if (ImGui::MenuItem("Rescan Project Assets", nullptr, false, ctx.project.isOpen()))
+				{
+					ctx.project.scanAssets();
+					sceneOps.refreshMissingAssets(false);
 				}
 
 				ImGui::Separator();

@@ -1010,7 +1010,8 @@ namespace WeirdEngine::Tools::SceneEd
 	{
 		const float winW = ImGui::GetIO().DisplaySize.x;
 		const float winH = ImGui::GetIO().DisplaySize.y;
-		const float bottomW = winW - EditorContext::LEFT_PANEL_WIDTH - EditorContext::RIGHT_PANEL_WIDTH;
+		const float bottomW =
+			(std::max)(1.0f, winW - EditorContext::LEFT_PANEL_WIDTH - EditorContext::RIGHT_PANEL_WIDTH);
 
 		// Positioned flush between left panel and right panel at the very bottom
 		ImGui::SetNextWindowPos(ImVec2(EditorContext::LEFT_PANEL_WIDTH, winH - EditorContext::BOTTOM_BAR_HEIGHT),
@@ -1052,7 +1053,7 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 
 			// Simulation Play/Pause button
-			ImGui::SameLine(bottomW - 140.0f);
+			ImGui::SameLine((std::max)(210.0f, bottomW - 140.0f));
 			if (ctx.isSimulating)
 			{
 				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.3f, 0.2f, 1.0f));
@@ -1075,6 +1076,115 @@ namespace WeirdEngine::Tools::SceneEd
 		ImGui::End();
 		ImGui::PopStyleVar(3);
 		ImGui::PopStyleColor();
+	}
+
+	void ViewportInteraction::renderViewportDropTarget(EditorContext& ctx, SceneOperations& sceneOps)
+	{
+		if (!ctx.project.isOpen() || ctx.isSimulating || ctx.registry == nullptr || ctx.services == nullptr ||
+			ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		{
+			return;
+		}
+
+		const ImGuiPayload* activePayload = ImGui::GetDragDropPayload();
+		if (!activePayload || !activePayload->IsDataType("ASSET_FILE_MOVE") || activePayload->Data == nullptr)
+		{
+			return;
+		}
+
+		const char* activeCStr = static_cast<const char*>(activePayload->Data);
+		if (!activeCStr || activeCStr[0] == '\0')
+		{
+			return;
+		}
+
+		std::string ext = std::filesystem::path(activeCStr).extension().string();
+		std::transform(ext.begin(), ext.end(), ext.begin(),
+					   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		const bool isCluster = (ext == ".weirdcluster");
+		const bool isShape = (ext == ".weirdshape");
+		if (!isCluster && !isShape)
+		{
+			return;
+		}
+
+		const ImVec2 dispSize = ImGui::GetIO().DisplaySize;
+		const ImVec2 vpPos(EditorContext::LEFT_PANEL_WIDTH, ctx.menuBarHeight);
+		const ImVec2 vpSize(
+			(std::max)(1.0f, dispSize.x - EditorContext::LEFT_PANEL_WIDTH - EditorContext::RIGHT_PANEL_WIDTH),
+			(std::max)(1.0f, dispSize.y - ctx.menuBarHeight - EditorContext::BOTTOM_BAR_HEIGHT));
+
+		ImGui::SetNextWindowPos(vpPos, ImGuiCond_Always);
+		ImGui::SetNextWindowSize(vpSize, ImGuiCond_Always);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+
+		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+									   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+									   ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
+									   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground |
+									   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+		if (ImGui::Begin("##ViewportAssetDropWindow", nullptr, flags))
+		{
+			ImGui::InvisibleButton("##ViewportAssetDropTarget", vpSize);
+
+			auto getSnappedSpawnPos = [&]() -> vec2
+			{
+				vec2 pos = getMouseWorld(ctx);
+				if (ctx.gridSnap && ctx.gridSize > 0.001f)
+				{
+					pos.x = std::round(pos.x / ctx.gridSize) * ctx.gridSize;
+					pos.y = std::round(pos.y / ctx.gridSize) * ctx.gridSize;
+				}
+				return pos;
+			};
+
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+			{
+				const Entity camEntity = ctx.services->render().getCameraEntity();
+				ImDrawList* dl = ImGui::GetForegroundDrawList();
+				const ImVec2 vpMax(vpPos.x + vpSize.x, vpPos.y + vpSize.y);
+				dl->PushClipRect(vpPos, vpMax, true);
+				const ImU32 accentCol = isCluster ? IM_COL32(255, 185, 80, 220) : IM_COL32(115, 230, 140, 220);
+				dl->AddRect(ImVec2(vpPos.x + 1.0f, vpPos.y + 1.0f), ImVec2(vpMax.x - 1.0f, vpMax.y - 1.0f), accentCol,
+							0.0f, 0, 2.0f);
+				if (ctx.registry->hasComponent<Transform>(camEntity))
+				{
+					const auto& cam = ctx.registry->getComponent<Transform>(camEntity);
+					const float winH = static_cast<float>((std::max)(1, WeirdRenderer::Display::height));
+					const ImVec2 p = worldToImGuiScreen(cam, winH, getSnappedSpawnPos());
+					dl->AddLine(ImVec2(p.x - 10.0f, p.y), ImVec2(p.x + 10.0f, p.y), accentCol, 2.0f);
+					dl->AddLine(ImVec2(p.x, p.y - 10.0f), ImVec2(p.x, p.y + 10.0f), accentCol, 2.0f);
+					dl->AddCircle(p, 6.0f, accentCol, 0, 1.5f);
+				}
+				dl->PopClipRect();
+			}
+
+			if (ImGui::BeginDragDropTarget())
+			{
+				if (const ImGuiPayload* dropped = ImGui::AcceptDragDropPayload("ASSET_FILE_MOVE"))
+				{
+					const char* droppedCStr = static_cast<const char*>(dropped->Data);
+					if (droppedCStr && droppedCStr[0] != '\0')
+					{
+						const std::string droppedPath(droppedCStr);
+						const vec2 spawnPos = getSnappedSpawnPos();
+						if (isCluster)
+						{
+							sceneOps.spawnCluster(droppedPath, spawnPos);
+						}
+						else if (isShape)
+						{
+							sceneOps.spawnCustomShape(droppedPath, spawnPos);
+						}
+					}
+				}
+				ImGui::EndDragDropTarget();
+			}
+		}
+		ImGui::End();
+		ImGui::PopStyleVar(2);
 	}
 
 	void ViewportInteraction::renderViewportContextMenu(EditorContext& ctx, SceneOperations& sceneOps)
@@ -1138,22 +1248,16 @@ namespace WeirdEngine::Tools::SceneEd
 					const auto& clusterAssets = ctx.project.getClusters();
 					if (ImGui::BeginMenu("Clusters"))
 					{
-						if (clusterAssets.empty())
+						std::vector<Shared::CustomShapeMenuEntry> clusterEntries;
+						clusterEntries.reserve(clusterAssets.size());
+						for (const auto& ca : clusterAssets)
 						{
-							ImGui::TextDisabled("No cluster assets in project");
+							clusterEntries.push_back(
+								{!ca.relativePath.empty() ? ca.relativePath : ca.fileName, ca.fullPath.string()});
 						}
-						else
-						{
-							for (const auto& ca : clusterAssets)
-							{
-								const char* label =
-									!ca.relativePath.empty() ? ca.relativePath.c_str() : ca.fileName.c_str();
-								if (ImGui::MenuItem(label))
-								{
-									sceneOps.spawnCluster(ca.fullPath.string(), spawnPos);
-								}
-							}
-						}
+						Shared::renderHierarchicalAssetMenuItems(
+							clusterEntries, [&](const std::string& fullPath)
+							{ sceneOps.spawnCluster(fullPath, spawnPos); }, "No cluster assets in project");
 						ImGui::EndMenu();
 					}
 				});
@@ -1208,7 +1312,15 @@ namespace WeirdEngine::Tools::SceneEd
 					std::string label = name + "##ModalProj" + std::to_string(i);
 					if (ImGui::Selectable(label.c_str()))
 					{
-						ctx.project.open(p);
+						if (ctx.project.open(p))
+						{
+							if (ctx.services)
+							{
+								ctx.services->resources().setAssetsBasePath(
+									ctx.project.getAssetsPath().generic_string() + "/");
+							}
+							sceneOps.loadLastSceneForProject();
+						}
 					}
 					if (ImGui::IsItemHovered() && ImGui::BeginTooltip())
 					{

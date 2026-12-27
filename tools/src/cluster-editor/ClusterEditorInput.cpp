@@ -362,7 +362,8 @@ namespace WeirdEngine::Tools
 		const float winH = static_cast<float>((std::max)(1, Display::height));
 		const float mx = m_tempSvc->input().getMouseX();
 		const float myTopLeft = winH - m_tempSvc->input().getMouseY();
-		return mx >= 0.0f && mx < viewportWidth() && myTopLeft >= viewportTop() && myTopLeft < viewportBottom();
+		return mx >= viewportLeft() && mx < viewportRight() && myTopLeft >= viewportTop() &&
+			   myTopLeft < viewportBottom();
 	}
 
 	void ClusterEditor::togglePinSelectedOrHovered()

@@ -40,5 +40,6 @@ namespace WeirdEngine
 		Tools::SceneEd::HierarchyView m_hierarchy;
 		Tools::SceneEd::MaterialEditorView m_materials;
 		Tools::SceneEd::InspectorView m_inspector;
+		bool m_wasWindowFocused = true;
 	};
 } // namespace WeirdEngine

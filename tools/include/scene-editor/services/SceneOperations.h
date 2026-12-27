@@ -40,6 +40,7 @@ namespace WeirdEngine::Tools::SceneEd
 		void openSaveSceneDialog();
 		void saveScenePrompt();
 		void loadScene(const std::string& path);
+		bool loadLastSceneForProject();
 		void requestLoadScene(const std::string& path);
 		void saveScene(const std::string& path);
 		void pollFileActions();

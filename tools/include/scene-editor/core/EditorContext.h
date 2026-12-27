@@ -9,6 +9,7 @@
 #include "weird-engine/services/ServiceProvider.h"
 #include "weird-engine/systems/SDFRenderSystem.h"
 #include "weird-physics/Simulation2D.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>

@@ -80,6 +80,10 @@ namespace WeirdEngine::Tools::Shared
 
 	void renderPrimitivesSubmenu(const std::function<void(ShapeId)>& onSpawnPrimitive);
 
+	void renderHierarchicalAssetMenuItems(const std::vector<CustomShapeMenuEntry>& entries,
+										  const std::function<void(const std::string&)>& onSelect,
+										  const char* emptyLabel);
+
 	void renderCustomShapesSubmenu(const std::vector<CustomShapeMenuEntry>& entries,
 								   const std::function<void(const std::string&)>& onSpawnCustomShape,
 								   const std::function<void()>& onBrowse = nullptr);

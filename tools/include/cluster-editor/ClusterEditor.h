@@ -388,18 +388,28 @@ namespace WeirdEngine::Tools
 		static constexpr float CAMERA_MAX_DISTANCE = 300.0f;
 		static constexpr float CAMERA_ZOOM_STEP = 0.12f;
 		static constexpr float PANEL_WIDTH = 340.0f;
-		static constexpr float TOP_BAR_HEIGHT = 38.0f;
+		static constexpr float LEFT_BAR_WIDTH = 112.0f;
 		static constexpr float BOTTOM_BAR_HEIGHT = 38.0f;
+
+		float viewportLeft() const
+		{
+			return LEFT_BAR_WIDTH;
+		}
+
+		float viewportRight() const
+		{
+			const int winW = Display::width > 0 ? Display::width : 1280;
+			return (std::max)(viewportLeft() + 1.0f, static_cast<float>(winW) - PANEL_WIDTH);
+		}
 
 		float viewportWidth() const
 		{
-			const int winW = Display::width > 0 ? Display::width : 1280;
-			return (std::max)(1.0f, static_cast<float>(winW) - PANEL_WIDTH);
+			return (std::max)(1.0f, viewportRight() - viewportLeft());
 		}
 
 		float viewportTop() const
 		{
-			return m_menuBarHeight + TOP_BAR_HEIGHT;
+			return m_menuBarHeight;
 		}
 
 		float viewportBottom() const

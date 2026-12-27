@@ -622,7 +622,7 @@ namespace WeirdEngine::Tools
 
 		const float halfW = static_cast<float>(winW) * 0.5f;
 		const float halfH = static_cast<float>(winH) * 0.5f;
-		const float viewCenterX = viewportWidth() * 0.5f;
+		const float viewCenterX = viewportLeft() + viewportWidth() * 0.5f;
 		const float viewTop = viewportTop();
 		const float viewBottom = viewportBottom();
 		const float viewCenterY = viewTop + (viewBottom - viewTop) * 0.5f;

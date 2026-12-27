@@ -99,6 +99,7 @@ namespace WeirdEngine
 		{
 			m_context.project.open(launch.path);
 			syncResourceBasePath();
+			m_sceneOps.loadLastSceneForProject();
 		}
 		else if (launch.mode == Tools::ToolLaunchRequest::Mode::OpenFile && !launch.path.empty())
 		{
@@ -131,6 +132,7 @@ namespace WeirdEngine
 		{
 			openDefaultOrActiveProject();
 			syncResourceBasePath();
+			m_sceneOps.loadLastSceneForProject();
 		}
 
 		m_sceneOps.syncAllConstraintsClusterMembership();
@@ -167,13 +169,21 @@ namespace WeirdEngine
 		if (m_context.project.isOpen() && m_context.project.getRoot().string() != prevProjectRoot)
 		{
 			services.resources().setAssetsBasePath(m_context.project.getAssetsPath().generic_string() + "/");
-			if (!prevProjectRoot.empty())
+			if (!m_sceneOps.loadLastSceneForProject() && !prevProjectRoot.empty())
 			{
 				m_sceneOps.newScene();
 			}
 		}
 		m_sceneOps.pollFileActions();
 		Tools::ToolsSession::getInstance().projectRunner().update();
+
+		const bool isWindowFocused = (SDL_GetKeyboardFocus() != nullptr);
+		if (isWindowFocused && !m_wasWindowFocused && m_context.project.isOpen())
+		{
+			m_context.project.scanAssets();
+			m_sceneOps.refreshMissingAssets(false);
+		}
+		m_wasWindowFocused = isWindowFocused;
 
 		auto now = std::chrono::steady_clock::now();
 		if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_context.lastAssetPollTime).count() >= 250)
@@ -354,6 +364,7 @@ namespace WeirdEngine
 		renderLeftPanel();
 		m_inspector.renderInspector(m_context, m_sceneOps, m_toolsMgr);
 		m_viewport.renderBottomToolbar(m_context, m_sceneOps);
+		m_viewport.renderViewportDropTarget(m_context, m_sceneOps);
 		m_viewport.renderProjectModal(m_context, m_sceneOps);
 		renderConvertGroupModal();
 		renderMissingAssetsModal();
@@ -720,7 +731,8 @@ namespace WeirdEngine
 
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
 									   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-									   ImGuiWindowFlags_NoCollapse;
+									   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+									   ImGuiWindowFlags_NoScrollWithMouse;
 
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.12f, 0.13f, 1.0f));
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
@@ -728,31 +740,43 @@ namespace WeirdEngine
 
 		if (ImGui::Begin("##LeftPanel", nullptr, flags))
 		{
-			if (ImGui::BeginTabBar("##LeftTabs"))
+			const float availH = ImGui::GetContentRegionAvail().y;
+			const float topH = (std::max)(80.0f, availH * 0.5f - 6.0f);
+
+			if (ImGui::BeginChild("##LeftHierarchyHalf", ImVec2(0.0f, topH), false))
 			{
-				if (ImGui::BeginTabItem("Assets"))
-				{
-					m_contentBrowser.renderAssetBrowserTab(m_context, m_sceneOps, m_toolsMgr);
-					ImGui::EndTabItem();
-				}
-				if (ImGui::BeginTabItem("Hierarchy"))
-				{
-					m_hierarchy.renderHierarchyTab(m_context, m_sceneOps, m_toolsMgr);
-					ImGui::EndTabItem();
-				}
-				ImGuiTabItemFlags matTabFlags = 0;
-				if (m_context.selectMaterialsTab)
-				{
-					matTabFlags |= ImGuiTabItemFlags_SetSelected;
-					m_context.selectMaterialsTab = false;
-				}
-				if (ImGui::BeginTabItem("Materials", nullptr, matTabFlags))
-				{
-					m_materials.renderMaterialsTab(m_context);
-					ImGui::EndTabItem();
-				}
-				ImGui::EndTabBar();
+				ImGui::TextColored(ImVec4(0.3f, 0.8f, 1.0f, 1.0f), "Hierarchy");
+				ImGui::Separator();
+				m_hierarchy.renderHierarchyTab(m_context, m_sceneOps, m_toolsMgr);
 			}
+			ImGui::EndChild();
+
+			ImGui::Separator();
+
+			if (ImGui::BeginChild("##LeftBottomTabsHalf", ImVec2(0.0f, 0.0f), false))
+			{
+				if (ImGui::BeginTabBar("##LeftBottomTabs"))
+				{
+					if (ImGui::BeginTabItem("Assets"))
+					{
+						m_contentBrowser.renderAssetBrowserTab(m_context, m_sceneOps, m_toolsMgr);
+						ImGui::EndTabItem();
+					}
+					ImGuiTabItemFlags matTabFlags = 0;
+					if (m_context.selectMaterialsTab)
+					{
+						matTabFlags |= ImGuiTabItemFlags_SetSelected;
+						m_context.selectMaterialsTab = false;
+					}
+					if (ImGui::BeginTabItem("Materials", nullptr, matTabFlags))
+					{
+						m_materials.renderMaterialsTab(m_context);
+						ImGui::EndTabItem();
+					}
+					ImGui::EndTabBar();
+				}
+			}
+			ImGui::EndChild();
 		}
 		ImGui::End();
 		ImGui::PopStyleVar(2);

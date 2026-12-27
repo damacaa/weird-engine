@@ -65,6 +65,10 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			return m_allAssets;
 		}
+		const std::vector<std::string>& getFolders() const
+		{
+			return m_folders;
+		}
 
 		std::vector<std::string> getRecentProjects() const;
 		const std::string& getLastProject() const;
@@ -85,6 +89,7 @@ namespace WeirdEngine::Tools::SceneEd
 		std::vector<AssetInfo> m_clusters;
 		std::vector<AssetInfo> m_shapes;
 		std::vector<AssetInfo> m_allAssets;
+		std::vector<std::string> m_folders;
 
 		Shared::AsyncFileDialogQueue<int> m_folderDialogs;
 	};

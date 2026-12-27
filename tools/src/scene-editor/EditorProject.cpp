@@ -50,6 +50,7 @@ namespace WeirdEngine::Tools::SceneEd
 		m_clusters.clear();
 		m_shapes.clear();
 		m_allAssets.clear();
+		m_folders.clear();
 	}
 
 	void EditorProject::scanAssets()
@@ -58,6 +59,7 @@ namespace WeirdEngine::Tools::SceneEd
 		m_clusters.clear();
 		m_shapes.clear();
 		m_allAssets.clear();
+		m_folders.clear();
 
 		if (!isOpen())
 		{
@@ -67,6 +69,15 @@ namespace WeirdEngine::Tools::SceneEd
 		std::error_code ec;
 		for (const auto& entry : std::filesystem::recursive_directory_iterator(m_assetsPath, ec))
 		{
+			if (entry.is_directory(ec))
+			{
+				std::string rel = std::filesystem::relative(entry.path(), m_assetsPath, ec).generic_string();
+				if (!rel.empty() && rel != ".")
+				{
+					m_folders.push_back(std::move(rel));
+				}
+				continue;
+			}
 			if (!entry.is_regular_file(ec))
 			{
 				continue;
@@ -109,6 +120,47 @@ namespace WeirdEngine::Tools::SceneEd
 
 			m_allAssets.push_back(info);
 		}
+
+		auto sortAssetsByRelPath = [](std::vector<AssetInfo>& list)
+		{
+			auto toLower = [](const std::string& s)
+			{
+				std::string out = s;
+				std::transform(out.begin(), out.end(), out.begin(),
+							   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				return out;
+			};
+			std::sort(list.begin(), list.end(),
+					  [&](const AssetInfo& a, const AssetInfo& b)
+					  {
+						  const std::string la = toLower(a.relativePath);
+						  const std::string lb = toLower(b.relativePath);
+						  if (la != lb)
+						  {
+							  return la < lb;
+						  }
+						  return a.relativePath < b.relativePath;
+					  });
+		};
+		sortAssetsByRelPath(m_scenes);
+		sortAssetsByRelPath(m_clusters);
+		sortAssetsByRelPath(m_shapes);
+		sortAssetsByRelPath(m_allAssets);
+
+		auto toLower = [](const std::string& s)
+		{
+			std::string out = s;
+			std::transform(out.begin(), out.end(), out.begin(),
+						   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return out;
+		};
+		std::sort(m_folders.begin(), m_folders.end(),
+				  [&](const std::string& a, const std::string& b)
+				  {
+					  const std::string la = toLower(a);
+					  const std::string lb = toLower(b);
+					  return (la != lb) ? (la < lb) : (a < b);
+				  });
 
 		Logger::log("[EditorProject] Scanned: " + std::to_string(m_scenes.size()) + " scenes, " +
 					std::to_string(m_clusters.size()) + " clusters, " + std::to_string(m_shapes.size()) + " shapes.");

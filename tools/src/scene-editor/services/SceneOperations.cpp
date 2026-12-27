@@ -305,6 +305,27 @@ namespace WeirdEngine::Tools::SceneEd
 		resetUndoBaseline(m_ctx.isSceneDirty);
 		Logger::log("[SceneEditor] Loaded scene: " + path);
 		ToolsSession::getInstance().addRecentScene(path);
+		if (m_ctx.project.isOpen())
+		{
+			ToolsSession::getInstance().setLastSceneForProject(m_ctx.project.getRoot().string(), path);
+		}
+	}
+
+	bool SceneOperations::loadLastSceneForProject()
+	{
+		if (!m_ctx.project.isOpen())
+		{
+			return false;
+		}
+		const std::string lastScene =
+			ToolsSession::getInstance().getLastSceneForProject(m_ctx.project.getRoot().string());
+		std::error_code ec;
+		if (!lastScene.empty() && std::filesystem::is_regular_file(lastScene, ec) && !ec)
+		{
+			loadScene(lastScene);
+			return true;
+		}
+		return false;
 	}
 
 	void SceneOperations::saveScene(const std::string& path)
@@ -328,6 +349,10 @@ namespace WeirdEngine::Tools::SceneEd
 		m_ctx.services->serialization().saveScene(finalPath);
 		m_ctx.currentScenePath = finalPath;
 		m_ctx.isSceneDirty = false;
+		if (m_ctx.project.isOpen())
+		{
+			ToolsSession::getInstance().setLastSceneForProject(m_ctx.project.getRoot().string(), finalPath);
+		}
 		m_ctx.project.scanAssets();
 
 		// Persist editor groups in scene file

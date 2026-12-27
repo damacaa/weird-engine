@@ -1,4 +1,5 @@
 #include "shared/ShapeEditorUtils.h"
+#include <map>
 
 namespace WeirdEngine::Tools::Shared
 {
@@ -506,26 +507,85 @@ namespace WeirdEngine::Tools::Shared
 		}
 	}
 
+	void renderHierarchicalAssetMenuItems(const std::vector<CustomShapeMenuEntry>& entries,
+										  const std::function<void(const std::string&)>& onSelect,
+										  const char* emptyLabel)
+	{
+		if (entries.empty())
+		{
+			ImGui::TextDisabled("%s", emptyLabel ? emptyLabel : "No items");
+			return;
+		}
+
+		struct MenuFolderNode
+		{
+			std::map<std::string, MenuFolderNode> subfolders;
+			std::vector<std::pair<std::string, std::string>> files; // (leafName, fullPath)
+		};
+
+		MenuFolderNode root;
+		for (const auto& entry : entries)
+		{
+			std::string clean = entry.label;
+			std::replace(clean.begin(), clean.end(), '\\', '/');
+
+			MenuFolderNode* current = &root;
+			size_t start = 0;
+			while (true)
+			{
+				const size_t slash = clean.find('/', start);
+				if (slash == std::string::npos)
+				{
+					std::string leaf = clean.substr(start);
+					if (leaf.empty())
+					{
+						leaf = entry.label;
+					}
+					current->files.emplace_back(std::move(leaf), entry.fullPath);
+					break;
+				}
+				const std::string segment = clean.substr(start, slash - start);
+				if (!segment.empty())
+				{
+					current = &current->subfolders[segment];
+				}
+				start = slash + 1;
+			}
+		}
+
+		std::function<void(MenuFolderNode&)> renderNode = [&](MenuFolderNode& node)
+		{
+			for (auto& [folderName, child] : node.subfolders)
+			{
+				if (ImGui::BeginMenu(folderName.c_str()))
+				{
+					renderNode(child);
+					ImGui::EndMenu();
+				}
+			}
+
+			std::sort(node.files.begin(), node.files.end(),
+					  [](const auto& a, const auto& b) { return toLowerAscii(a.first) < toLowerAscii(b.first); });
+
+			for (const auto& [leafName, fullPath] : node.files)
+			{
+				if (ImGui::MenuItem(leafName.c_str()) && onSelect)
+				{
+					onSelect(fullPath);
+				}
+			}
+		};
+
+		renderNode(root);
+	}
+
 	void renderCustomShapesSubmenu(const std::vector<CustomShapeMenuEntry>& entries,
 								   const std::function<void(const std::string&)>& onSpawnCustomShape,
 								   const std::function<void()>& onBrowse)
 	{
 		if (ImGui::BeginMenu("Custom Shapes"))
 		{
-			if (entries.empty())
-			{
-				ImGui::TextDisabled("No custom shape assets in project");
-			}
-			else
-			{
-				for (const auto& entry : entries)
-				{
-					if (ImGui::MenuItem(entry.label.c_str()) && onSpawnCustomShape)
-					{
-						onSpawnCustomShape(entry.fullPath);
-					}
-				}
-			}
+			renderHierarchicalAssetMenuItems(entries, onSpawnCustomShape, "No custom shape assets in project");
 			if (onBrowse)
 			{
 				if (!entries.empty())

@@ -716,6 +716,7 @@ namespace WeirdEngine::Tools::SceneEd
 
 		if (multiSelect)
 		{
+			m_ctx.clearSelectedAsset();
 			if (m_ctx.selectedGroupId != 0)
 			{
 				if (const auto* g = m_ctx.findGroup(m_ctx.selectedGroupId))
@@ -748,6 +749,7 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		else
 		{
+			m_ctx.clearSelectedAsset();
 			m_ctx.selectedClusterIds.clear();
 			m_ctx.selectedClusterId = 0;
 			m_ctx.selectedGroupId = 0;
@@ -770,6 +772,7 @@ namespace WeirdEngine::Tools::SceneEd
 
 		if (multiSelect)
 		{
+			m_ctx.clearSelectedAsset();
 			if (m_ctx.selectedGroupId != 0)
 			{
 				if (const auto* g = m_ctx.findGroup(m_ctx.selectedGroupId))
@@ -814,6 +817,7 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		else
 		{
+			m_ctx.clearSelectedAsset();
 			m_ctx.selectedEntities.clear();
 			m_ctx.selectedEntity = INVALID_ENTITY;
 			m_ctx.selectedGroupId = 0;

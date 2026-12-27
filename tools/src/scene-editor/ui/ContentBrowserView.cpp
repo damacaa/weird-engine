@@ -480,6 +480,10 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			ctx.currentScenePath = dstPath.string();
 		}
+		if (ctx.hasSelectedAsset() && ToolsSession::normalizePath(ctx.selectedAssetPath.string()) == srcNorm)
+		{
+			ctx.selectedAssetPath = dstPath;
+		}
 		if (isCurrentScene || isLastProjectScene)
 		{
 			ToolsSession::getInstance().setLastSceneForProject(ctx.project.getRoot().string(), dstPath.string());
@@ -934,6 +938,14 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			ctx.currentScenePath = newCurrentScenePath->string();
 		}
+		if (ctx.hasSelectedAsset())
+		{
+			auto selIt = movedFiles.find(ToolsSession::normalizePath(ctx.selectedAssetPath.string()));
+			if (selIt != movedFiles.end())
+			{
+				ctx.selectedAssetPath = selIt->second.newPath;
+			}
+		}
 		if (newCurrentScenePath.has_value() || newLastProjectScenePath.has_value())
 		{
 			const std::filesystem::path& sceneToPersist =
@@ -1169,9 +1181,13 @@ namespace WeirdEngine::Tools::SceneEd
 		EditorContext& ctx, SceneOperations& sceneOps, const char* childId, const char* treeId, const char* rootMenuId,
 		const char* searchBuf, const std::function<bool(const AssetInfo&)>& typeFilter,
 		const std::function<void()>& renderRootMenuExtras,
-		const std::function<void(const AssetInfo&, const std::function<void(const AssetInfo&)>&)>& renderFileRow)
+		const std::function<void(const AssetInfo&, const std::function<void(const AssetInfo&)>&)>& renderFileRow,
+		float reservedBottomHeight)
 	{
-		ImGui::BeginChild(childId, ImVec2(0.0f, 0.0f), true);
+		const float childHeight = (reservedBottomHeight > 0.0f)
+									  ? (std::max)(48.0f, ImGui::GetContentRegionAvail().y - reservedBottomHeight)
+									  : 0.0f;
+		ImGui::BeginChild(childId, ImVec2(0.0f, childHeight), true);
 
 		std::string searchStr(searchBuf ? searchBuf : "");
 		std::transform(searchStr.begin(), searchStr.end(), searchStr.begin(), ::tolower);
@@ -1339,25 +1355,10 @@ namespace WeirdEngine::Tools::SceneEd
 		renderSearchAndRefreshRow(ctx, sceneOps, "##SceneSearch", "Search scenes...", ctx.sceneSearchBuf,
 								  sizeof(ctx.sceneSearchBuf));
 
-		// Compact creation bar
-		const float spacing = ImGui::GetStyle().ItemSpacing.x;
-		const float createBtnW = (std::max)(40.0f, (ImGui::GetContentRegionAvail().x - spacing) * 0.5f);
-		if (ImGui::Button("+ Folder", ImVec2(createBtnW, 0.0f)))
-		{
-			m_newFolderParentRel.clear();
-			m_newFolderNameBuf[0] = '\0';
-			m_openNewFolderModal = true;
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("+ New Scene", ImVec2(createBtnW, 0.0f)))
-		{
-			sceneOps.requestNewScene();
-		}
-
-		ImGui::Separator();
-
 		const std::string currentSceneNorm =
 			ctx.currentScenePath.empty() ? std::string() : ToolsSession::normalizePath(ctx.currentScenePath);
+
+		const float footerHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y + 4.0f;
 
 		renderFolderTreeBrowser(
 			ctx, sceneOps, "##SceneList", "ScenesTree", "ScenesRootContextMenu", ctx.sceneSearchBuf,
@@ -1419,7 +1420,23 @@ namespace WeirdEngine::Tools::SceneEd
 				}
 				renderDeleteButton(asset, tooltipPath);
 				ImGui::PopID();
-			});
+			},
+			footerHeight);
+
+		// Compact creation bar
+		const float spacing = ImGui::GetStyle().ItemSpacing.x;
+		const float createBtnW = (std::max)(40.0f, (ImGui::GetContentRegionAvail().x - spacing) * 0.5f);
+		if (ImGui::Button("+ Folder", ImVec2(createBtnW, 0.0f)))
+		{
+			m_newFolderParentRel.clear();
+			m_newFolderNameBuf[0] = '\0';
+			m_openNewFolderModal = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("+ New Scene", ImVec2(createBtnW, 0.0f)))
+		{
+			sceneOps.requestNewScene();
+		}
 	}
 
 	void ContentBrowserView::renderAssetBrowserTab(EditorContext& ctx, SceneOperations& sceneOps,
@@ -1459,28 +1476,6 @@ namespace WeirdEngine::Tools::SceneEd
 		renderSearchAndRefreshRow(ctx, sceneOps, "##AssetSearch", "Search assets...", ctx.assetSearchBuf,
 								  sizeof(ctx.assetSearchBuf));
 
-		// Compact creation bar
-		const float spacing = ImGui::GetStyle().ItemSpacing.x;
-		const float createBtnW = (std::max)(40.0f, (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f);
-		if (ImGui::Button("+ Folder", ImVec2(createBtnW, 0.0f)))
-		{
-			m_newFolderParentRel.clear();
-			m_newFolderNameBuf[0] = '\0';
-			m_openNewFolderModal = true;
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("+ Cluster", ImVec2(createBtnW, 0.0f)))
-		{
-			ctx.openNewClusterModal = true;
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("+ Shape", ImVec2(createBtnW, 0.0f)))
-		{
-			ctx.openNewShapeModal = true;
-		}
-
-		ImGui::Separator();
-
 		auto emitAssetDragSource = [&](const AssetInfo& asset)
 		{
 			if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
@@ -1504,6 +1499,11 @@ namespace WeirdEngine::Tools::SceneEd
 				ImGui::EndDragDropSource();
 			}
 		};
+
+		const std::string selectedAssetNorm =
+			ctx.hasSelectedAsset() ? ToolsSession::normalizePath(ctx.selectedAssetPath.string()) : std::string();
+
+		const float footerHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y + 4.0f;
 
 		renderFolderTreeBrowser(
 			ctx, sceneOps, "##AssetList", "UnifiedAssetsTree", "AssetsRootContextMenu", ctx.assetSearchBuf,
@@ -1547,14 +1547,24 @@ namespace WeirdEngine::Tools::SceneEd
 					const float deleteBtnW = 24.0f;
 					const float selectableW = (std::max)(40.0f, ImGui::GetContentRegionAvail().x - deleteBtnW -
 																	ImGui::GetStyle().ItemSpacing.x);
-					if (ImGui::Selectable(displayName.c_str(), false, 0, ImVec2(selectableW, 0.0f)))
+					const bool isSelected = !selectedAssetNorm.empty() &&
+											ToolsSession::normalizePath(asset.fullPath.string()) == selectedAssetNorm;
+					if (ImGui::Selectable(displayName.c_str(), isSelected, 0, ImVec2(selectableW, 0.0f)))
+					{
+						ctx.deselectAll();
+						ctx.selectedAssetPath = asset.fullPath;
+						ctx.selectedAssetType = asset.type;
+					}
+					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 					{
 						toolsMgr.launchClusterEditor(asset.fullPath.string());
 					}
 					emitAssetDragSource(asset);
 					if (ImGui::IsItemHovered())
 					{
-						ImGui::SetTooltip("Click to edit: %s", tooltipPath.c_str());
+						ImGui::SetTooltip(
+							"Click to preview in Inspector (double-click to edit, drag into viewport to spawn)\n%s",
+							tooltipPath.c_str());
 					}
 					if (ImGui::BeginPopupContextItem())
 					{
@@ -1595,14 +1605,24 @@ namespace WeirdEngine::Tools::SceneEd
 					const float deleteBtnW = 24.0f;
 					const float selectableW = (std::max)(40.0f, ImGui::GetContentRegionAvail().x - deleteBtnW -
 																	ImGui::GetStyle().ItemSpacing.x);
-					if (ImGui::Selectable(displayName.c_str(), false, 0, ImVec2(selectableW, 0.0f)))
+					const bool isSelected = !selectedAssetNorm.empty() &&
+											ToolsSession::normalizePath(asset.fullPath.string()) == selectedAssetNorm;
+					if (ImGui::Selectable(displayName.c_str(), isSelected, 0, ImVec2(selectableW, 0.0f)))
+					{
+						ctx.deselectAll();
+						ctx.selectedAssetPath = asset.fullPath;
+						ctx.selectedAssetType = asset.type;
+					}
+					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 					{
 						toolsMgr.launchShapeEditor(asset.fullPath.string());
 					}
 					emitAssetDragSource(asset);
 					if (ImGui::IsItemHovered())
 					{
-						ImGui::SetTooltip("Click to edit: %s", tooltipPath.c_str());
+						ImGui::SetTooltip(
+							"Click to preview in Inspector (double-click to edit, drag into viewport to spawn)\n%s",
+							tooltipPath.c_str());
 					}
 					if (ImGui::BeginPopupContextItem())
 					{
@@ -1637,7 +1657,28 @@ namespace WeirdEngine::Tools::SceneEd
 					renderDeleteButton(asset, tooltipPath);
 				}
 				ImGui::PopID();
-			});
+			},
+			footerHeight);
+
+		// Compact creation bar
+		const float spacing = ImGui::GetStyle().ItemSpacing.x;
+		const float createBtnW = (std::max)(40.0f, (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f);
+		if (ImGui::Button("+ Folder", ImVec2(createBtnW, 0.0f)))
+		{
+			m_newFolderParentRel.clear();
+			m_newFolderNameBuf[0] = '\0';
+			m_openNewFolderModal = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("+ Cluster", ImVec2(createBtnW, 0.0f)))
+		{
+			ctx.openNewClusterModal = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("+ Shape", ImVec2(createBtnW, 0.0f)))
+		{
+			ctx.openNewShapeModal = true;
+		}
 	}
 
 	void ContentBrowserView::renderModals(EditorContext& ctx, SceneOperations& sceneOps, ExternalToolsManager& toolsMgr)
@@ -1714,6 +1755,11 @@ namespace WeirdEngine::Tools::SceneEd
 				if (std::filesystem::remove(m_pendingDeleteAssetPath, ec) && !ec)
 				{
 					Logger::log("[SceneEditor] Deleted asset file: " + m_pendingDeleteAssetPath.string());
+					if (ctx.hasSelectedAsset() && ToolsSession::normalizePath(ctx.selectedAssetPath.string()) ==
+													  ToolsSession::normalizePath(m_pendingDeleteAssetPath.string()))
+					{
+						ctx.clearSelectedAsset();
+					}
 					ctx.project.scanAssets();
 					sceneOps.refreshMissingAssets(true);
 				}

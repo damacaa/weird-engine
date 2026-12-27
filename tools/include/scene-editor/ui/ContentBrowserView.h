@@ -30,7 +30,8 @@ namespace WeirdEngine::Tools::SceneEd
 			EditorContext& ctx, SceneOperations& sceneOps, const char* childId, const char* treeId,
 			const char* rootMenuId, const char* searchBuf, const std::function<bool(const AssetInfo&)>& typeFilter,
 			const std::function<void()>& renderRootMenuExtras,
-			const std::function<void(const AssetInfo&, const std::function<void(const AssetInfo&)>&)>& renderFileRow);
+			const std::function<void(const AssetInfo&, const std::function<void(const AssetInfo&)>&)>& renderFileRow,
+			float reservedBottomHeight = 0.0f);
 		void renderDeleteButton(const AssetInfo& asset, const std::string& tooltipPath);
 		void renderMoveToFolderSubmenu(const AssetInfo& asset, const EditorContext& ctx,
 									   std::function<void(const std::filesystem::path&, const std::string&)> onMove);

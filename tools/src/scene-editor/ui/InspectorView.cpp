@@ -6,6 +6,8 @@
 #include "shared/ShapeEditorUtils.h"
 #include "shared/ShapeInspectorWidget.h"
 
+#include "ToolsSession.h"
+#include "weird-audio/SdfSong.h"
 #include "weird-engine.h"
 #include "weird-engine/components/FlyMovement.h"
 #include "weird-engine/components/FlyMovement2D.h"
@@ -74,16 +76,227 @@ namespace WeirdEngine::Tools::SceneEd
 			{
 				renderEntityInspector(ctx, sceneOps, toolsMgr);
 			}
+			else if (ctx.hasSelectedAsset())
+			{
+				renderAssetInspector(ctx, sceneOps, toolsMgr);
+			}
 			else
 			{
-				ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "No entity or cluster selected.");
+				ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "No entity, cluster, or asset selected.");
 				ImGui::Spacing();
-				ImGui::TextWrapped("Click in the viewport or hierarchy to select an object.");
+				ImGui::TextWrapped("Click an object in the viewport/hierarchy, or an asset in the Assets tab.");
 			}
 		}
 		ImGui::End();
 		ImGui::PopStyleVar(2);
 		ImGui::PopStyleColor();
+	}
+
+	void InspectorView::releaseResources()
+	{
+		m_assetPreview.release();
+	}
+
+	void InspectorView::renderAssetInspector(EditorContext& ctx, SceneOperations& sceneOps,
+											 ExternalToolsManager& toolsMgr)
+	{
+		std::error_code ec;
+		if (ctx.selectedAssetPath.empty() || !std::filesystem::is_regular_file(ctx.selectedAssetPath, ec) || ec)
+		{
+			ctx.clearSelectedAsset();
+			return;
+		}
+
+		const bool isCluster = (ctx.selectedAssetType == AssetInfo::Type::Cluster);
+		const std::string fullPathStr = ctx.selectedAssetPath.string();
+		const std::string stem = ctx.selectedAssetPath.stem().string();
+		const std::string relPath = ctx.project.isOpen() ? ctx.project.getRelativeAssetPath(fullPathStr)
+														 : ctx.selectedAssetPath.filename().string();
+
+		if (isCluster)
+		{
+			ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.32f, 1.0f), "Cluster Asset");
+		}
+		else
+		{
+			ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "Custom Shape Asset");
+		}
+		ImGui::TextUnformatted(stem.c_str());
+		ImGui::TextDisabled("%s", relPath.c_str());
+		ImGui::Separator();
+		ImGui::Spacing();
+
+		m_assetPreview.ensurePreview(ctx.selectedAssetPath, ctx.selectedAssetType, ctx);
+		const float displaySize = (std::min)(280.0f, (std::max)(120.0f, ImGui::GetContentRegionAvail().x));
+		if (m_assetPreview.hasValidPreview())
+		{
+			m_assetPreview.drawPreviewWidget(displaySize, m_showClusterPreviewOverlay);
+		}
+		else
+		{
+			ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), "Preview unavailable");
+			if (!m_assetPreview.getErrorMessage().empty())
+			{
+				ImGui::TextWrapped("%s", m_assetPreview.getErrorMessage().c_str());
+			}
+		}
+
+		if (isCluster)
+		{
+			ImGui::Checkbox("Show Links & Pins", &m_showClusterPreviewOverlay);
+		}
+
+		ImGui::Spacing();
+
+		// Huge primary Edit button
+		if (isCluster)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.76f, 0.46f, 0.14f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.56f, 0.20f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.64f, 0.38f, 0.10f, 1.0f));
+			if (ImGui::Button("Edit in Cluster Editor", ImVec2(-1.0f, 44.0f)))
+			{
+				toolsMgr.launchClusterEditor(fullPathStr);
+			}
+			ImGui::PopStyleColor(3);
+		}
+		else
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.38f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.68f, 0.45f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.48f, 0.31f, 1.0f));
+			if (ImGui::Button("Edit in Shape Editor", ImVec2(-1.0f, 44.0f)))
+			{
+				toolsMgr.launchShapeEditor(fullPathStr);
+			}
+			ImGui::PopStyleColor(3);
+		}
+
+		ImGui::Spacing();
+
+		const float spacing = ImGui::GetStyle().ItemSpacing.x;
+		const float halfW = (std::max)(60.0f, (ImGui::GetContentRegionAvail().x - spacing) * 0.5f);
+		if (isCluster)
+		{
+			if (ImGui::Button("Spawn in Scene", ImVec2(halfW, 26.0f)))
+			{
+				sceneOps.spawnCluster(fullPathStr, sceneOps.getCameraCenterWorld());
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Reload in Scene", ImVec2(halfW, 26.0f)))
+			{
+				sceneOps.reloadClustersFromAsset(fullPathStr);
+			}
+		}
+		else
+		{
+			if (ImGui::Button("Add to Scene", ImVec2(halfW, 26.0f)))
+			{
+				sceneOps.spawnCustomShape(fullPathStr, sceneOps.getCameraCenterWorld());
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Reload in Scene", ImVec2(halfW, 26.0f)))
+			{
+				sceneOps.reloadCustomShape(fullPathStr);
+			}
+
+			ImGui::Spacing();
+			const std::string assetNorm = ToolsSession::normalizePath(fullPathStr);
+			auto& music = ctx.services->audio().music();
+			const bool isThisSongPlaying =
+				(music.isPlaying() && music.getCurrentSong() != nullptr && m_activeSongAssetNorm == assetNorm);
+			if (isThisSongPlaying)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.84f, 0.30f, 0.30f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.60f, 0.18f, 0.18f, 1.0f));
+				if (ImGui::Button("Stop Song", ImVec2(-1.0f, 28.0f)))
+				{
+					music.setPlaying(false);
+				}
+				ImGui::PopStyleColor(3);
+			}
+			else
+			{
+				const bool hasSongExpr = (m_assetPreview.getCompiledShapeExpr().node != nullptr);
+				if (!hasSongExpr)
+				{
+					ImGui::BeginDisabled();
+				}
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.36f, 0.28f, 0.68f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.44f, 0.35f, 0.80f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.28f, 0.21f, 0.56f, 1.0f));
+				if (ImGui::Button("Play as Current Song", ImVec2(-1.0f, 28.0f)))
+				{
+					auto song =
+						WeirdAudio::SdfSong::create(stem, m_assetPreview.getCompiledShapeExpr(), glm::vec2(0.0f));
+					const auto& params = m_assetPreview.getDefaultParams();
+					for (size_t i = 0; i < 8; ++i)
+					{
+						song->setParameter(i, params[i]);
+					}
+					song->calculateMusicalPropertiesFromShape();
+					ctx.services->audio().setSong(song, false);
+					music.resetInstrumentRackToShape();
+					music.setPlaying(true);
+					m_activeSongAssetNorm = assetNorm;
+				}
+				ImGui::PopStyleColor(3);
+				if (!hasSongExpr)
+				{
+					ImGui::EndDisabled();
+				}
+			}
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			{
+				ImGui::SetTooltip("Set this custom shape as the engine's current SDF song and play it.");
+			}
+		}
+
+		ImGui::Spacing();
+		ImGui::Separator();
+		ImGui::TextDisabled("INFO");
+
+		if (m_assetPreview.hasBounds())
+		{
+			const glm::vec2 sz = m_assetPreview.getBoundsSize();
+			ImGui::Text("Bounds: %.2f x %.2f", sz.x, sz.y);
+		}
+
+		if (isCluster)
+		{
+			ImGui::Text("Dots: %zu (%zu fixed)", m_assetPreview.getDotCount(), m_assetPreview.getFixedDotCount());
+			ImGui::Text("Shapes: %zu", m_assetPreview.getShapeCount());
+			ImGui::Text("Links: %zu springs, %zu constraints", m_assetPreview.getSpringCount(),
+						m_assetPreview.getConstraintCount());
+		}
+		else
+		{
+			ImGui::Text("Graph Nodes: %zu", m_assetPreview.getNodeCount());
+			const auto& params = m_assetPreview.getDefaultParams();
+			const auto& names = m_assetPreview.getParamNames();
+			bool anyNamedOrNonZero = false;
+			for (int i = 0; i < 8; ++i)
+			{
+				if (!names[i].empty() || std::abs(params[i]) > 1e-4f)
+				{
+					anyNamedOrNonZero = true;
+					break;
+				}
+			}
+			if (anyNamedOrNonZero && ImGui::CollapsingHeader("Default Parameters", ImGuiTreeNodeFlags_DefaultOpen))
+			{
+				for (int i = 0; i < 8; ++i)
+				{
+					if (names[i].empty() && std::abs(params[i]) <= 1e-4f)
+					{
+						continue;
+					}
+					const std::string label = names[i].empty() ? ("var" + std::to_string(i)) : names[i];
+					ImGui::TextDisabled("%s: %.2f", label.c_str(), params[i]);
+				}
+			}
+		}
 	}
 
 	void InspectorView::renderGroupInspector(EditorContext& ctx, SceneOperations& sceneOps)

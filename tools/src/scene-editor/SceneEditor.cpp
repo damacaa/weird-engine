@@ -207,6 +207,7 @@ namespace WeirdEngine
 		m_context.simulation2D = &m_simulation2D;
 		m_context.worldRenderContext = &m_2DWorldRenderContext;
 		m_context.uiRenderContext = &m_UIRenderContext;
+		m_inspector.releaseResources();
 		if (Tools::ToolsSession::getInstance().shouldPreserveSceneSessionOnExit())
 		{
 			saveSessionState();

@@ -136,11 +136,13 @@ namespace WeirdEngine::Tools::SceneEd
 		static constexpr float RIGHT_PANEL_WIDTH = 340.0f;
 		static constexpr float BOTTOM_BAR_HEIGHT = 38.0f;
 
-		// Asset Browser Filter
+		// Asset Browser Filter & Selected Project Asset
 		int assetFilterType = 0; // 0 = All, 1 = Clusters, 2 = Shapes
 		char assetSearchBuf[64] = "";
 		char sceneSearchBuf[64] = "";
 		char hierarchySearchBuf[64] = "";
+		std::filesystem::path selectedAssetPath;
+		AssetInfo::Type selectedAssetType = AssetInfo::Type::Other;
 
 		// Inspector text buffers
 		char entityNameBuf[64] = "";
@@ -203,6 +205,18 @@ namespace WeirdEngine::Tools::SceneEd
 			return selectedGroupId == gId;
 		}
 
+		bool hasSelectedAsset() const
+		{
+			return !selectedAssetPath.empty() &&
+				   (selectedAssetType == AssetInfo::Type::Cluster || selectedAssetType == AssetInfo::Type::CustomShape);
+		}
+
+		void clearSelectedAsset()
+		{
+			selectedAssetPath.clear();
+			selectedAssetType = AssetInfo::Type::Other;
+		}
+
 		bool hasSelection() const
 		{
 			return selectedEntity != INVALID_ENTITY || selectedClusterId != 0 || selectedGroupId != 0 ||
@@ -237,6 +251,7 @@ namespace WeirdEngine::Tools::SceneEd
 			selectedEntity = INVALID_ENTITY;
 			selectedClusterId = 0;
 			selectedGroupId = 0;
+			clearSelectedAsset();
 			hoveredGizmoHandle = ViewportGizmoHandle::None;
 			clearDragState();
 			hasShiftAnchor = false;

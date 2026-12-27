@@ -464,14 +464,14 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::saveClusterFromName()
 	{
-		saveClusterTo(m_tempSvc->resources().assetPath("Organisms/") + currentFileName());
+		saveClusterTo(m_tempSvc->resources().assetPath("organisms/") + currentFileName());
 	}
 
 	void ClusterEditor::loadClusterFromName()
 	{
 		// Only used by the Emscripten file fallback; keep it referenced everywhere
 		// to avoid dead-code surprises when building for the web.
-		const std::string path = m_tempSvc->resources().assetPath("Organisms/") + currentFileName();
+		const std::string path = m_tempSvc->resources().assetPath("organisms/") + currentFileName();
 		loadCluster(path);
 		m_currentFilePath = path;
 	}

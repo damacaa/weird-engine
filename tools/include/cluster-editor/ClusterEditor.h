@@ -474,8 +474,8 @@ namespace WeirdEngine::Tools
 
 		bool isShiftHeld() const;
 
-		void drawShapeOutlineOverlay(ImDrawList* drawList, const Transform& cam, Entity e, ImU32 color,
-									 float thickness) const;
+		void drawShapeOutlineOverlay(ImDrawList* drawList, const Transform& cam, Entity e, ImU32 color, float thickness,
+									 bool dashed = false) const;
 
 		void renderSelectionOverlay(ImDrawList* drawList);
 

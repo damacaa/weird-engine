@@ -618,7 +618,8 @@ namespace WeirdEngine::Tools::Shared
 	}
 
 	bool drawShape2DOutline(ImDrawList* dl, const Shape& s, const Transform& cam, float winH, float clipMinX,
-							float clipMaxX, float timeNow, ImU32 color, float thickness, bool drawLineEndpointDots)
+							float clipMaxX, float timeNow, ImU32 color, float thickness, bool drawLineEndpointDots,
+							bool dashed)
 	{
 		auto toImGui = [&](vec2 worldPos) -> ImVec2 { return worldToImGuiScreen(cam, winH, worldPos); };
 
@@ -632,7 +633,14 @@ namespace WeirdEngine::Tools::Shared
 				const ImVec2 centerPx = toImGui(c);
 				const ImVec2 edgePx = toImGui(c + vec2(r, 0.0f));
 				const float radPx = (std::max)(2.0f, std::abs(edgePx.x - centerPx.x));
-				dl->AddCircle(centerPx, radPx + 2.0f, color, 0, thickness);
+				if (dashed)
+				{
+					drawDottedCircle(dl, centerPx, radPx + 2.0f, color, thickness);
+				}
+				else
+				{
+					dl->AddCircle(centerPx, radPx + 2.0f, color, 0, thickness);
+				}
 				return true;
 			}
 			case DefaultShapes::Box:
@@ -643,7 +651,7 @@ namespace WeirdEngine::Tools::Shared
 				const float angle = s.parameters[DefaultShapes::Box::Angle];
 				const float outline = (std::max)(0.0f, s.parameters[DefaultShapes::Box::OutlineThickness]);
 				drawRotatedRoundedBoxOutline(dl, toImGui, c, halfSize + vec2(outline), angle, cornerR + outline, color,
-											 thickness);
+											 thickness, dashed);
 				return true;
 			}
 			case DefaultShapes::Triangle:
@@ -658,7 +666,7 @@ namespace WeirdEngine::Tools::Shared
 				const float bot = -h / 3.0f - hSign * expand * 0.85f;
 				const float top = (2.0f * h) / 3.0f + hSign * expand * 1.15f;
 				const std::array<vec2, 3> verts = {vec2(-hw, bot), vec2(hw, bot), vec2(0.0f, top)};
-				drawRotatedPolygonOutline(dl, toImGui, c, verts, angle, color, thickness);
+				drawRotatedPolygonOutline(dl, toImGui, c, verts, angle, color, thickness, dashed);
 				return true;
 			}
 			case DefaultShapes::Ramp:
@@ -674,7 +682,7 @@ namespace WeirdEngine::Tools::Shared
 					vec2(wi, sk + he),
 					vec2(-wi, -sk + he),
 				};
-				drawRotatedPolygonOutline(dl, toImGui, c, verts, angle, color, thickness);
+				drawRotatedPolygonOutline(dl, toImGui, c, verts, angle, color, thickness, dashed);
 				return true;
 			}
 			case DefaultShapes::Line:
@@ -683,7 +691,15 @@ namespace WeirdEngine::Tools::Shared
 					toImGui(vec2(s.parameters[DefaultShapes::Line::StartX], s.parameters[DefaultShapes::Line::StartY]));
 				const ImVec2 p1 =
 					toImGui(vec2(s.parameters[DefaultShapes::Line::EndX], s.parameters[DefaultShapes::Line::EndY]));
-				dl->AddLine(p0, p1, color, thickness + 0.5f);
+				if (dashed)
+				{
+					const ImVec2 linePts[2] = {p0, p1};
+					drawDottedPolyline(dl, linePts, 2, false, color, thickness + 0.5f);
+				}
+				else
+				{
+					dl->AddLine(p0, p1, color, thickness + 0.5f);
+				}
 				if (drawLineEndpointDots)
 				{
 					dl->AddCircleFilled(p0, 3.5f, color);
@@ -695,7 +711,15 @@ namespace WeirdEngine::Tools::Shared
 			{
 				const float yOffset = s.parameters[DefaultShapes::SineWave::Offset];
 				const ImVec2 pCenter = toImGui(vec2(cam.position.x, yOffset));
-				dl->AddLine(ImVec2(clipMinX, pCenter.y), ImVec2(clipMaxX, pCenter.y), color, thickness);
+				if (dashed)
+				{
+					const ImVec2 linePts[2] = {ImVec2(clipMinX, pCenter.y), ImVec2(clipMaxX, pCenter.y)};
+					drawDottedPolyline(dl, linePts, 2, false, color, thickness);
+				}
+				else
+				{
+					dl->AddLine(ImVec2(clipMinX, pCenter.y), ImVec2(clipMaxX, pCenter.y), color, thickness);
+				}
 				return true;
 			}
 			case DefaultShapes::Star:
@@ -714,7 +738,14 @@ namespace WeirdEngine::Tools::Shared
 					const float rad = (std::max)(0.05f, r - disp * std::sin(points * theta - speed * timeNow));
 					pts[i] = toImGui(c + vec2(std::cos(theta) * rad, std::sin(theta) * rad));
 				}
-				dl->AddPolyline(pts.data(), kStarSteps, color, ImDrawFlags_Closed, thickness);
+				if (dashed)
+				{
+					drawDottedPolyline(dl, pts.data(), kStarSteps, true, color, thickness);
+				}
+				else
+				{
+					dl->AddPolyline(pts.data(), kStarSteps, color, ImDrawFlags_Closed, thickness);
+				}
 				return true;
 			}
 			default:

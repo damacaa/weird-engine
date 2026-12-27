@@ -128,7 +128,7 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			ImGui::SetTooltip(
 				ctx.isSimulating
-					? "Pause simulation to convert this group into a cluster asset."
+					? "Stop simulation to convert this group into a cluster asset."
 					: (canConvert ? "Save this group as a reusable .weirdcluster asset and replace it in the scene."
 								  : "Group must contain at least one entity or cluster."));
 		}

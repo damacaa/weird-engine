@@ -203,13 +203,13 @@ namespace WeirdEngine::Tools::SceneEd
 
 			if (ImGui::BeginMenu("Simulation"))
 			{
-				if (ImGui::MenuItem(ctx.isSimulating ? "Stop Simulation" : "Play Simulation", "Space"))
+				if (ImGui::MenuItem(ctx.isSimulating ? "Stop Simulation" : "Start Simulation", "Space"))
 				{
 					sceneOps.toggleSimulation();
 				}
 				ImGui::Separator();
-				ImGui::DragFloat("Play Gravity", &ctx.playGravity, 0.1f, -50.0f, 50.0f, "%.1f");
-				ImGui::DragFloat("Play Damping", &ctx.playDamping, 0.001f, 0.0f, 1.0f, "%.3f");
+				ImGui::DragFloat("Gravity", &ctx.playGravity, 0.1f, -50.0f, 50.0f, "%.1f");
+				ImGui::DragFloat("Damping", &ctx.playDamping, 0.001f, 0.0f, 1.0f, "%.3f");
 				if (ImGui::MenuItem("Take Snapshot"))
 				{
 					ctx.services->serialization().saveSnapshot("dev.weirdsnap");

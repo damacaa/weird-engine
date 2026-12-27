@@ -699,7 +699,6 @@ namespace WeirdEngine::Tools::SceneEd
 						ctx.shiftAnchorItem = {HierarchyItemType::Entity, static_cast<uint32_t>(hit.entity)};
 					}
 					ctx.hasShiftAnchor = true;
-					beginSelectionDrag(ViewportGizmoHandle::MoveFree);
 				}
 			}
 		}
@@ -867,6 +866,55 @@ namespace WeirdEngine::Tools::SceneEd
 		const ImU32 entityOutlineCol = IM_COL32(95, 200, 255, 225);
 		const ImU32 clusterOutlineCol = IM_COL32(255, 190, 70, 235);
 		const float timeNow = ctx.services->time().time();
+
+		if (!ctx.isSimulating)
+		{
+			if (auto shapeArray = ctx.registry->getComponentArray<Shape>())
+			{
+				for (size_t i = 0; i < shapeArray->getSize(); ++i)
+				{
+					Entity e = shapeArray->getEntityAtIdx(i);
+					if (ctx.registry->isEntityDestroyed(e) || drawEntities.count(e) > 0)
+					{
+						continue;
+					}
+					const auto& s = shapeArray->getDataAtIdx(i);
+					ImU32 csgCol = 0;
+					if (s.combination == CombinationType::Subtraction ||
+						s.combination == CombinationType::SmoothSubtraction)
+					{
+						csgCol = IM_COL32(245, 95, 95, 175);
+					}
+					else if (s.combination == CombinationType::Intersection)
+					{
+						csgCol = IM_COL32(195, 120, 255, 185);
+					}
+					if (csgCol != 0)
+					{
+						if (!Shared::drawShape2DOutline(dl, s, cam, winH, clipMinX, clipMaxX, timeNow, csgCol, 1.5f,
+														false, true))
+						{
+							vec2 bMin(0.0f);
+							vec2 bMax(0.0f);
+							if (sceneOps.getEntityWorldBounds(e, bMin, bMax))
+							{
+								const ImVec2 pA = toImGui(bMin);
+								const ImVec2 pB = toImGui(bMax);
+								const ImVec2 rMin((std::min)(pA.x, pB.x) - 2.0f, (std::min)(pA.y, pB.y) - 2.0f);
+								const ImVec2 rMax((std::max)(pA.x, pB.x) + 2.0f, (std::max)(pA.y, pB.y) + 2.0f);
+								const ImVec2 rectPts[4] = {
+									ImVec2(rMin.x, rMin.y),
+									ImVec2(rMax.x, rMin.y),
+									ImVec2(rMax.x, rMax.y),
+									ImVec2(rMin.x, rMax.y),
+								};
+								Shared::drawDottedPolyline(dl, rectPts, 4, true, csgCol, 1.5f);
+							}
+						}
+					}
+				}
+			}
+		}
 
 		for (Entity e : drawEntities)
 		{
@@ -1052,12 +1100,12 @@ namespace WeirdEngine::Tools::SceneEd
 								  "individual rigidbody.\nShortcut: Press 'C' or hold 'Alt' while clicking.");
 			}
 
-			// Simulation Play/Pause button
-			ImGui::SameLine((std::max)(210.0f, bottomW - 140.0f));
+			// Physics simulation preview toggle
+			ImGui::SameLine((std::max)(210.0f, bottomW - 165.0f));
 			if (ctx.isSimulating)
 			{
 				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.3f, 0.2f, 1.0f));
-				if (ImGui::Button("Pause (Space)", ImVec2(120.0f, 26.0f)))
+				if (ImGui::Button("Stop Sim (Space)", ImVec2(145.0f, 26.0f)))
 				{
 					sceneOps.toggleSimulation();
 				}
@@ -1065,12 +1113,26 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 			else
 			{
-				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.3f, 1.0f));
-				if (ImGui::Button("Play (Space)", ImVec2(120.0f, 26.0f)))
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.48f, 0.72f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.58f, 0.84f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.40f, 0.62f, 1.0f));
+				if (ImGui::Button("Simulate (Space)", ImVec2(145.0f, 26.0f)))
 				{
 					sceneOps.toggleSimulation();
 				}
-				ImGui::PopStyleColor();
+				ImGui::PopStyleColor(3);
+			}
+			if (ImGui::IsItemHovered())
+			{
+				if (ctx.isSimulating)
+				{
+					ImGui::SetTooltip("Stop physics preview and rewind to pre-simulation state (Space).");
+				}
+				else
+				{
+					ImGui::SetTooltip("Preview physics in the editor (enables gravity & damping, rewinds on stop).\n"
+									  "Does not run game code — use Run in the top bar for that.");
+				}
 			}
 		}
 		ImGui::End();

@@ -365,9 +365,11 @@ namespace WeirdEngine
 		m_inspector.renderInspector(m_context, m_sceneOps, m_toolsMgr);
 		m_viewport.renderBottomToolbar(m_context, m_sceneOps);
 		m_viewport.renderViewportDropTarget(m_context, m_sceneOps);
+		m_background.renderShaderEditorWindow(m_context);
 		m_viewport.renderProjectModal(m_context, m_sceneOps);
 		renderConvertGroupModal();
 		renderMissingAssetsModal();
+		m_contentBrowser.renderModals(m_context, m_sceneOps, m_toolsMgr);
 		m_viewport.renderViewportContextMenu(m_context, m_sceneOps);
 		m_viewport.handleCustomUIShortcuts(m_context, m_sceneOps);
 		m_viewport.renderViewportOverlays(m_context, m_sceneOps);
@@ -745,9 +747,20 @@ namespace WeirdEngine
 
 			if (ImGui::BeginChild("##LeftHierarchyHalf", ImVec2(0.0f, topH), false))
 			{
-				ImGui::TextColored(ImVec4(0.3f, 0.8f, 1.0f, 1.0f), "Hierarchy");
-				ImGui::Separator();
-				m_hierarchy.renderHierarchyTab(m_context, m_sceneOps, m_toolsMgr);
+				if (ImGui::BeginTabBar("##LeftTopTabs"))
+				{
+					if (ImGui::BeginTabItem("Hierarchy"))
+					{
+						m_hierarchy.renderHierarchyTab(m_context, m_sceneOps, m_toolsMgr);
+						ImGui::EndTabItem();
+					}
+					if (ImGui::BeginTabItem("Scenes"))
+					{
+						m_contentBrowser.renderScenesTab(m_context, m_sceneOps);
+						ImGui::EndTabItem();
+					}
+					ImGui::EndTabBar();
+				}
 			}
 			ImGui::EndChild();
 
@@ -771,6 +784,11 @@ namespace WeirdEngine
 					if (ImGui::BeginTabItem("Materials", nullptr, matTabFlags))
 					{
 						m_materials.renderMaterialsTab(m_context);
+						ImGui::EndTabItem();
+					}
+					if (ImGui::BeginTabItem("Background"))
+					{
+						m_background.renderBackgroundTab(m_context);
 						ImGui::EndTabItem();
 					}
 					ImGui::EndTabBar();

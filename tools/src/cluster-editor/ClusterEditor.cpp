@@ -943,6 +943,7 @@ namespace WeirdEngine::Tools
 		state.sceneJson = SceneSerializer::serializeToJson(*const_cast<ClusterEditor*>(this), m_currentFilePath);
 		state.sceneJson.erase("camera");
 		state.sceneJson.erase("materials2D");
+		state.sceneJson.erase("background");
 
 		for (size_t i = 0; i < m_balls.size(); ++i)
 		{

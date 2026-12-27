@@ -3,6 +3,7 @@
 #include "scene-editor/core/EditorContext.h"
 #include "scene-editor/services/ExternalToolsManager.h"
 #include "scene-editor/services/SceneOperations.h"
+#include "scene-editor/ui/BackgroundEditorView.h"
 #include "scene-editor/ui/ContentBrowserView.h"
 #include "scene-editor/ui/HierarchyView.h"
 #include "scene-editor/ui/InspectorView.h"
@@ -39,6 +40,7 @@ namespace WeirdEngine
 		Tools::SceneEd::ContentBrowserView m_contentBrowser;
 		Tools::SceneEd::HierarchyView m_hierarchy;
 		Tools::SceneEd::MaterialEditorView m_materials;
+		Tools::SceneEd::BackgroundEditorView m_background;
 		Tools::SceneEd::InspectorView m_inspector;
 		bool m_wasWindowFocused = true;
 	};

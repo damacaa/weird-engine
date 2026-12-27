@@ -43,7 +43,7 @@ namespace WeirdEngine::Tools
 	}
 
 	void ClusterEditor::drawShapeOutlineOverlay(ImDrawList* drawList, const Transform& cam, Entity e, ImU32 color,
-												float thickness) const
+												float thickness, bool dashed) const
 	{
 		if (m_tempRegistry == nullptr || m_tempSvc == nullptr || !m_tempRegistry->isEntityAlive(e) ||
 			!m_tempRegistry->hasComponent<Shape>(e))
@@ -55,7 +55,7 @@ namespace WeirdEngine::Tools
 		const float winH = static_cast<float>((std::max)(1, Display::height));
 		const float timeNow = m_tempSvc->time().time();
 		if (Shared::drawShape2DOutline(drawList, s, cam, winH, viewportLeft(), viewportRight(), timeNow, color,
-									   thickness, true))
+									   thickness, true, dashed))
 		{
 			return;
 		}
@@ -74,9 +74,20 @@ namespace WeirdEngine::Tools
 			}
 		}
 		const ImVec2 cp = toPx(pos);
-		drawList->AddCircle(cp, 10.0f, color, 0, thickness);
-		drawList->AddLine(ImVec2(cp.x - 14.0f, cp.y), ImVec2(cp.x + 14.0f, cp.y), color, thickness);
-		drawList->AddLine(ImVec2(cp.x, cp.y - 14.0f), ImVec2(cp.x, cp.y + 14.0f), color, thickness);
+		if (dashed)
+		{
+			Shared::drawDottedCircle(drawList, cp, 10.0f, color, thickness);
+			const ImVec2 hLine[2] = {ImVec2(cp.x - 14.0f, cp.y), ImVec2(cp.x + 14.0f, cp.y)};
+			const ImVec2 vLine[2] = {ImVec2(cp.x, cp.y - 14.0f), ImVec2(cp.x, cp.y + 14.0f)};
+			Shared::drawDottedPolyline(drawList, hLine, 2, false, color, thickness);
+			Shared::drawDottedPolyline(drawList, vLine, 2, false, color, thickness);
+		}
+		else
+		{
+			drawList->AddCircle(cp, 10.0f, color, 0, thickness);
+			drawList->AddLine(ImVec2(cp.x - 14.0f, cp.y), ImVec2(cp.x + 14.0f, cp.y), color, thickness);
+			drawList->AddLine(ImVec2(cp.x, cp.y - 14.0f), ImVec2(cp.x, cp.y + 14.0f), color, thickness);
+		}
 	}
 
 	void ClusterEditor::renderSelectionOverlay(ImDrawList* drawList)
@@ -99,6 +110,34 @@ namespace WeirdEngine::Tools
 			const ImVec2 c = worldToImGuiScreen(cam, vec2(t.position.x, t.position.y));
 			drawList->AddCircle(c, ballPx + 4.5f, IM_COL32(12, 16, 22, 200), 0, 4.0f);
 			drawList->AddCircle(c, ballPx + 4.5f, IM_COL32(95, 205, 255, 245), 0, 2.2f);
+		}
+
+		// Always-visible subtle outlines for CSG Subtraction / Intersection shapes when not simulating
+		if (!m_isSimulating)
+		{
+			for (Entity e : m_shapes)
+			{
+				if (!isValidEntityId(e) || e == m_selectedShape || e == m_uiHoveredShape ||
+					!m_tempRegistry->isEntityAlive(e) || !m_tempRegistry->hasComponent<Shape>(e))
+				{
+					continue;
+				}
+				const auto& s = m_tempRegistry->getComponent<Shape>(e);
+				ImU32 csgCol = 0;
+				if (s.combination == CombinationType::Subtraction ||
+					s.combination == CombinationType::SmoothSubtraction)
+				{
+					csgCol = IM_COL32(245, 95, 95, 175);
+				}
+				else if (s.combination == CombinationType::Intersection)
+				{
+					csgCol = IM_COL32(195, 120, 255, 185);
+				}
+				if (csgCol != 0)
+				{
+					drawShapeOutlineOverlay(drawList, cam, e, csgCol, 1.5f, true);
+				}
+			}
 		}
 
 		// Hovered shape outline (UI list hover or viewport hover in Select mode)
@@ -737,7 +776,7 @@ namespace WeirdEngine::Tools
 		{
 			return;
 		}
-		const char* text = "SIMULATING (Preview)  |  Space: Pause & Rewind";
+		const char* text = "SIMULATING (Preview)  |  Space: Stop & Rewind";
 		drawTextPill(drawList, ImVec2(viewportLeft() + 12.0f, viewportTop() + 10.0f), IM_COL32(45, 26, 14, 225),
 					 IM_COL32(235, 130, 50, 235), IM_COL32(255, 230, 200, 255), text);
 	}

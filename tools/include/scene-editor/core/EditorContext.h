@@ -137,8 +137,9 @@ namespace WeirdEngine::Tools::SceneEd
 		static constexpr float BOTTOM_BAR_HEIGHT = 38.0f;
 
 		// Asset Browser Filter
-		int assetFilterType = 0; // 0 = All, 1 = Scenes, 2 = Clusters, 3 = Shapes
+		int assetFilterType = 0; // 0 = All, 1 = Clusters, 2 = Shapes
 		char assetSearchBuf[64] = "";
+		char sceneSearchBuf[64] = "";
 		char hierarchySearchBuf[64] = "";
 
 		// Inspector text buffers

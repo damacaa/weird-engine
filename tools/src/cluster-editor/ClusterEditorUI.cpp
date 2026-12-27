@@ -169,16 +169,16 @@ namespace WeirdEngine::Tools
 
 			if (ImGui::BeginMenu("Simulation"))
 			{
-				if (ImGui::MenuItem(m_isSimulating ? "Stop Simulation" : "Play Simulation", "Space"))
+				if (ImGui::MenuItem(m_isSimulating ? "Stop Simulation" : "Start Simulation", "Space"))
 				{
 					toggleSimulation();
 				}
 				ImGui::Separator();
-				if (ImGui::DragFloat("Play Gravity", &m_playGravity, 0.1f, -50.0f, 50.0f, "%.1f") && m_isSimulating)
+				if (ImGui::DragFloat("Gravity", &m_playGravity, 0.1f, -50.0f, 50.0f, "%.1f") && m_isSimulating)
 				{
 					m_tempSvc->physics().setGravity(m_gravityEnabled ? m_playGravity : 0.0f);
 				}
-				if (ImGui::DragFloat("Play Damping", &m_playDamping, 0.001f, 0.0f, 1.0f, "%.3f") && m_isSimulating)
+				if (ImGui::DragFloat("Damping", &m_playDamping, 0.001f, 0.0f, 1.0f, "%.3f") && m_isSimulating)
 				{
 					m_tempSvc->physics().setDamping(m_playDamping);
 				}
@@ -426,7 +426,7 @@ namespace WeirdEngine::Tools
 							  m_selectedMaterial);
 			}
 
-			const float rightGroupW = 210.0f;
+			const float rightGroupW = 235.0f;
 			const float maxHintW = (std::max)(80.0f, viewW - rightGroupW - 24.0f);
 			ImGui::AlignTextToFramePadding();
 			if (m_bindingPick.active || isValidEntityId(m_constraintStartBall))
@@ -449,7 +449,7 @@ namespace WeirdEngine::Tools
 			if (m_isSimulating)
 			{
 				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.3f, 0.2f, 1.0f));
-				if (ImGui::Button("Pause (Space)", ImVec2(120.0f, 26.0f)))
+				if (ImGui::Button("Stop Sim (Space)", ImVec2(145.0f, 26.0f)))
 				{
 					toggleSimulation();
 				}
@@ -457,12 +457,25 @@ namespace WeirdEngine::Tools
 			}
 			else
 			{
-				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.3f, 1.0f));
-				if (ImGui::Button("Play (Space)", ImVec2(120.0f, 26.0f)))
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.48f, 0.72f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.58f, 0.84f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.40f, 0.62f, 1.0f));
+				if (ImGui::Button("Simulate (Space)", ImVec2(145.0f, 26.0f)))
 				{
 					toggleSimulation();
 				}
-				ImGui::PopStyleColor();
+				ImGui::PopStyleColor(3);
+			}
+			if (ImGui::IsItemHovered())
+			{
+				if (m_isSimulating)
+				{
+					ImGui::SetTooltip("Stop physics preview and rewind to pre-simulation state (Space).");
+				}
+				else
+				{
+					ImGui::SetTooltip("Preview physics in the editor (enables gravity & damping, rewinds on stop).");
+				}
 			}
 		}
 		ImGui::End();
@@ -1012,7 +1025,7 @@ namespace WeirdEngine::Tools
 			ImGui::Separator();
 			ImGui::BulletText("Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y): undo / redo");
 			ImGui::BulletText("Ctrl+N / Ctrl+O / Ctrl+S: new / open / save .weirdcluster");
-			ImGui::BulletText("Space: play / pause physics simulation  |  Q: back to previous editor");
+			ImGui::BulletText("Space: start / stop physics simulation  |  Q: back to previous editor");
 		}
 		ImGui::End();
 	}

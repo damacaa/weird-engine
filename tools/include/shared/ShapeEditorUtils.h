@@ -111,9 +111,79 @@ namespace WeirdEngine::Tools::Shared
 		return vec2(center.x + c * local.x + s * local.y, center.y - s * local.x + c * local.y);
 	}
 
+	inline void drawDottedPolyline(ImDrawList* dl, const ImVec2* pts, int count, bool closed, ImU32 col,
+								   float thickness, float dashLen = 3.0f, float gapLen = 5.0f)
+	{
+		if (dl == nullptr || pts == nullptr || count < 2)
+		{
+			return;
+		}
+		const float period = dashLen + gapLen;
+		if (period <= 1e-3f)
+		{
+			return;
+		}
+
+		const int segCount = closed ? count : (count - 1);
+		float phase = 0.0f;
+		for (int i = 0; i < segCount; ++i)
+		{
+			const ImVec2 a = pts[i];
+			const ImVec2 b = pts[(i + 1) % count];
+			const float dx = b.x - a.x;
+			const float dy = b.y - a.y;
+			const float segLen = std::hypot(dx, dy);
+			if (segLen <= 1e-4f)
+			{
+				continue;
+			}
+
+			const float ux = dx / segLen;
+			const float uy = dy / segLen;
+			float d = 0.0f;
+			while (d < segLen)
+			{
+				if (phase < dashLen)
+				{
+					const float take = (std::min)(dashLen - phase, segLen - d);
+					const ImVec2 p0(a.x + ux * d, a.y + uy * d);
+					const ImVec2 p1(a.x + ux * (d + take), a.y + uy * (d + take));
+					dl->AddLine(p0, p1, col, thickness);
+					d += take;
+					phase += take;
+				}
+				else
+				{
+					const float skip = (std::min)(period - phase, segLen - d);
+					d += skip;
+					phase += skip;
+				}
+				if (phase >= period - 1e-4f)
+				{
+					phase = 0.0f;
+				}
+			}
+		}
+	}
+
+	inline void drawDottedCircle(ImDrawList* dl, ImVec2 center, float radius, ImU32 col, float thickness,
+								 float dashLen = 3.0f, float gapLen = 5.0f)
+	{
+		constexpr float kTwoPi = 6.28318530718f;
+		const int steps = std::clamp(static_cast<int>((kTwoPi * radius) / 4.0f), 24, 160);
+		std::array<ImVec2, 160> pts{};
+		for (int i = 0; i < steps; ++i)
+		{
+			const float theta = kTwoPi * (static_cast<float>(i) / static_cast<float>(steps));
+			pts[i] = ImVec2(center.x + std::cos(theta) * radius, center.y + std::sin(theta) * radius);
+		}
+		drawDottedPolyline(dl, pts.data(), steps, true, col, thickness, dashLen, gapLen);
+	}
+
 	template <typename ToImGuiFn>
 	inline void drawRotatedRoundedBoxOutline(ImDrawList* dl, ToImGuiFn&& toImGui, vec2 center, vec2 halfSize,
-											 float angle, float radius, ImU32 col, float thickness = 1.5f)
+											 float angle, float radius, ImU32 col, float thickness = 1.5f,
+											 bool dashed = false)
 	{
 		const float hx = std::abs(halfSize.x);
 		const float hy = std::abs(halfSize.y);
@@ -127,7 +197,14 @@ namespace WeirdEngine::Tools::Shared
 			{
 				pts[i] = toImGui(rotateShapeLocalToWorld(center, local[i], angle));
 			}
-			dl->AddPolyline(pts.data(), 4, col, ImDrawFlags_Closed, thickness);
+			if (dashed)
+			{
+				drawDottedPolyline(dl, pts.data(), 4, true, col, thickness);
+			}
+			else
+			{
+				dl->AddPolyline(pts.data(), 4, col, ImDrawFlags_Closed, thickness);
+			}
 			return;
 		}
 
@@ -151,25 +228,39 @@ namespace WeirdEngine::Tools::Shared
 				pts[idx++] = toImGui(rotateShapeLocalToWorld(center, local, angle));
 			}
 		}
-		dl->AddPolyline(pts.data(), idx, col, ImDrawFlags_Closed, thickness);
+		if (dashed)
+		{
+			drawDottedPolyline(dl, pts.data(), idx, true, col, thickness);
+		}
+		else
+		{
+			dl->AddPolyline(pts.data(), idx, col, ImDrawFlags_Closed, thickness);
+		}
 	}
 
 	template <size_t N, typename ToImGuiFn>
 	inline void drawRotatedPolygonOutline(ImDrawList* dl, ToImGuiFn&& toImGui, vec2 center,
 										  const std::array<vec2, N>& localVerts, float angle, ImU32 col,
-										  float thickness = 1.5f)
+										  float thickness = 1.5f, bool dashed = false)
 	{
 		std::array<ImVec2, N> pts{};
 		for (size_t i = 0; i < N; ++i)
 		{
 			pts[i] = toImGui(rotateShapeLocalToWorld(center, localVerts[i], angle));
 		}
-		dl->AddPolyline(pts.data(), static_cast<int>(N), col, ImDrawFlags_Closed, thickness);
+		if (dashed)
+		{
+			drawDottedPolyline(dl, pts.data(), static_cast<int>(N), true, col, thickness);
+		}
+		else
+		{
+			dl->AddPolyline(pts.data(), static_cast<int>(N), col, ImDrawFlags_Closed, thickness);
+		}
 	}
 
 	bool drawShape2DOutline(ImDrawList* dl, const Shape& s, const Transform& cam, float winH, float clipMinX,
 							float clipMaxX, float timeNow, ImU32 color, float thickness = 1.5f,
-							bool drawLineEndpointDots = true);
+							bool drawLineEndpointDots = true, bool dashed = false);
 
 	struct Shape2DPickResult
 	{
@@ -230,7 +321,7 @@ namespace WeirdEngine::Tools::Shared
 				}
 
 				const float dist = shapes.evaluateShape2D(s, worldPos, timeNow, 0.0f);
-				if (s.distanceFieldId == DefaultShapes::SineWave)
+				if (s.distanceFieldId == DefaultShapes::SineWave || s.combination == CombinationType::Intersection)
 				{
 					if (dist <= 0.0f &&
 						(result.unboundedEntity == INVALID_ENTITY ||

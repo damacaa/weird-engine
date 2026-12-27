@@ -80,6 +80,7 @@ namespace WeirdEngine::Tools
 		std::string m_cachedCppCode;
 
 		bool m_dirty = true;
+		bool m_needsAutoFitZoom = true;
 		bool m_hasUnsavedChanges = false;
 		bool m_syncPositionsToImNodes = true;
 		UnsavedChangesPrompt m_unsavedPrompt;

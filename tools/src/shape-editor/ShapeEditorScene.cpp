@@ -4,10 +4,10 @@ namespace WeirdEngine::Tools
 {
 	void ShapeEditorScene::onStart(Registry& registry, ServiceProvider& services)
 	{
-		services.render().setWorldSmoothFactor(4.0f);
 		m_previewController.initMaterials(services);
 
 		bool needsAutoLayout = true;
+		m_needsAutoFitZoom = true;
 #ifndef WEIRD_TOOLS_SHAPE_EDITOR_ONLY
 		auto& session = ToolsSession::getInstance();
 		ToolLaunchRequest launch = session.consumeShapeLaunchRequest();
@@ -44,6 +44,7 @@ namespace WeirdEngine::Tools
 				m_audioManager.setPlaying(services, state.audioPlaying);
 				m_audioManager.setVolume(services, state.audioVolume);
 				needsAutoLayout = false;
+				m_needsAutoFitZoom = false;
 				m_hasUnsavedChanges = state.isDirty;
 			}
 			else
@@ -133,6 +134,7 @@ namespace WeirdEngine::Tools
 		m_fileManager.pollFileActions(m_graph, m_dirty, m_syncPositionsToImNodes, &didLoad, &didSave, &saveCancelled);
 		if (didLoad)
 		{
+			m_needsAutoFitZoom = true;
 			resetUndoBaseline(false);
 		}
 		if (didSave)
@@ -180,6 +182,12 @@ namespace WeirdEngine::Tools
 		if (!m_evaluatedExpr.node)
 		{
 			m_evaluatedExpr = Expr(1.0f);
+		}
+
+		if (m_needsAutoFitZoom)
+		{
+			m_previewController.fitZoomToShape(m_evaluatedExpr, m_graph.getParameters());
+			m_needsAutoFitZoom = false;
 		}
 
 		m_previewController.syncPreviewShape(services.registry(), services, m_evaluatedExpr, m_graph.getParameters());
@@ -308,7 +316,11 @@ namespace WeirdEngine::Tools
 	{
 		const auto confirmAction = [this](std::function<void()> action) { confirmIfDirty(std::move(action)); };
 		const auto onSaved = [this]() { markSaved(); };
-		const auto onResetGraph = [this]() { resetUndoBaseline(false); };
+		const auto onResetGraph = [this]()
+		{
+			m_needsAutoFitZoom = true;
+			resetUndoBaseline(false);
+		};
 		const bool modalBlocking =
 			m_unsavedPrompt.isOpenOrPending() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 

@@ -93,6 +93,11 @@ namespace WeirdEngine::Tools::SceneEd
 			mat.customPatternCode.clear();
 		}
 
+		// 6b. Reset background
+		auto& bg = m_ctx.services->render().getBackground();
+		bg = BackgroundParams{};
+		bg.parallax = 1.0f;
+
 		// 7. Update render contexts
 		m_ctx.worldRenderContext->shapesNeedUpdate = true;
 		m_ctx.uiRenderContext->shapesNeedUpdate = true;

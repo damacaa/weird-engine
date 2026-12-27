@@ -669,6 +669,340 @@ namespace
 					"Snapshot restore must revert mutated ShapeParamBindings offset.");
 		}
 	}
+
+	void testSceneLoadAutoRefreshesClusters(bool threaded)
+	{
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = threaded;
+		manager.setPhysicsSettings(settings);
+
+		const std::string suffix = threaded ? "threaded" : "single";
+		const std::string namePrefix = "test-cluster-autorefresh-" + suffix;
+
+		struct TempAssetFile
+		{
+			std::filesystem::path path;
+			explicit TempAssetFile(const std::string& ext)
+			{
+				static size_t seq = 0;
+				const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+				path = std::filesystem::temp_directory_path() /
+					   ("weird-cluster-autorefresh-" + std::to_string(tick) + "-" + std::to_string(seq++) + ext);
+			}
+			~TempAssetFile()
+			{
+				std::error_code ec;
+				std::filesystem::remove(path, ec);
+			}
+		};
+
+		TempAssetFile clusterFile(".weirdcluster");
+		TempAssetFile sceneFile(".weirdscene");
+		const std::string portableClusterName = clusterFile.path.filename().generic_string();
+
+		// v1 cluster asset: dotA (-1, 0), dotB (1, 0), Spring connecting them, bound Line boneLine (material 3)
+		{
+			nlohmann::json cj1 = {
+				{"version", 2},
+				{"clusters", nlohmann::json::array()},
+				{"entities",
+				 {{{"id", 10},
+				   {"dot", {{"isStatic", false}, {"materialId", 1}}},
+				   {"rigidBody2D",
+					{{"bodyType", 0},
+					 {"enableCollision", true},
+					 {"enableShapeCollision", true},
+					 {"mass", 1.0f},
+					 {"physicsPosition", {-1.0f, 0.0f}},
+					 {"simulationId", 0},
+					 {"velocity", {0.0f, 0.0f}}}},
+				   {"transform",
+					{{"position", {-1.0f, 0.0f, 0.0f}},
+					 {"rotation", {0.0f, 0.0f, 0.0f}},
+					 {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				  {{"id", 20},
+				   {"dot", {{"isStatic", false}, {"materialId", 2}}},
+				   {"rigidBody2D",
+					{{"bodyType", 0},
+					 {"enableCollision", true},
+					 {"enableShapeCollision", true},
+					 {"mass", 1.0f},
+					 {"physicsPosition", {1.0f, 0.0f}},
+					 {"simulationId", 1},
+					 {"velocity", {0.0f, 0.0f}}}},
+				   {"transform",
+					{{"position", {1.0f, 0.0f, 0.0f}},
+					 {"rotation", {0.0f, 0.0f, 0.0f}},
+					 {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				  {{"id", 40},
+				   {"shape",
+					{{"combination", 0},
+					 {"hasCollisions", false},
+					 {"layer", 0},
+					 {"material", 3},
+					 {"order", 0},
+					 {"parameters", {-1.0f, 0.0f, 1.0f, 0.0f, 0.1f, 0.0f, 0.0f, 0.0f}},
+					 {"smoothFactor", 0.0f},
+					 {"type", "Line"}}},
+				   {"shapeParamBindings",
+					{{{"param", 0}, {"source", "PosX"}, {"entityA", 10}, {"offset", 0.0f}, {"scale", 1.0f}},
+					 {{"param", 1}, {"source", "PosY"}, {"entityA", 10}, {"offset", 0.0f}, {"scale", 1.0f}},
+					 {{"param", 2}, {"source", "PosX"}, {"entityA", 20}, {"offset", 0.0f}, {"scale", 1.0f}},
+					 {{"param", 3}, {"source", "PosY"}, {"entityA", 20}, {"offset", 0.0f}, {"scale", 1.0f}}}}}}},
+				{"names",
+				 {{{"name", "dotA"}, {"entityId", 10}},
+				  {{"name", "dotB"}, {"entityId", 20}},
+				  {{"name", "boneLine"}, {"entityId", 40}}}},
+				{"entityTags", nlohmann::json::array()},
+				{"physics",
+				 {{"distanceConstraints", nlohmann::json::array()},
+				  {"springs", {{{"entity", 30}, {"entityA", 10}, {"entityB", 20}, {"distance", 2.0f}, {"k", 0.5f}}}}}},
+				{"materials2D", nlohmann::json::array()}};
+			std::ofstream out(clusterFile.path);
+			out << cj1.dump(2);
+		}
+
+		WeirdRenderer::Display::width = 800;
+		WeirdRenderer::Display::height = 800;
+		manager.setAssetsPath(ASSETS_PATH);
+		manager.registerScene<InspectableScene<Scene>>(namePrefix + "-a");
+		manager.loadScene(namePrefix + "-a");
+
+		Entity savedDotAId = INVALID_ENTITY;
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& registry = *scene.registry;
+			auto& services = *scene.services;
+
+			ClusterInstance& cluster = services.clusters().instantiate(clusterFile.path.string(), vec2(10.0f, 5.0f));
+			const Entity dotA = cluster.getEntity("dotA");
+			require(dotA != INVALID_ENTITY, "v1 cluster must resolve local name 'dotA'.");
+			savedDotAId = dotA;
+
+			// Apply scene overrides on dotA
+			auto& rbA = registry.getComponent<RigidBody2D>(dotA);
+			rbA.type = BodyType::Fixed;
+			rbA.isFixed = true;
+			registry.getComponent<Dot>(dotA).materialId = 9;
+			services.clusters().markEntityOverride(dotA,
+												   ClusterOverrideFlag::BodyType | ClusterOverrideFlag::DotMaterial);
+
+			// Attach external spring from fixed external entity to dotA
+			const Entity extAnchor = registry.createEntity();
+			registry.addComponent<Transform>(extAnchor).position = vec3(10.0f, 8.0f, 0.0f);
+			registry.addComponent<RigidBody2D>(extAnchor).type = BodyType::Fixed;
+			services.names().setName(extAnchor, "ExtAnchor");
+			const Entity extSpringEnt = registry.createEntity();
+			auto& extSpring = registry.addComponent<Spring>(extSpringEnt);
+			extSpring.entityA = extAnchor;
+			extSpring.entityB = dotA;
+			extSpring.restDistance = 3.0f;
+			extSpring.stiffness = 0.8f;
+			services.names().setName(extSpringEnt, "ExtSpring");
+
+			SceneSerializer::save(scene, sceneFile.path.string());
+		}
+
+		// Overwrite cluster asset on disk with v2 WITHOUT re-saving the scene:
+		// - dotA unchanged (Dynamic, material 1)
+		// - dotB: Dot component removed, mass -> 4.0
+		// - dotC added at (0, 0) with Dot(material 6) so assetCentroid remains (0, 0)
+		// - boneLine material -> 8, bindings kept
+		{
+			nlohmann::json cj2 = {
+				{"version", 2},
+				{"clusters", nlohmann::json::array()},
+				{"entities",
+				 {{{"id", 10},
+				   {"dot", {{"isStatic", false}, {"materialId", 1}}},
+				   {"rigidBody2D",
+					{{"bodyType", 0},
+					 {"enableCollision", true},
+					 {"enableShapeCollision", true},
+					 {"mass", 1.0f},
+					 {"physicsPosition", {-1.0f, 0.0f}},
+					 {"simulationId", 0},
+					 {"velocity", {0.0f, 0.0f}}}},
+				   {"transform",
+					{{"position", {-1.0f, 0.0f, 0.0f}},
+					 {"rotation", {0.0f, 0.0f, 0.0f}},
+					 {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				  {{"id", 20},
+				   {"rigidBody2D",
+					{{"bodyType", 0},
+					 {"enableCollision", true},
+					 {"enableShapeCollision", true},
+					 {"mass", 4.0f},
+					 {"physicsPosition", {1.0f, 0.0f}},
+					 {"simulationId", 1},
+					 {"velocity", {0.0f, 0.0f}}}},
+				   {"transform",
+					{{"position", {1.0f, 0.0f, 0.0f}},
+					 {"rotation", {0.0f, 0.0f, 0.0f}},
+					 {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				  {{"id", 25},
+				   {"dot", {{"isStatic", false}, {"materialId", 6}}},
+				   {"rigidBody2D",
+					{{"bodyType", 0},
+					 {"enableCollision", true},
+					 {"enableShapeCollision", true},
+					 {"mass", 1.0f},
+					 {"physicsPosition", {0.0f, 0.0f}},
+					 {"simulationId", 2},
+					 {"velocity", {0.0f, 0.0f}}}},
+				   {"transform",
+					{{"position", {0.0f, 0.0f, 0.0f}},
+					 {"rotation", {0.0f, 0.0f, 0.0f}},
+					 {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				  {{"id", 40},
+				   {"shape",
+					{{"combination", 0},
+					 {"hasCollisions", false},
+					 {"layer", 0},
+					 {"material", 8},
+					 {"order", 0},
+					 {"parameters", {-1.0f, 0.0f, 1.0f, 0.0f, 0.1f, 0.0f, 0.0f, 0.0f}},
+					 {"smoothFactor", 0.0f},
+					 {"type", "Line"}}},
+				   {"shapeParamBindings",
+					{{{"param", 0}, {"source", "PosX"}, {"entityA", 10}, {"offset", 0.0f}, {"scale", 1.0f}},
+					 {{"param", 1}, {"source", "PosY"}, {"entityA", 10}, {"offset", 0.0f}, {"scale", 1.0f}},
+					 {{"param", 2}, {"source", "PosX"}, {"entityA", 20}, {"offset", 0.0f}, {"scale", 1.0f}},
+					 {{"param", 3}, {"source", "PosY"}, {"entityA", 20}, {"offset", 0.0f}, {"scale", 1.0f}}}}}}},
+				{"names",
+				 {{{"name", "dotA"}, {"entityId", 10}},
+				  {{"name", "dotB"}, {"entityId", 20}},
+				  {{"name", "dotC"}, {"entityId", 25}},
+				  {{"name", "boneLine"}, {"entityId", 40}}}},
+				{"entityTags", nlohmann::json::array()},
+				{"physics",
+				 {{"distanceConstraints", nlohmann::json::array()},
+				  {"springs", {{{"entity", 30}, {"entityA", 10}, {"entityB", 20}, {"distance", 2.0f}, {"k", 0.5f}}}}}},
+				{"materials2D", nlohmann::json::array()}};
+			std::ofstream out(clusterFile.path);
+			out << cj2.dump(2);
+		}
+
+		// Load the unmodified .weirdscene: clusters must auto-refresh from v2 on disk
+		manager.registerScene<InspectableScene<Scene>>(namePrefix + "-b", sceneFile.path.string());
+		manager.loadScene(namePrefix + "-b");
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& registry = *scene.registry;
+			auto& services = *scene.services;
+
+			require(services.clusters().getAll().size() == 1, "Scene load must restore cluster instance.");
+			const ClusterInstance& cluster = services.clusters().getAll().front();
+			require(cluster.assetPath == portableClusterName,
+					"Auto-refreshed cluster must preserve its portable assetPath.");
+
+			const Entity dotA = cluster.getEntity("dotA");
+			const Entity dotB = cluster.getEntity("dotB");
+			const Entity dotC = cluster.getEntity("dotC");
+			const Entity boneLine = cluster.getEntity("boneLine");
+			require(dotA != INVALID_ENTITY && dotB != INVALID_ENTITY && dotC != INVALID_ENTITY &&
+						boneLine != INVALID_ENTITY,
+					"Auto-refreshed scene load must expose v2 cluster entities including newly added dotC.");
+
+			// Scene overrides preserved on dotA
+			const auto& rbA = registry.getComponent<RigidBody2D>(dotA);
+			require(rbA.type == BodyType::Fixed && rbA.isFixed,
+					"Auto-refreshed cluster must preserve BodyType::Fixed override on dotA.");
+			require(registry.getComponent<Dot>(dotA).materialId == 9,
+					"Auto-refreshed cluster must preserve Dot material override on dotA.");
+
+			// v2 edits reflected on dotB and dotC
+			require(!registry.hasComponent<Dot>(dotB),
+					"Auto-refreshed cluster must remove Dot component removed in v2 asset.");
+			require(std::abs(registry.getComponent<RigidBody2D>(dotB).mass - 4.0f) < 1e-4f,
+					"Auto-refreshed cluster must reflect updated mass on dotB.");
+			require(registry.hasComponent<Dot>(dotC) && registry.getComponent<Dot>(dotC).materialId == 6,
+					"Auto-refreshed cluster must include newly added dotC with material 6.");
+
+			// v2 shape edit & synced bindings on boneLine
+			const auto& line = registry.getComponent<Shape>(boneLine);
+			const auto& lineBind = registry.getComponent<ShapeParamBindings>(boneLine);
+			require(line.material == 8, "Auto-refreshed cluster must reflect updated boneLine material 8.");
+			require(lineBind.slots[0].entityA == dotA && lineBind.slots[2].entityA == dotB,
+					"Auto-refreshed cluster must rebind boneLine ShapeParamBindings to new dotA/dotB.");
+			require(std::abs(line.parameters[0] - 9.0f) < 1e-3f && std::abs(line.parameters[1] - 5.0f) < 1e-3f &&
+						std::abs(line.parameters[2] - 11.0f) < 1e-3f && std::abs(line.parameters[3] - 5.0f) < 1e-3f,
+					"Auto-refreshed boneLine endpoints must sync to world positions (9, 5) -> (11, 5).");
+
+			// External spring intact and rebound to new dotA
+			const Entity extAnchor = services.names().getEntityByName("ExtAnchor");
+			require(extAnchor != INVALID_ENTITY, "External anchor entity must survive auto-refresh on scene load.");
+			Entity foundExtSpring = INVALID_ENTITY;
+			registry.forEach<Spring>(
+				[&](Entity e, Spring& sp)
+				{
+					if (sp.entityA == extAnchor)
+						foundExtSpring = e;
+				});
+			require(foundExtSpring != INVALID_ENTITY, "External spring must survive auto-refresh on scene load.");
+			require(registry.getComponent<Spring>(foundExtSpring).entityB == dotA,
+					"External spring must rebind to the auto-refreshed dotA entity.");
+		}
+
+		// Verify outSourceEntityIds remapping stays accurate after auto-refresh
+		manager.registerScene<InspectableScene<Scene>>(namePrefix + "-map");
+		manager.loadScene(namePrefix + "-map");
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& services = *scene.services;
+			std::unordered_map<Entity, Entity> newToSaved;
+			SceneSerializer::load(scene, sceneFile.path.string(), nullptr, true, nullptr, &newToSaved);
+			require(services.clusters().getAll().size() == 1, "Direct SceneSerializer::load must restore cluster.");
+			const Entity dotA = services.clusters().getAll().front().getEntity("dotA");
+			auto it = newToSaved.find(dotA);
+			require(it != newToSaved.end() && it->second == savedDotAId,
+					"outSourceEntityIds must map auto-refreshed dotA back to its saved scene entity ID.");
+		}
+
+		// Remove the .weirdcluster asset file and verify graceful fallback to baked v1 entities
+		{
+			std::error_code ec;
+			std::filesystem::remove(clusterFile.path, ec);
+		}
+		manager.registerScene<InspectableScene<Scene>>(namePrefix + "-c", sceneFile.path.string());
+		manager.loadScene(namePrefix + "-c");
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& registry = *scene.registry;
+			auto& services = *scene.services;
+
+			require(services.clusters().getAll().size() == 1,
+					"Missing cluster asset must still restore baked cluster metadata.");
+			const ClusterInstance& cluster = services.clusters().getAll().front();
+			const Entity dotA = cluster.getEntity("dotA");
+			const Entity dotB = cluster.getEntity("dotB");
+			const Entity dotC = cluster.getEntity("dotC");
+			const Entity boneLine = cluster.getEntity("boneLine");
+			require(dotA != INVALID_ENTITY && dotB != INVALID_ENTITY && boneLine != INVALID_ENTITY,
+					"Missing cluster asset must fall back to baked v1 entities.");
+			require(dotC == INVALID_ENTITY, "Missing cluster asset must not contain v2-only dotC.");
+			require(registry.hasComponent<Dot>(dotB) && registry.getComponent<Dot>(dotB).materialId == 2 &&
+						std::abs(registry.getComponent<RigidBody2D>(dotB).mass - 1.0f) < 1e-4f,
+					"Fallback dotB must retain baked v1 Dot(material=2) and mass=1.0.");
+			require(registry.getComponent<Shape>(boneLine).material == 3,
+					"Fallback boneLine must retain baked v1 material=3.");
+			const auto& rbA = registry.getComponent<RigidBody2D>(dotA);
+			require(rbA.type == BodyType::Fixed && rbA.isFixed && registry.getComponent<Dot>(dotA).materialId == 9,
+					"Fallback dotA must retain baked Fixed and material=9 overrides.");
+			const Entity extAnchor = services.names().getEntityByName("ExtAnchor");
+			Entity foundExtSpring = INVALID_ENTITY;
+			registry.forEach<Spring>(
+				[&](Entity e, Spring& sp)
+				{
+					if (sp.entityA == extAnchor)
+						foundExtSpring = e;
+				});
+			require(extAnchor != INVALID_ENTITY && foundExtSpring != INVALID_ENTITY &&
+						registry.getComponent<Spring>(foundExtSpring).entityB == dotA,
+					"Fallback scene must keep external spring connected to baked dotA.");
+		}
+	}
 } // namespace
 
 int main(int argc, char** argv)
@@ -685,5 +1019,7 @@ int main(int argc, char** argv)
 			{"ClusterReloadPreservesSceneOverrides-threaded", []() { testClusterReloadPreservesSceneOverrides(true); }},
 			{"ShapeParamBindingsClusterLifecycle-single", []() { testShapeParamBindingsClusterLifecycle(false); }},
 			{"ShapeParamBindingsClusterLifecycle-threaded", []() { testShapeParamBindingsClusterLifecycle(true); }},
+			{"SceneLoadAutoRefreshesClusters-single", []() { testSceneLoadAutoRefreshesClusters(false); }},
+			{"SceneLoadAutoRefreshesClusters-threaded", []() { testSceneLoadAutoRefreshesClusters(true); }},
 		});
 }

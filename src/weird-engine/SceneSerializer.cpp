@@ -4,6 +4,7 @@
 #include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/systems/Shape2DPacking.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-physics/components/DistanceConstraint.h"
 
 #include "weird-physics/components/RigidBody.h"
@@ -414,7 +415,7 @@ namespace WeirdEngine
 
 	void SceneSerializer::load(Scene& scene, const std::string& path, SceneSerializer::NameMap* outNames,
 							   bool restoreCamera, std::vector<Entity>* outEntities,
-							   std::unordered_map<Entity, Entity>* outSourceEntityIds)
+							   std::unordered_map<Entity, Entity>* outSourceEntityIds, bool refreshClustersFromAssets)
 	{
 		using json = nlohmann::json;
 
@@ -439,14 +440,16 @@ namespace WeirdEngine
 			return;
 		}
 
-		loadFromJson(scene, j, path, outNames, restoreCamera, outEntities, outSourceEntityIds);
+		loadFromJson(scene, j, path, outNames, restoreCamera, outEntities, outSourceEntityIds,
+					 refreshClustersFromAssets);
 		WeirdEngine::Logger::log("[SceneSerializer] Scene loaded from " + path);
 	}
 
 	void SceneSerializer::loadFromJson(Scene& scene, const nlohmann::json& j, const std::string& referencePath,
 									   SceneSerializer::NameMap* outNames, bool restoreCamera,
 									   std::vector<Entity>* outEntities,
-									   std::unordered_map<Entity, Entity>* outSourceEntityIds)
+									   std::unordered_map<Entity, Entity>* outSourceEntityIds,
+									   bool refreshClustersFromAssets)
 	{
 		using json = nlohmann::json;
 
@@ -1080,6 +1083,7 @@ namespace WeirdEngine
 		}
 
 		// Restore clusters (only when loading the root scene, not when loading a sub-cluster asset)
+		std::vector<uint32_t> loadedClusterIds;
 		if (!outNames && j.contains("clusters") && j["clusters"].is_array())
 		{
 			std::unordered_set<uint32_t> usedClusterIds;
@@ -1187,6 +1191,7 @@ namespace WeirdEngine
 					}
 				}
 
+				loadedClusterIds.push_back(cluster.id);
 				scene.m_clusters.push_back(std::move(cluster));
 			}
 
@@ -1266,6 +1271,77 @@ namespace WeirdEngine
 						scene.m_material2DNameToId[mat.name] = id;
 					}
 				}
+			}
+		}
+
+		// Automatically refresh loaded cluster instances from their referenced .weirdcluster assets on disk
+		// (only for root scene loads). Missing assets keep the baked scene entities as a safe fallback.
+		if (refreshClustersFromAssets && !outNames && outEntities == nullptr && !loadedClusterIds.empty())
+		{
+			bool anyClusterRefreshed = false;
+			for (uint32_t clusterId : loadedClusterIds)
+			{
+				ClusterInstance* cluster = scene.m_services.clusters().getById(clusterId);
+				if (!cluster || cluster->assetPath.empty())
+				{
+					continue;
+				}
+
+				const std::string originalAssetPath = cluster->assetPath;
+				const std::string resolvedPath =
+					scene.m_services.resources().resolveAssetPath(originalAssetPath, referencePath);
+				std::error_code ec;
+				if (resolvedPath.empty() || !std::filesystem::is_regular_file(resolvedPath, ec) || ec)
+				{
+					WeirdEngine::Logger::warning("[SceneSerializer] Cluster '" + cluster->name +
+												 "' asset not found at '" + originalAssetPath +
+												 "'; keeping baked scene entities.");
+					continue;
+				}
+
+				std::vector<Entity> oldClusterEntities;
+				if (outSourceEntityIds != nullptr)
+				{
+					oldClusterEntities = cluster->entities;
+				}
+
+				std::unordered_map<Entity, Entity> oldToNew;
+				if (scene.m_services.clusters().reloadInstance(clusterId, resolvedPath, &oldToNew))
+				{
+					if (ClusterInstance* reloaded = scene.m_services.clusters().getById(clusterId))
+					{
+						reloaded->assetPath = originalAssetPath;
+					}
+
+					if (outSourceEntityIds != nullptr)
+					{
+						std::unordered_map<Entity, Entity> oldSavedIds;
+						for (Entity oldEnt : oldClusterEntities)
+						{
+							auto it = outSourceEntityIds->find(oldEnt);
+							if (it != outSourceEntityIds->end())
+							{
+								oldSavedIds[oldEnt] = it->second;
+								outSourceEntityIds->erase(it);
+							}
+						}
+						for (const auto& [oldEnt, newEnt] : oldToNew)
+						{
+							auto it = oldSavedIds.find(oldEnt);
+							if (it != oldSavedIds.end())
+							{
+								(*outSourceEntityIds)[newEnt] = it->second;
+							}
+						}
+					}
+
+					anyClusterRefreshed = true;
+				}
+			}
+
+			if (anyClusterRefreshed)
+			{
+				ShapeBindingSystem::update(scene.m_registry);
 			}
 		}
 	}

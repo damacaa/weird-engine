@@ -24,10 +24,14 @@ namespace WeirdEngine
 		static nlohmann::json serializeToJson(Scene& scene, const std::string& referencePath = "");
 
 		// Restore scene state from an in-memory JSON object.
+		// When refreshClustersFromAssets is true (and loading a root scene with outNames == nullptr and
+		// outEntities == nullptr), each loaded cluster instance is refreshed from its referenced
+		// .weirdcluster asset on disk if found; missing assets keep their baked scene entities.
 		static void loadFromJson(Scene& scene, const nlohmann::json& j, const std::string& referencePath = "",
 								 NameMap* outNames = nullptr, bool restoreCamera = true,
 								 std::vector<Entity>* outEntities = nullptr,
-								 std::unordered_map<Entity, Entity>* outSourceEntityIds = nullptr);
+								 std::unordered_map<Entity, Entity>* outSourceEntityIds = nullptr,
+								 bool refreshClustersFromAssets = false);
 
 		// Serialize the full scene state (entities, components, physics constraints,
 		// and entity names) to a .weird file (JSON internally).
@@ -46,8 +50,12 @@ namespace WeirdEngine
 		// If outEntities is non-null, every newly created Entity ID is appended to it.
 		// If outSourceEntityIds is non-null, maps each newly created Entity ID to the
 		// serialized "id" stored in the source file.
+		// If refreshClustersFromAssets is true (default for root scene loads), each loaded
+		// cluster instance is refreshed from its referenced .weirdcluster asset on disk if
+		// available; missing assets fall back to the baked entities stored in the scene file.
 		static void load(Scene& scene, const std::string& path, NameMap* outNames = nullptr, bool restoreCamera = true,
 						 std::vector<Entity>* outEntities = nullptr,
-						 std::unordered_map<Entity, Entity>* outSourceEntityIds = nullptr);
+						 std::unordered_map<Entity, Entity>* outSourceEntityIds = nullptr,
+						 bool refreshClustersFromAssets = true);
 	};
 } // namespace WeirdEngine

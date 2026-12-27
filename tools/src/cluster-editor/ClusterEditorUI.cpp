@@ -85,6 +85,56 @@ namespace WeirdEngine::Tools
 				{
 					togglePinSelectedOrHovered();
 				}
+				ImGui::Separator();
+				bool anySelectedHasDot = false;
+				bool anySelectedMissingDot = false;
+				for (Entity e : m_selectedBalls)
+				{
+					if (isValidEntityId(e) && m_tempRegistry->isEntityAlive(e))
+					{
+						if (m_tempRegistry->hasComponent<Dot>(e))
+						{
+							anySelectedHasDot = true;
+						}
+						else
+						{
+							anySelectedMissingDot = true;
+						}
+					}
+				}
+				bool anyBallHasDot = false;
+				bool anyBallMissingDot = false;
+				for (const auto& b : m_balls)
+				{
+					if (isValidEntityId(b.entity) && m_tempRegistry->isEntityAlive(b.entity))
+					{
+						if (m_tempRegistry->hasComponent<Dot>(b.entity))
+						{
+							anyBallHasDot = true;
+						}
+						else
+						{
+							anyBallMissingDot = true;
+						}
+					}
+				}
+				if (ImGui::MenuItem("Remove Dot Renderer (Selected)", nullptr, false, anySelectedHasDot))
+				{
+					setSelectedBallsDotRenderer(false);
+				}
+				if (ImGui::MenuItem("Add Dot Renderer (Selected)", nullptr, false, anySelectedMissingDot))
+				{
+					setSelectedBallsDotRenderer(true);
+				}
+				ImGui::Separator();
+				if (ImGui::MenuItem("Remove All Dot Renderers", nullptr, false, anyBallHasDot))
+				{
+					setAllBallsDotRenderer(false);
+				}
+				if (ImGui::MenuItem("Add All Dot Renderers", nullptr, false, anyBallMissingDot))
+				{
+					setAllBallsDotRenderer(true);
+				}
 				ImGui::EndMenu();
 			}
 
@@ -674,6 +724,58 @@ namespace WeirdEngine::Tools
 			ImGui::SliderFloat("Repulsion", &m_relax.repulsionStrength, 1.0f, 20.0f, "%.1f");
 			ImGui::SliderFloat("Speed", &m_relax.speed, 0.2f, 3.0f, "%.1f");
 			ImGui::TreePop();
+		}
+
+		ImGui::Spacing();
+		ImGui::SeparatorText("Dot Renderers");
+		bool anyBallHasDot = false;
+		bool anyBallMissingDot = false;
+		for (const auto& b : m_balls)
+		{
+			if (isValidEntityId(b.entity) && m_tempRegistry->isEntityAlive(b.entity))
+			{
+				if (m_tempRegistry->hasComponent<Dot>(b.entity))
+				{
+					anyBallHasDot = true;
+				}
+				else
+				{
+					anyBallMissingDot = true;
+				}
+			}
+		}
+		if (!anyBallHasDot)
+		{
+			ImGui::BeginDisabled();
+		}
+		if (ImGui::Button("Remove All", ImVec2(buttonWidth, 24.0f)))
+		{
+			setAllBallsDotRenderer(false);
+		}
+		if (!anyBallHasDot)
+		{
+			ImGui::EndDisabled();
+		}
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			ImGui::SetTooltip("Remove Dot renderer component from all physics bodies in this cluster");
+		}
+		ImGui::SameLine();
+		if (!anyBallMissingDot)
+		{
+			ImGui::BeginDisabled();
+		}
+		if (ImGui::Button("Add All", ImVec2(buttonWidth, 24.0f)))
+		{
+			setAllBallsDotRenderer(true);
+		}
+		if (!anyBallMissingDot)
+		{
+			ImGui::EndDisabled();
+		}
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			ImGui::SetTooltip("Add Dot renderer component to all physics bodies missing one");
 		}
 	}
 

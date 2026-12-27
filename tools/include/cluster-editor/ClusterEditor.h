@@ -483,6 +483,7 @@ namespace WeirdEngine::Tools
 								 const char* text);
 
 		void renderFixedPinsOverlay(ImDrawList* drawList);
+		void renderHiddenDotsOverlay(ImDrawList* drawList) const;
 
 		void drawLinkRestExtentTicks(ImDrawList* drawList, ImVec2 sa, ImVec2 sb, float restDist, float worldPerPx,
 									 ImU32 color) const;
@@ -806,6 +807,9 @@ namespace WeirdEngine::Tools
 		Entity addCustomShape(const std::string& path, const vec2* spawnPos = nullptr);
 
 		void removeShapeEntity(Entity e);
+		void setBallDotRenderer(Entity e, bool enabled, bool recordUndo = true);
+		void setSelectedBallsDotRenderer(bool enabled);
+		void setAllBallsDotRenderer(bool enabled);
 
 		std::string formatBallLabel(Entity e) const;
 

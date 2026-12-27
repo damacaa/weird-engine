@@ -60,15 +60,16 @@ namespace WeirdEngine::Tools
 		auto isEditorInternal = [&](Entity e)
 		{ return e == camEntity || !m_tempRegistry->isEntityAlive(e) || m_tempSvc->serialization().isBlacklisted(e); };
 
-		auto dotArray = m_tempRegistry->getComponentArray<Dot>();
 		auto rbArray = m_tempRegistry->getComponentArray<RigidBody2D>();
-		if (dotArray && rbArray)
+		if (rbArray)
 		{
 			for (size_t i = 0; i < rbArray->getSize(); ++i)
 			{
 				Entity e = rbArray->getEntityAtIdx(i);
-				if (isEditorInternal(e) || !dotArray->hasData(e))
+				if (isEditorInternal(e) || !hasTransform(e))
+				{
 					continue;
+				}
 				m_balls.push_back({e, rbArray->getDataAtIdx(i).simulationId});
 			}
 		}

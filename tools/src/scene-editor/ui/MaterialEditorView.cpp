@@ -28,42 +28,188 @@ namespace WeirdEngine::Tools::SceneEd
 		return Shared::renderMaterialSelector(label, currentMat, ctx.services->materials2D());
 	}
 
-	void MaterialEditorView::reassignClusterMaterial(ClusterInstance& cluster, uint16_t sourceMat, uint16_t targetMat,
-													 EditorContext& ctx)
+	ClusterEntityMaterialDefaults MaterialEditorView::resolveClusterEntitySourceMaterials(
+		const ClusterInstance& cluster, const ClusterRestData& restData, Entity entity, size_t entityIndex,
+		Registry& registry)
+	{
+		const ClusterEntityMaterialDefaults* found = nullptr;
+		if (Entity srcId = cluster.getSourceEntityId(entity); srcId != INVALID_ENTITY)
+		{
+			auto it = restData.sourceMaterialsBySourceId.find(srcId);
+			if (it != restData.sourceMaterialsBySourceId.end())
+			{
+				found = &it->second;
+			}
+		}
+		if (!found && entityIndex < restData.sourceMaterialsByIndex.size())
+		{
+			found = &restData.sourceMaterialsByIndex[entityIndex];
+		}
+
+		ClusterEntityMaterialDefaults result{};
+		if (registry.hasComponent<Shape>(entity))
+		{
+			result.hasShape = true;
+			result.shapeMaterial =
+				(found && found->hasShape) ? found->shapeMaterial : registry.getComponent<Shape>(entity).material;
+		}
+		if (registry.hasComponent<Dot>(entity))
+		{
+			result.hasDot = true;
+			result.dotMaterial = (found && found->hasDot)
+									 ? found->dotMaterial
+									 : static_cast<uint16_t>(registry.getComponent<Dot>(entity).materialId);
+		}
+		if (registry.hasComponent<TextRenderer>(entity))
+		{
+			result.hasText = true;
+			result.textMaterial =
+				(found && found->hasText) ? found->textMaterial : registry.getComponent<TextRenderer>(entity).material;
+		}
+		return result;
+	}
+
+	void MaterialEditorView::reassignClusterMaterial(ClusterInstance& cluster, const ClusterRestData& restData,
+													 uint16_t sourceMat, uint16_t targetMat, EditorContext& ctx)
 	{
 		bool changed = false;
-		for (Entity e : cluster.entities)
+		for (size_t i = 0; i < cluster.entities.size(); ++i)
 		{
-			if (ctx.registry->hasComponent<Shape>(e))
+			Entity e = cluster.entities[i];
+			const auto srcDef = resolveClusterEntitySourceMaterials(cluster, restData, e, i, *ctx.registry);
+			if (srcDef.hasShape && srcDef.shapeMaterial == sourceMat)
 			{
 				auto& s = ctx.registry->getComponent<Shape>(e);
-				if (s.material == sourceMat)
+				if (s.material != targetMat)
 				{
 					s.material = targetMat;
 					ctx.registry->setComponentDirty(s);
-					cluster.markOverride(e, ClusterOverrideFlag::ShapeMaterial);
+					if (restData.hasAssetMaterialDefaults && targetMat == sourceMat)
+					{
+						cluster.clearOverride(e, ClusterOverrideFlag::ShapeMaterial);
+					}
+					else
+					{
+						cluster.markOverride(e, ClusterOverrideFlag::ShapeMaterial);
+					}
+					changed = true;
+				}
+				else if (restData.hasAssetMaterialDefaults && targetMat == sourceMat &&
+						 (cluster.getOverrides(e) & ClusterOverrideFlag::ShapeMaterial) != 0)
+				{
+					cluster.clearOverride(e, ClusterOverrideFlag::ShapeMaterial);
 					changed = true;
 				}
 			}
-			if (ctx.registry->hasComponent<Dot>(e))
+			if (srcDef.hasDot && srcDef.dotMaterial == sourceMat)
 			{
 				auto& dot = ctx.registry->getComponent<Dot>(e);
-				if (dot.materialId == sourceMat)
+				if (dot.materialId != targetMat)
 				{
 					dot.materialId = static_cast<unsigned int>(targetMat);
 					ctx.registry->setComponentDirty(dot);
-					cluster.markOverride(e, ClusterOverrideFlag::DotMaterial);
+					if (restData.hasAssetMaterialDefaults && targetMat == sourceMat)
+					{
+						cluster.clearOverride(e, ClusterOverrideFlag::DotMaterial);
+					}
+					else
+					{
+						cluster.markOverride(e, ClusterOverrideFlag::DotMaterial);
+					}
+					changed = true;
+				}
+				else if (restData.hasAssetMaterialDefaults && targetMat == sourceMat &&
+						 (cluster.getOverrides(e) & ClusterOverrideFlag::DotMaterial) != 0)
+				{
+					cluster.clearOverride(e, ClusterOverrideFlag::DotMaterial);
 					changed = true;
 				}
 			}
-			if (ctx.registry->hasComponent<TextRenderer>(e))
+			if (srcDef.hasText && srcDef.textMaterial == sourceMat)
 			{
 				auto& tr = ctx.registry->getComponent<TextRenderer>(e);
-				if (tr.material == sourceMat)
+				if (tr.material != targetMat)
 				{
 					tr.material = targetMat;
 					ctx.registry->setComponentDirty(tr);
-					cluster.markOverride(e, ClusterOverrideFlag::TextMaterial);
+					if (restData.hasAssetMaterialDefaults && targetMat == sourceMat)
+					{
+						cluster.clearOverride(e, ClusterOverrideFlag::TextMaterial);
+					}
+					else
+					{
+						cluster.markOverride(e, ClusterOverrideFlag::TextMaterial);
+					}
+					changed = true;
+				}
+				else if (restData.hasAssetMaterialDefaults && targetMat == sourceMat &&
+						 (cluster.getOverrides(e) & ClusterOverrideFlag::TextMaterial) != 0)
+				{
+					cluster.clearOverride(e, ClusterOverrideFlag::TextMaterial);
+					changed = true;
+				}
+			}
+		}
+		if (changed)
+		{
+			ctx.isSceneDirty = true;
+			ctx.worldRenderContext->shapesNeedUpdate = true;
+		}
+	}
+
+	void MaterialEditorView::resetClusterMaterials(ClusterInstance& cluster, const ClusterRestData& restData,
+												   EditorContext& ctx)
+	{
+		bool changed = false;
+		for (size_t i = 0; i < cluster.entities.size(); ++i)
+		{
+			Entity e = cluster.entities[i];
+			const auto srcDef = resolveClusterEntitySourceMaterials(cluster, restData, e, i, *ctx.registry);
+			if (srcDef.hasShape)
+			{
+				auto& s = ctx.registry->getComponent<Shape>(e);
+				if (s.material != srcDef.shapeMaterial)
+				{
+					s.material = srcDef.shapeMaterial;
+					ctx.registry->setComponentDirty(s);
+					changed = true;
+				}
+				if (restData.hasAssetMaterialDefaults &&
+					(cluster.getOverrides(e) & ClusterOverrideFlag::ShapeMaterial) != 0)
+				{
+					cluster.clearOverride(e, ClusterOverrideFlag::ShapeMaterial);
+					changed = true;
+				}
+			}
+			if (srcDef.hasDot)
+			{
+				auto& dot = ctx.registry->getComponent<Dot>(e);
+				if (dot.materialId != srcDef.dotMaterial)
+				{
+					dot.materialId = static_cast<unsigned int>(srcDef.dotMaterial);
+					ctx.registry->setComponentDirty(dot);
+					changed = true;
+				}
+				if (restData.hasAssetMaterialDefaults &&
+					(cluster.getOverrides(e) & ClusterOverrideFlag::DotMaterial) != 0)
+				{
+					cluster.clearOverride(e, ClusterOverrideFlag::DotMaterial);
+					changed = true;
+				}
+			}
+			if (srcDef.hasText)
+			{
+				auto& tr = ctx.registry->getComponent<TextRenderer>(e);
+				if (tr.material != srcDef.textMaterial)
+				{
+					tr.material = srcDef.textMaterial;
+					ctx.registry->setComponentDirty(tr);
+					changed = true;
+				}
+				if (restData.hasAssetMaterialDefaults &&
+					(cluster.getOverrides(e) & ClusterOverrideFlag::TextMaterial) != 0)
+				{
+					cluster.clearOverride(e, ClusterOverrideFlag::TextMaterial);
 					changed = true;
 				}
 			}

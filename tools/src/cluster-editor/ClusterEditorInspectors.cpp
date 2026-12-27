@@ -98,8 +98,24 @@ namespace WeirdEngine::Tools
 					++pinnedCount;
 				}
 			}
+			size_t withDotCount = 0;
+			unsigned int batchMat = static_cast<unsigned int>((std::clamp)(m_selectedMaterial, 0, 15));
+			bool foundFirstMat = false;
+			for (Entity e : m_selectedBalls)
+			{
+				if (m_tempRegistry->hasComponent<Dot>(e))
+				{
+					++withDotCount;
+					if (!foundFirstMat)
+					{
+						batchMat = m_tempRegistry->getComponent<Dot>(e).materialId;
+						foundFirstMat = true;
+					}
+				}
+			}
 			ImGui::Text("%zu dots selected", m_selectedBalls.size());
-			ImGui::TextDisabled("%zu pinned, %zu free", pinnedCount, m_selectedBalls.size() - pinnedCount);
+			ImGui::TextDisabled("%zu pinned, %zu free | %zu with Dot renderer", pinnedCount,
+								m_selectedBalls.size() - pinnedCount, withDotCount);
 			ImGui::Separator();
 
 			const float spacing = ImGui::GetStyle().ItemSpacing.x;
@@ -132,24 +148,50 @@ namespace WeirdEngine::Tools
 				}
 			}
 
-			ImGui::Spacing();
-			unsigned int batchMat = static_cast<unsigned int>((std::clamp)(m_selectedMaterial, 0, 15));
-			if (m_tempRegistry->hasComponent<Dot>(m_selectedBalls.front()))
+			const bool disableRemoveDots = (withDotCount == 0);
+			if (disableRemoveDots)
 			{
-				batchMat = m_tempRegistry->getComponent<Dot>(m_selectedBalls.front()).materialId;
+				ImGui::BeginDisabled();
 			}
-			if (Shared::renderMaterialSelector("Material", batchMat, m_tempSvc->materials2D()))
+			if (ImGui::Button("Remove Dot Renderer", ImVec2(halfW, 24.0f)))
 			{
-				pushUndoState();
-				for (Entity e : m_selectedBalls)
+				setSelectedBallsDotRenderer(false);
+			}
+			if (disableRemoveDots)
+			{
+				ImGui::EndDisabled();
+			}
+			ImGui::SameLine();
+			const bool disableAddDots = (withDotCount == m_selectedBalls.size());
+			if (disableAddDots)
+			{
+				ImGui::BeginDisabled();
+			}
+			if (ImGui::Button("Add Dot Renderer", ImVec2(halfW, 24.0f)))
+			{
+				setSelectedBallsDotRenderer(true);
+			}
+			if (disableAddDots)
+			{
+				ImGui::EndDisabled();
+			}
+
+			if (withDotCount > 0)
+			{
+				ImGui::Spacing();
+				if (Shared::renderMaterialSelector("Material", batchMat, m_tempSvc->materials2D()))
 				{
-					if (m_tempRegistry->hasComponent<Dot>(e))
+					pushUndoState();
+					for (Entity e : m_selectedBalls)
 					{
-						auto& dot = m_tempRegistry->getComponent<Dot>(e);
-						dot.materialId = batchMat;
+						if (m_tempRegistry->hasComponent<Dot>(e))
+						{
+							auto& dot = m_tempRegistry->getComponent<Dot>(e);
+							dot.materialId = batchMat;
+						}
 					}
+					m_selectedMaterial = static_cast<int>(batchMat);
 				}
-				m_selectedMaterial = static_cast<int>(batchMat);
 			}
 
 			if (m_selectedBalls.size() == 2 && !linkExists(m_selectedBalls[0], m_selectedBalls[1]))
@@ -196,7 +238,9 @@ namespace WeirdEngine::Tools
 		}
 
 		const SimulationID simId = getSimulationId(sel);
-		ImGui::Text("Dot: entity %u (#%u)", static_cast<unsigned int>(sel), simId.id);
+		const bool hasDot = m_tempRegistry->hasComponent<Dot>(sel);
+		ImGui::Text("Dot: entity %u (#%u)%s", static_cast<unsigned int>(sel), simId.id,
+					hasDot ? "" : " [no Dot renderer]");
 		ImGui::Separator();
 
 		if (hasTransform(sel))
@@ -234,6 +278,12 @@ namespace WeirdEngine::Tools
 			}
 		}
 
+		ImGui::SeparatorText("Dot Renderer");
+		bool renderDot = hasDot;
+		if (ImGui::Checkbox("Render Dot", &renderDot))
+		{
+			setBallDotRenderer(sel, renderDot, true);
+		}
 		if (m_tempRegistry->hasComponent<Dot>(sel))
 		{
 			auto& dot = m_tempRegistry->getComponent<Dot>(sel);
@@ -245,6 +295,18 @@ namespace WeirdEngine::Tools
 					pushUndoState();
 					dot.materialId = mat;
 				}
+			}
+			if (ImGui::Button("Remove Dot Renderer", ImVec2(-1.0f, 22.0f)))
+			{
+				setBallDotRenderer(sel, false, true);
+			}
+		}
+		else
+		{
+			ImGui::TextDisabled("Invisible physics body (no Dot renderer)");
+			if (ImGui::Button("+ Add Dot Renderer", ImVec2(-1.0f, 22.0f)))
+			{
+				setBallDotRenderer(sel, true, true);
 			}
 		}
 

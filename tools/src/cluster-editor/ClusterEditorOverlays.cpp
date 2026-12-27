@@ -29,6 +29,7 @@ namespace WeirdEngine::Tools
 		drawList->PushClipRect(ImVec2(0.0f, viewportTop()), ImVec2(viewportWidth(), viewportBottom()), true);
 		renderGridOverlay(drawList);
 		renderLinksOverlay(drawList);
+		renderHiddenDotsOverlay(drawList);
 		renderSelectionOverlay(drawList);
 		renderFixedPinsOverlay(drawList);
 		renderPendingConstraintOverlay(drawList);
@@ -275,6 +276,45 @@ namespace WeirdEngine::Tools
 		drawList->AddRectFilled(pMin, pMax, bgCol, 4.0f);
 		drawList->AddRect(pMin, pMax, borderCol, 4.0f);
 		drawList->AddText(ImVec2(pMin.x + pad.x, pMin.y + pad.y), textCol, text);
+	}
+
+	void ClusterEditor::renderHiddenDotsOverlay(ImDrawList* drawList) const
+	{
+		if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
+		{
+			return;
+		}
+
+		const auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
+		const float r = (std::max)(4.5f, BALL_WORLD_RADIUS / worldPerPixel());
+		constexpr int kDashCount = 12;
+		constexpr float kTwoPi = 6.28318530718f;
+		constexpr float kStepAngle = kTwoPi / static_cast<float>(kDashCount);
+		constexpr float kArcLen = kStepAngle * 0.58f;
+		const ImU32 fillCol = IM_COL32(25, 32, 42, 75);
+		const ImU32 ringCol = IM_COL32(175, 200, 225, 190);
+		const ImU32 crossCol = IM_COL32(175, 200, 225, 160);
+
+		for (const auto& b : m_balls)
+		{
+			if (!isValidEntityId(b.entity) || !hasTransform(b.entity) || m_tempRegistry->hasComponent<Dot>(b.entity))
+			{
+				continue;
+			}
+			const auto& t = m_tempRegistry->getComponent<Transform>(b.entity);
+			const ImVec2 c = worldToImGuiScreen(cam, vec2(t.position.x, t.position.y));
+			drawList->AddCircleFilled(c, r, fillCol);
+			for (int i = 0; i < kDashCount; ++i)
+			{
+				const float a0 = static_cast<float>(i) * kStepAngle;
+				const float a1 = a0 + kArcLen;
+				drawList->PathArcTo(c, r, a0, a1, 3);
+				drawList->PathStroke(ringCol, 0, 1.5f);
+			}
+			const float cr = r * 0.35f;
+			drawList->AddLine(ImVec2(c.x - cr, c.y), ImVec2(c.x + cr, c.y), crossCol, 1.2f);
+			drawList->AddLine(ImVec2(c.x, c.y - cr), ImVec2(c.x, c.y + cr), crossCol, 1.2f);
+		}
 	}
 
 	void ClusterEditor::renderFixedPinsOverlay(ImDrawList* drawList)

@@ -69,7 +69,6 @@ namespace WeirdEngine::Tools::SceneEd
 
 		std::string currentScenePath;
 		EditorDirtyFlag isSceneDirty;
-		bool sceneUpdatedFromAssets = false;
 
 		// Selection state
 		Entity selectedEntity = INVALID_ENTITY;

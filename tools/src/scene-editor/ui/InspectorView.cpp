@@ -472,21 +472,59 @@ namespace WeirdEngine::Tools::SceneEd
 		ImGui::Spacing();
 		if (ImGui::CollapsingHeader("Materials", ImGuiTreeNodeFlags_DefaultOpen))
 		{
-			// Collect unique materials used across member entities
-			std::map<uint16_t, int> usedMaterials;
-			for (Entity e : cluster->entities)
+			// Ensure source material defaults are captured BEFORE any Quick Assign mutation
+			const auto& restData = sceneOps.getOrCreateClusterRestData(*cluster);
+
+			struct ClusterMaterialGroup
 			{
-				if (ctx.registry->hasComponent<Shape>(e))
+				int count = 0;
+				bool hasCurrent = false;
+				bool isMixed = false;
+				uint16_t currentMaterial = 0;
+			};
+
+			// Group member entities by their original asset (or pre-edit fallback) material slot
+			std::map<uint16_t, ClusterMaterialGroup> materialGroups;
+			bool anyMaterialModified = false;
+			for (size_t idx = 0; idx < cluster->entities.size(); ++idx)
+			{
+				Entity e = cluster->entities[idx];
+				const auto srcDef =
+					MaterialEditorView::resolveClusterEntitySourceMaterials(*cluster, restData, e, idx, *ctx.registry);
+				auto record = [&](uint16_t srcMat, uint16_t curMat, uint32_t overrideFlag)
 				{
-					usedMaterials[ctx.registry->getComponent<Shape>(e).material]++;
+					auto& group = materialGroups[srcMat];
+					group.count++;
+					if (!group.hasCurrent)
+					{
+						group.hasCurrent = true;
+						group.currentMaterial = curMat;
+					}
+					else if (group.currentMaterial != curMat)
+					{
+						group.isMixed = true;
+					}
+					if (curMat != srcMat ||
+						(restData.hasAssetMaterialDefaults && (cluster->getOverrides(e) & overrideFlag) != 0))
+					{
+						anyMaterialModified = true;
+					}
+				};
+
+				if (srcDef.hasShape)
+				{
+					record(srcDef.shapeMaterial, ctx.registry->getComponent<Shape>(e).material,
+						   ClusterOverrideFlag::ShapeMaterial);
 				}
-				if (ctx.registry->hasComponent<Dot>(e))
+				if (srcDef.hasDot)
 				{
-					usedMaterials[static_cast<uint16_t>(ctx.registry->getComponent<Dot>(e).materialId)]++;
+					record(srcDef.dotMaterial, static_cast<uint16_t>(ctx.registry->getComponent<Dot>(e).materialId),
+						   ClusterOverrideFlag::DotMaterial);
 				}
-				if (ctx.registry->hasComponent<TextRenderer>(e))
+				if (srcDef.hasText)
 				{
-					usedMaterials[ctx.registry->getComponent<TextRenderer>(e).material]++;
+					record(srcDef.textMaterial, ctx.registry->getComponent<TextRenderer>(e).material,
+						   ClusterOverrideFlag::TextMaterial);
 				}
 			}
 
@@ -518,29 +556,45 @@ namespace WeirdEngine::Tools::SceneEd
 
 			ImGui::Spacing();
 
-			// 2. Used Materials in cluster & individual remapping
-			if (usedMaterials.empty())
+			// 2. Source Material Slots in cluster & individual remapping
+			if (materialGroups.empty())
 			{
 				ImGui::TextDisabled("No shapes with materials in cluster.");
 			}
 			else
 			{
-				ImGui::Text("Used Materials (%zu):", usedMaterials.size());
-				for (const auto& [matId, count] : usedMaterials)
+				ImGui::Text("Material Slots (%zu):", materialGroups.size());
+				for (const auto& [srcMatId, group] : materialGroups)
 				{
-					ImGui::PushID(static_cast<int>(matId));
-					const auto& srcMat = ctx.services->materials2D().get(matId);
+					ImGui::PushID(static_cast<int>(srcMatId));
+					const auto& srcMat = ctx.services->materials2D().get(srcMatId);
 					ImGui::ColorButton(
 						"##src_swatch", ImVec4(srcMat.color.r, srcMat.color.g, srcMat.color.b, srcMat.color.a),
 						ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(18.0f, 18.0f));
+					if (ImGui::IsItemHovered())
+					{
+						ImGui::SetTooltip("Original slot: [%d] %s", static_cast<int>(srcMatId),
+										  MaterialEditorView::getMaterialName(srcMatId, ctx).c_str());
+					}
 					ImGui::SameLine();
 					std::string srcLabel =
-						MaterialEditorView::getMaterialName(matId, ctx) + " (" + std::to_string(count) + ")";
+						MaterialEditorView::getMaterialName(srcMatId, ctx) + " (" + std::to_string(group.count) + ")";
 					ImGui::TextUnformatted(srcLabel.c_str());
 
 					ImGui::SameLine();
-					ImGui::SetNextItemWidth(120.0f);
-					std::string comboPreview = MaterialEditorView::getMaterialName(matId, ctx);
+					ImGui::TextDisabled("->");
+					ImGui::SameLine();
+					if (!group.isMixed)
+					{
+						const auto& curMat = ctx.services->materials2D().get(group.currentMaterial);
+						ImGui::ColorButton(
+							"##cur_swatch", ImVec4(curMat.color.r, curMat.color.g, curMat.color.b, curMat.color.a),
+							ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(14.0f, 14.0f));
+						ImGui::SameLine();
+					}
+					ImGui::SetNextItemWidth((std::max)(90.0f, ImGui::GetContentRegionAvail().x));
+					std::string comboPreview =
+						group.isMixed ? "Mixed" : MaterialEditorView::getMaterialName(group.currentMaterial, ctx);
 					if (ImGui::BeginCombo("##remap_combo", comboPreview.c_str()))
 					{
 						for (int t = 0; t < 16; ++t)
@@ -552,13 +606,15 @@ namespace WeirdEngine::Tools::SceneEd
 								ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(14.0f, 14.0f));
 							ImGui::SameLine();
 							std::string tName = MaterialEditorView::getMaterialName(static_cast<uint16_t>(t), ctx);
-							bool isSelected = (matId == static_cast<uint16_t>(t));
+							bool isSelected = !group.isMixed && (group.currentMaterial == static_cast<uint16_t>(t));
 							if (ImGui::Selectable(tName.c_str(), isSelected))
 							{
-								if (static_cast<uint16_t>(t) != matId)
+								const uint16_t targetMat = static_cast<uint16_t>(t);
+								if (group.isMixed || targetMat != group.currentMaterial ||
+									(restData.hasAssetMaterialDefaults && targetMat == srcMatId))
 								{
-									MaterialEditorView::reassignClusterMaterial(*cluster, matId,
-																				static_cast<uint16_t>(t), ctx);
+									MaterialEditorView::reassignClusterMaterial(*cluster, restData, srcMatId, targetMat,
+																				ctx);
 								}
 							}
 							if (isSelected)
@@ -570,6 +626,17 @@ namespace WeirdEngine::Tools::SceneEd
 						ImGui::EndCombo();
 					}
 					ImGui::PopID();
+				}
+			}
+
+			if (anyMaterialModified)
+			{
+				ImGui::Spacing();
+				const char* resetLabel =
+					restData.hasAssetMaterialDefaults ? "Reset Materials to Asset Defaults" : "Reset Materials";
+				if (ImGui::Button(resetLabel, ImVec2(-1.0f, 22.0f)))
+				{
+					MaterialEditorView::resetClusterMaterials(*cluster, restData, ctx);
 				}
 			}
 

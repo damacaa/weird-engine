@@ -1670,4 +1670,105 @@ namespace WeirdEngine::Tools
 		m_tempSvc = &services;
 	}
 
+	void ClusterEditor::setBallDotRenderer(Entity e, bool enabled, bool recordUndo)
+	{
+		if (m_tempRegistry == nullptr || !isValidEntityId(e) || !m_tempRegistry->isEntityAlive(e))
+		{
+			return;
+		}
+
+		if (enabled)
+		{
+			if (!m_tempRegistry->hasComponent<Dot>(e))
+			{
+				if (recordUndo)
+				{
+					pushUndoState();
+				}
+				auto& dot = m_tempRegistry->addComponent<Dot>(e);
+				dot.isStatic = false;
+				dot.materialId = static_cast<unsigned int>((std::clamp)(m_selectedMaterial, 0, 15));
+				m_tempRegistry->setComponentDirty(dot);
+			}
+		}
+		else if (m_tempRegistry->hasComponent<Dot>(e))
+		{
+			if (recordUndo)
+			{
+				pushUndoState();
+			}
+			m_tempRegistry->getComponentManager<Dot>()->removeData(e);
+			if (recordUndo)
+			{
+				m_tempRegistry->freeRemovedComponents();
+			}
+		}
+	}
+
+	void ClusterEditor::setSelectedBallsDotRenderer(bool enabled)
+	{
+		if (m_tempRegistry == nullptr || m_selectedBalls.empty())
+		{
+			return;
+		}
+
+		bool anyChange = false;
+		for (Entity e : m_selectedBalls)
+		{
+			if (isValidEntityId(e) && m_tempRegistry->isEntityAlive(e) &&
+				m_tempRegistry->hasComponent<Dot>(e) != enabled)
+			{
+				anyChange = true;
+				break;
+			}
+		}
+		if (!anyChange)
+		{
+			return;
+		}
+
+		pushUndoState();
+		for (Entity e : m_selectedBalls)
+		{
+			setBallDotRenderer(e, enabled, false);
+		}
+		if (!enabled)
+		{
+			m_tempRegistry->freeRemovedComponents();
+		}
+	}
+
+	void ClusterEditor::setAllBallsDotRenderer(bool enabled)
+	{
+		if (m_tempRegistry == nullptr || m_balls.empty())
+		{
+			return;
+		}
+
+		bool anyChange = false;
+		for (const auto& b : m_balls)
+		{
+			if (isValidEntityId(b.entity) && m_tempRegistry->isEntityAlive(b.entity) &&
+				m_tempRegistry->hasComponent<Dot>(b.entity) != enabled)
+			{
+				anyChange = true;
+				break;
+			}
+		}
+		if (!anyChange)
+		{
+			return;
+		}
+
+		pushUndoState();
+		for (const auto& b : m_balls)
+		{
+			setBallDotRenderer(b.entity, enabled, false);
+		}
+		if (!enabled)
+		{
+			m_tempRegistry->freeRemovedComponents();
+		}
+	}
+
 } // namespace WeirdEngine::Tools

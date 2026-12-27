@@ -78,8 +78,8 @@ namespace WeirdEngine::Tools::SceneEd
 		void resetClusterShapeAtPosition(ClusterInstance& cluster, vec2 targetPos);
 		void resetClusterShapeAtCurrentCentroid(ClusterInstance& cluster);
 		void setClusterPosition(uint32_t cId, vec2 newPos);
-		bool reloadCluster(uint32_t clusterId);
-		int reloadClustersFromAsset(const std::string& assetPath);
+		bool reloadCluster(uint32_t clusterId, bool markSceneDirty = true);
+		int reloadClustersFromAsset(const std::string& assetPath, bool markSceneDirty = true);
 		int reloadAllClusters();
 		bool reloadCustomShape(const std::string& assetPath);
 		void notifyShapeReloaded(ShapeId id);
@@ -171,7 +171,6 @@ namespace WeirdEngine::Tools::SceneEd
 			std::vector<MissingShapeAssetRef> missingShapeAssetRefs;
 			float playGravity = -9.8f;
 			float playDamping = 0.001f;
-			bool sceneUpdatedFromAssets = false;
 
 			Entity selectedEntity = INVALID_ENTITY;
 			uint32_t selectedClusterId = 0;

@@ -285,8 +285,32 @@ namespace WeirdEngine::Tools::SceneEd
 						}
 						positions.push_back(p);
 						rotations.push_back(r);
+
+						ClusterEntityMaterialDefaults matDef;
+						if (ej.contains("shape") && ej["shape"].is_object())
+						{
+							matDef.hasShape = true;
+							matDef.shapeMaterial = static_cast<uint16_t>(ej["shape"].value("material", 0));
+						}
+						if (ej.contains("dot") && ej["dot"].is_object())
+						{
+							matDef.hasDot = true;
+							matDef.dotMaterial = static_cast<uint16_t>(ej["dot"].value("materialId", 0));
+						}
+						if (ej.contains("textRenderer") && ej["textRenderer"].is_object())
+						{
+							matDef.hasText = true;
+							matDef.textMaterial = static_cast<uint16_t>(ej["textRenderer"].value("material", 0));
+						}
+						if (ej.contains("id") && ej["id"].is_number_unsigned())
+						{
+							data.sourceMaterialsBySourceId[Entity{ej["id"].get<uint32_t>()}] = matDef;
+						}
+						data.sourceMaterialsByIndex.push_back(matDef);
+
 						++entityIdx;
 					}
+					data.hasAssetMaterialDefaults = true;
 					vec2 centroid(0.0f);
 					if (transformCount > 0)
 					{
@@ -329,6 +353,9 @@ namespace WeirdEngine::Tools::SceneEd
 			// Fallback: only if asset file could not be read
 			data.restOffsets.clear();
 			data.restRotations.clear();
+			data.sourceMaterialsBySourceId.clear();
+			data.sourceMaterialsByIndex.clear();
+			data.hasAssetMaterialDefaults = false;
 			vec2 centroid = computeClusterCentroid(cluster);
 			for (Entity e : cluster.entities)
 			{
@@ -349,6 +376,28 @@ namespace WeirdEngine::Tools::SceneEd
 					data.restOffsets.push_back(vec2(0.0f));
 					data.restRotations.push_back(0.0f);
 				}
+
+				ClusterEntityMaterialDefaults matDef;
+				if (m_ctx.registry->hasComponent<Shape>(e))
+				{
+					matDef.hasShape = true;
+					matDef.shapeMaterial = m_ctx.registry->getComponent<Shape>(e).material;
+				}
+				if (m_ctx.registry->hasComponent<Dot>(e))
+				{
+					matDef.hasDot = true;
+					matDef.dotMaterial = static_cast<uint16_t>(m_ctx.registry->getComponent<Dot>(e).materialId);
+				}
+				if (m_ctx.registry->hasComponent<TextRenderer>(e))
+				{
+					matDef.hasText = true;
+					matDef.textMaterial = m_ctx.registry->getComponent<TextRenderer>(e).material;
+				}
+				if (Entity srcId = cluster.getSourceEntityId(e); srcId != INVALID_ENTITY)
+				{
+					data.sourceMaterialsBySourceId[srcId] = matDef;
+				}
+				data.sourceMaterialsByIndex.push_back(matDef);
 			}
 		}
 
@@ -461,7 +510,7 @@ namespace WeirdEngine::Tools::SceneEd
 		ShapeBindingSystem::update(*m_ctx.registry);
 	}
 
-	bool SceneOperations::reloadCluster(uint32_t clusterId)
+	bool SceneOperations::reloadCluster(uint32_t clusterId, bool markSceneDirty)
 	{
 		if (!m_ctx.services)
 		{
@@ -481,12 +530,18 @@ namespace WeirdEngine::Tools::SceneEd
 			return false;
 		}
 
+		const std::string originalAssetPath = cluster->assetPath;
 		std::unordered_set<Entity> oldClusterEntities(cluster->entities.begin(), cluster->entities.end());
 		std::string resolvedStr = resolved.string();
 		std::unordered_map<Entity, Entity> oldToNew;
 		if (!m_ctx.services->clusters().reloadInstance(clusterId, resolvedStr, &oldToNew))
 		{
 			return false;
+		}
+		cluster = m_ctx.services->clusters().getById(clusterId);
+		if (cluster)
+		{
+			cluster->assetPath = originalAssetPath;
 		}
 
 		// Remap selection and editor groups onto the newly spawned cluster entities
@@ -547,14 +602,23 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		m_ctx.worldRenderContext->shapesNeedUpdate = true;
-		m_ctx.isSceneDirty = true;
-		m_pendingUndoSync = true;
-		refreshMissingAssets(false);
-		Logger::log("[SceneEditor] Reloaded cluster " + cluster->name + " from " + resolvedStr);
+		if (!markSceneDirty && !m_ctx.isSceneDirty && !m_undoHistory.isDirty())
+		{
+			refreshMissingAssets(false);
+			resetUndoBaseline(false);
+		}
+		else
+		{
+			m_ctx.isSceneDirty = true;
+			m_pendingUndoSync = true;
+			refreshMissingAssets(false);
+		}
+		Logger::log("[SceneEditor] Reloaded cluster " + (cluster ? cluster->name : std::to_string(clusterId)) +
+					" from " + resolvedStr);
 		return true;
 	}
 
-	int SceneOperations::reloadClustersFromAsset(const std::string& assetPath)
+	int SceneOperations::reloadClustersFromAsset(const std::string& assetPath, bool markSceneDirty)
 	{
 		if (!m_ctx.services)
 		{
@@ -579,7 +643,7 @@ namespace WeirdEngine::Tools::SceneEd
 		int count = 0;
 		for (uint32_t id : toReload)
 		{
-			if (reloadCluster(id))
+			if (reloadCluster(id, markSceneDirty))
 			{
 				count++;
 			}

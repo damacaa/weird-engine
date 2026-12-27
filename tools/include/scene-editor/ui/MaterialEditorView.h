@@ -17,9 +17,15 @@ namespace WeirdEngine::Tools::SceneEd
 		static std::string getMaterialName(uint16_t id, const EditorContext& ctx);
 		static bool renderMaterialSelector(const char* label, uint16_t& currentMat, const EditorContext& ctx);
 		static bool renderMaterialSelector(const char* label, unsigned int& currentMat, const EditorContext& ctx);
-		static void reassignClusterMaterial(ClusterInstance& cluster, uint16_t sourceMat, uint16_t targetMat,
-											EditorContext& ctx);
+		static ClusterEntityMaterialDefaults resolveClusterEntitySourceMaterials(const ClusterInstance& cluster,
+																				 const ClusterRestData& restData,
+																				 Entity entity, size_t entityIndex,
+																				 Registry& registry);
+		static void reassignClusterMaterial(ClusterInstance& cluster, const ClusterRestData& restData,
+											uint16_t sourceMat, uint16_t targetMat, EditorContext& ctx);
 		static void setClusterAllMaterials(ClusterInstance& cluster, uint16_t targetMat, EditorContext& ctx);
+		static void resetClusterMaterials(ClusterInstance& cluster, const ClusterRestData& restData,
+										  EditorContext& ctx);
 
 		void renderMaterialsTab(EditorContext& ctx);
 	};

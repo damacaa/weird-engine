@@ -106,7 +106,6 @@ namespace WeirdEngine::Tools::SceneEd
 		m_ctx.missingShapeAssetRefs.clear();
 		m_ctx.currentScenePath.clear();
 		m_ctx.isSceneDirty = false;
-		m_ctx.sceneUpdatedFromAssets = false;
 		m_ctx.hasShiftAnchor = false;
 		m_ctx.hasPendingShift = false;
 		m_ctx.renamingGroupId = 0;
@@ -162,10 +161,8 @@ namespace WeirdEngine::Tools::SceneEd
 		syncAllConstraintsClusterMembership();
 		m_ctx.currentScenePath = path;
 		m_ctx.isSceneDirty = false;
-		m_ctx.sceneUpdatedFromAssets = false;
 
-		// Restore editor groups from scene file before any cluster auto-reloads so entity remapping updates them
-		// cleanly
+		// Restore editor groups from scene file (entity IDs are already remapped by SceneSerializer::load)
 		try
 		{
 			std::ifstream inFile(path);
@@ -278,10 +275,7 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		cleanGroups();
 
-		// Check if any cluster instance's asset file on disk has been modified since the scene was saved
-		std::error_code sceneTimeEc;
-		auto sceneWriteTime = std::filesystem::last_write_time(path, sceneTimeEc);
-		std::vector<uint32_t> clustersToAutoReload;
+		// Record current cluster asset timestamps so live hot-reloading works without triggering a duplicate reload
 		for (const auto& c : m_ctx.services->clusters().getAll())
 		{
 			if (c.assetPath.empty())
@@ -290,25 +284,14 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 			std::filesystem::path resolved = resolveClusterPath(c.assetPath);
 			std::error_code ec;
-			if (std::filesystem::exists(resolved, ec) && !ec)
+			if (std::filesystem::is_regular_file(resolved, ec) && !ec)
 			{
 				auto assetWriteTime = std::filesystem::last_write_time(resolved, ec);
 				if (!ec)
 				{
 					std::string normPath = ShapeService::normalizePath(resolved.string());
 					m_ctx.clusterAssetWriteTimes[normPath] = assetWriteTime;
-					if (!sceneTimeEc && assetWriteTime > sceneWriteTime)
-					{
-						clustersToAutoReload.push_back(c.id);
-					}
 				}
-			}
-		}
-		for (uint32_t cId : clustersToAutoReload)
-		{
-			if (reloadCluster(cId))
-			{
-				m_ctx.sceneUpdatedFromAssets = true;
 			}
 		}
 
@@ -345,7 +328,6 @@ namespace WeirdEngine::Tools::SceneEd
 		m_ctx.services->serialization().saveScene(finalPath);
 		m_ctx.currentScenePath = finalPath;
 		m_ctx.isSceneDirty = false;
-		m_ctx.sceneUpdatedFromAssets = false;
 		m_ctx.project.scanAssets();
 
 		// Persist editor groups in scene file
@@ -416,14 +398,7 @@ namespace WeirdEngine::Tools::SceneEd
 		std::string docName = !m_ctx.currentScenePath.empty()
 								  ? std::filesystem::path(m_ctx.currentScenePath).filename().string()
 								  : "Untitled Scene";
-		std::string customMessage;
-		if (m_ctx.sceneUpdatedFromAssets)
-		{
-			customMessage = "Cluster assets referenced by \"" + docName +
-							"\" were updated since the scene was last saved.\nSave the updated scene before leaving?";
-		}
-		m_ctx.unsavedPrompt.request(m_ctx.isSceneDirty, std::move(docName), std::move(action),
-									std::move(customMessage));
+		m_ctx.unsavedPrompt.request(m_ctx.isSceneDirty, std::move(docName), std::move(action));
 	}
 
 	void SceneOperations::saveBeforeProceed(std::function<void()> action)
@@ -490,7 +465,6 @@ namespace WeirdEngine::Tools::SceneEd
 					toggleSimulation();
 				}
 				m_ctx.isSceneDirty = false;
-				m_ctx.sceneUpdatedFromAssets = false;
 				m_undoHistory.markClean();
 			});
 	}
@@ -1082,7 +1056,6 @@ namespace WeirdEngine::Tools::SceneEd
 		state.missingShapeAssetRefs = m_ctx.missingShapeAssetRefs;
 		state.playGravity = m_ctx.playGravity;
 		state.playDamping = m_ctx.playDamping;
-		state.sceneUpdatedFromAssets = m_ctx.sceneUpdatedFromAssets;
 
 		state.selectedEntity = m_ctx.selectedEntity;
 		state.selectedClusterId = m_ctx.selectedClusterId;
@@ -1131,7 +1104,6 @@ namespace WeirdEngine::Tools::SceneEd
 		m_ctx.clusterRestData = state.clusterRestData;
 		m_ctx.playGravity = state.playGravity;
 		m_ctx.playDamping = state.playDamping;
-		m_ctx.sceneUpdatedFromAssets = state.sceneUpdatedFromAssets;
 
 		m_ctx.groups.clear();
 		m_ctx.nextGroupId = 1;

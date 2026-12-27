@@ -273,7 +273,7 @@ namespace WeirdEngine
 		if (!state.tempSessionFilePath.empty() && std::filesystem::exists(state.tempSessionFilePath))
 		{
 			m_sceneOps.newScene();
-			SceneSerializer::load(*this, state.tempSessionFilePath, nullptr, true, nullptr, &newToSaved);
+			SceneSerializer::load(*this, state.tempSessionFilePath, nullptr, true, nullptr, &newToSaved, false);
 			ShapeBindingSystem::update(*m_context.registry);
 			m_sceneOps.syncAllConstraintsClusterMembership();
 		}

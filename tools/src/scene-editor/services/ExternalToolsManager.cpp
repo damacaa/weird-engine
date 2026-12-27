@@ -207,7 +207,7 @@ namespace WeirdEngine::Tools::SceneEd
 
 		for (const auto& assetPath : modifiedClusterAssets)
 		{
-			m_sceneOps.reloadClustersFromAsset(assetPath);
+			m_sceneOps.reloadClustersFromAsset(assetPath, false);
 		}
 
 		m_sceneOps.refreshMissingAssets(false);

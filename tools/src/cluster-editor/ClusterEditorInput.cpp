@@ -1243,7 +1243,7 @@ namespace WeirdEngine::Tools
 	void ClusterEditor::paintBallAtMouseNoUndo()
 	{
 		Entity hit = pickBallAtMouse();
-		if (!isValidEntityId(hit))
+		if (!isValidEntityId(hit) || !m_tempRegistry->hasComponent<Dot>(hit))
 		{
 			return;
 		}

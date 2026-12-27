@@ -1399,7 +1399,10 @@ namespace WeirdEngine
 						break;
 				}
 
-				injectedCode = "#define HAS_CUSTOM_BACKGROUND\n" + injectedCode;
+				if (!injectedCode.empty())
+				{
+					injectedCode = "#define HAS_CUSTOM_BACKGROUND\n" + injectedCode;
+				}
 				m_defaultBackgroundShader.setFragmentIncludeCode(0, injectedCode);
 			}
 

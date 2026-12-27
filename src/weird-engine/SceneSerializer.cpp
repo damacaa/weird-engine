@@ -391,6 +391,24 @@ namespace WeirdEngine
 			j["materials2D"] = materialsJson;
 		}
 
+		// Save background parameters
+		{
+			const auto& bg = scene.m_background;
+			json bgJson;
+			bgJson["type"] = static_cast<int>(bg.type);
+			bgJson["primaryColor"] = {bg.primaryColor.r, bg.primaryColor.g, bg.primaryColor.b, bg.primaryColor.a};
+			bgJson["secondaryColor"] = {bg.secondaryColor.r, bg.secondaryColor.g, bg.secondaryColor.b,
+										bg.secondaryColor.a};
+			bgJson["scale"] = bg.scale;
+			bgJson["intensity"] = bg.intensity;
+			bgJson["parallax"] = bg.parallax;
+			if (!bg.customShaderCode.empty())
+			{
+				bgJson["customShaderCode"] = bg.customShaderCode;
+			}
+			j["background"] = std::move(bgJson);
+		}
+
 		return j;
 	}
 
@@ -1272,6 +1290,32 @@ namespace WeirdEngine
 					}
 				}
 			}
+		}
+
+		// Restore background parameters (only when loading a full scene, not an asset cluster)
+		if (outEntities == nullptr && j.contains("background") && j["background"].is_object())
+		{
+			const auto& bgj = j["background"];
+			auto& bg = scene.m_background;
+
+			const int rawType = bgj.value("type", static_cast<int>(BackgroundType::Grid));
+			const int clampedType = std::clamp(rawType, 0, static_cast<int>(BackgroundType::Custom));
+			bg.type = static_cast<BackgroundType>(clampedType);
+
+			if (bgj.contains("primaryColor") && bgj["primaryColor"].is_array() && bgj["primaryColor"].size() >= 4)
+			{
+				bg.primaryColor = vec4(bgj["primaryColor"][0].get<float>(), bgj["primaryColor"][1].get<float>(),
+									   bgj["primaryColor"][2].get<float>(), bgj["primaryColor"][3].get<float>());
+			}
+			if (bgj.contains("secondaryColor") && bgj["secondaryColor"].is_array() && bgj["secondaryColor"].size() >= 4)
+			{
+				bg.secondaryColor = vec4(bgj["secondaryColor"][0].get<float>(), bgj["secondaryColor"][1].get<float>(),
+										 bgj["secondaryColor"][2].get<float>(), bgj["secondaryColor"][3].get<float>());
+			}
+			bg.scale = bgj.value("scale", bg.scale);
+			bg.intensity = bgj.value("intensity", bg.intensity);
+			bg.parallax = bgj.value("parallax", bg.parallax);
+			bg.customShaderCode = bgj.value("customShaderCode", std::string{});
 		}
 
 		// Automatically refresh loaded cluster instances from their referenced .weirdcluster assets on disk

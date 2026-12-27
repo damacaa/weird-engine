@@ -113,9 +113,9 @@ namespace
 
 		// Reload both clusters directly from their .weirdcluster assets (whose bodies are all Dynamic):
 		// scene overrides must survive cluster reloads even when template entity ordering differs.
-		require(services.clusters().reloadInstance(amebaId, ASSETS_PATH "Organisms/ameba.weirdcluster"),
+		require(services.clusters().reloadInstance(amebaId, ASSETS_PATH "organisms/ameba.weirdcluster"),
 				"ameba_1 must reload from ameba.weirdcluster.");
-		require(services.clusters().reloadInstance(manId, ASSETS_PATH "Organisms/man.weirdcluster"),
+		require(services.clusters().reloadInstance(manId, ASSETS_PATH "organisms/man.weirdcluster"),
 				"man_2 must reload from man.weirdcluster.");
 
 		ameba = services.clusters().getById(amebaId);
@@ -141,7 +141,7 @@ namespace
 				"man_2 local-named 'head' must remain BodyType::Fixed after cluster reload.");
 
 		// Second reload + snapshot roundtrip must preserve the Fixed anchor idempotently.
-		require(services.clusters().reloadInstance(amebaId, ASSETS_PATH "Organisms/ameba.weirdcluster"),
+		require(services.clusters().reloadInstance(amebaId, ASSETS_PATH "organisms/ameba.weirdcluster"),
 				"ameba_1 second reload must succeed.");
 		ameba = services.clusters().getById(amebaId);
 		require(countFixedInCluster(*ameba, fixedAmebaAfter, amebaFixedPosAfter) == 1,
@@ -1003,6 +1003,92 @@ namespace
 					"Fallback scene must keep external spring connected to baked dotA.");
 		}
 	}
+
+	void testSceneSerializerBackgroundRoundTrip()
+	{
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = false;
+		manager.setPhysicsSettings(settings);
+
+		WeirdRenderer::Display::width = 800;
+		WeirdRenderer::Display::height = 800;
+		manager.setAssetsPath(ASSETS_PATH);
+		manager.registerScene<InspectableScene<Scene>>("test-bg-src");
+		manager.loadScene("test-bg-src");
+
+		nlohmann::json savedJson;
+		const std::string customCode = "vec3 getBackground(vec2 uv, vec2 worldPos) { return u_bgPrimaryColor.rgb; }";
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& bg = scene.services->render().getBackground();
+			bg.type = BackgroundType::Custom;
+			bg.primaryColor = vec4(0.12f, 0.34f, 0.56f, 0.78f);
+			bg.secondaryColor = vec4(0.81f, 0.62f, 0.43f, 0.94f);
+			bg.scale = 3.25f;
+			bg.intensity = 1.75f;
+			bg.parallax = 0.25f;
+			bg.customShaderCode = customCode;
+			savedJson = SceneSerializer::serializeToJson(scene);
+		}
+
+		require(savedJson.contains("background") && savedJson["background"].is_object(),
+				"Serialized scene JSON must include a background object.");
+
+		manager.registerScene<InspectableScene<Scene>>("test-bg-dst");
+		manager.loadScene("test-bg-dst");
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			SceneSerializer::loadFromJson(scene, savedJson, "");
+			const auto& bg = scene.services->render().getBackground();
+			require(bg.type == BackgroundType::Custom, "Background type must round-trip.");
+			require(std::abs(bg.primaryColor.r - 0.12f) < 1e-4f && std::abs(bg.primaryColor.g - 0.34f) < 1e-4f &&
+						std::abs(bg.primaryColor.b - 0.56f) < 1e-4f && std::abs(bg.primaryColor.a - 0.78f) < 1e-4f,
+					"Background primaryColor must round-trip.");
+			require(std::abs(bg.secondaryColor.r - 0.81f) < 1e-4f && std::abs(bg.secondaryColor.g - 0.62f) < 1e-4f &&
+						std::abs(bg.secondaryColor.b - 0.43f) < 1e-4f && std::abs(bg.secondaryColor.a - 0.94f) < 1e-4f,
+					"Background secondaryColor must round-trip.");
+			require(std::abs(bg.scale - 3.25f) < 1e-4f, "Background scale must round-trip.");
+			require(std::abs(bg.intensity - 1.75f) < 1e-4f, "Background intensity must round-trip.");
+			require(std::abs(bg.parallax - 0.25f) < 1e-4f, "Background parallax must round-trip.");
+			require(bg.customShaderCode == customCode, "Background customShaderCode must round-trip.");
+		}
+
+		// Verify sub-load (outEntities != nullptr) does NOT overwrite scene background
+		manager.registerScene<InspectableScene<Scene>>("test-bg-sub");
+		manager.loadScene("test-bg-sub");
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& bg = scene.services->render().getBackground();
+			bg.type = BackgroundType::Solid;
+			bg.primaryColor = vec4(0.9f, 0.1f, 0.2f, 1.0f);
+			bg.scale = 7.0f;
+			bg.customShaderCode.clear();
+
+			std::vector<Entity> loaded;
+			SceneSerializer::loadFromJson(scene, savedJson, "", nullptr, false, &loaded);
+			require(bg.type == BackgroundType::Solid && std::abs(bg.scale - 7.0f) < 1e-4f &&
+						bg.customShaderCode.empty(),
+					"Sub-load with outEntities must not overwrite scene background.");
+		}
+
+		// Verify JSON without background leaves defaults untouched
+		manager.registerScene<InspectableScene<Scene>>("test-bg-missing");
+		manager.loadScene("test-bg-missing");
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			const BackgroundParams expected = scene.services->render().getBackground();
+			nlohmann::json noBgJson = savedJson;
+			noBgJson.erase("background");
+			SceneSerializer::loadFromJson(scene, noBgJson, "");
+			const auto& bg = scene.services->render().getBackground();
+			require(bg.type == expected.type && std::abs(bg.scale - expected.scale) < 1e-4f &&
+						std::abs(bg.intensity - expected.intensity) < 1e-4f &&
+						std::abs(bg.parallax - expected.parallax) < 1e-4f &&
+						bg.customShaderCode == expected.customShaderCode,
+					"Loading scene JSON without background must leave defaults untouched.");
+		}
+	}
 } // namespace
 
 int main(int argc, char** argv)
@@ -1021,5 +1107,6 @@ int main(int argc, char** argv)
 			{"ShapeParamBindingsClusterLifecycle-threaded", []() { testShapeParamBindingsClusterLifecycle(true); }},
 			{"SceneLoadAutoRefreshesClusters-single", []() { testSceneLoadAutoRefreshesClusters(false); }},
 			{"SceneLoadAutoRefreshesClusters-threaded", []() { testSceneLoadAutoRefreshesClusters(true); }},
+			{"SceneSerializerBackgroundRoundTrip", testSceneSerializerBackgroundRoundTrip},
 		});
 }

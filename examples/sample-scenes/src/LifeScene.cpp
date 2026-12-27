@@ -60,7 +60,7 @@ namespace LifeSceneNamespace
 
 	void spawnOrganismsSystem(Registry& registry, ServiceProvider& services)
 	{
-		const std::filesystem::path organismsDir(services.resources().assetPath("Organisms"));
+		const std::filesystem::path organismsDir(services.resources().assetPath("organisms"));
 		if (std::filesystem::exists(organismsDir))
 		{
 			std::vector<std::filesystem::path> organismFiles;

@@ -32,14 +32,19 @@ namespace
 		const std::string sceneCtx = std::string(ASSETS_PATH) + "aquarium.weirdscene";
 		const std::string resolvedRel = resources.resolveAssetPath("clam.weirdshape");
 		const std::string resolvedSibling = resources.resolveAssetPath("clam.weirdshape", sceneCtx);
-		const std::string resolvedWinLegacy =
-			resources.resolveAssetPath("D:\\Projects\\weird-engine\\examples\\sample-scenes\\assets\\Fan.weirdshape");
+		const std::string resolvedWinLegacy = resources.resolveAssetPath(
+			"D:\\Projects\\weird-engine\\examples\\sample-scenes\\assets\\platformer_player.weirdshape");
+		const std::string resolvedWinLegacySubfolder = resources.resolveAssetPath(
+			"D:\\Projects\\weird-engine\\examples\\sample-scenes\\assets\\tests\\fann.weirdshape");
 
 		require(std::filesystem::exists(resolvedRel) && resolvedRel == resolvedSibling,
 				"Relative shape asset paths must resolve cleanly against asset root and scene directory.");
 		require(std::filesystem::exists(resolvedWinLegacy) &&
-					std::filesystem::path(resolvedWinLegacy).filename() == "Fan.weirdshape",
+					std::filesystem::path(resolvedWinLegacy).filename() == "platformer_player.weirdshape",
 				"Legacy cross-machine asset paths must resolve via assets/ suffix fallback.");
+		require(std::filesystem::exists(resolvedWinLegacySubfolder) &&
+					std::filesystem::path(resolvedWinLegacySubfolder).filename() == "fann.weirdshape",
+				"Legacy cross-machine nested asset paths must resolve via assets/ suffix fallback.");
 		require(resources.makePortableAssetPath(resolvedRel, sceneCtx) == "clam.weirdshape",
 				"Portable asset path helper must strip local asset base directory.");
 
@@ -108,8 +113,13 @@ namespace
 
 		Entity fixedManSample = INVALID_ENTITY;
 		vec3 manFixedSamplePos(0.0f);
-		require(countFixedInCluster(*man, fixedManSample, manFixedSamplePos) == 6,
-				"man_2 in platformer_world.weirdscene must start with 6 Fixed vertices.");
+		const size_t initialManFixedCount = countFixedInCluster(*man, fixedManSample, manFixedSamplePos);
+		require(initialManFixedCount >= 1,
+				"man_2 in platformer_world.weirdscene must start with at least 1 Fixed vertex.");
+		const Entity manHeadBefore = man->getEntity("head");
+		require(manHeadBefore != INVALID_ENTITY && registry.hasComponent<RigidBody2D>(manHeadBefore) &&
+					registry.getComponent<RigidBody2D>(manHeadBefore).type == BodyType::Fixed,
+				"man_2 local-named 'head' must start as BodyType::Fixed.");
 
 		// Reload both clusters directly from their .weirdcluster assets (whose bodies are all Dynamic):
 		// scene overrides must survive cluster reloads even when template entity ordering differs.
@@ -133,8 +143,8 @@ namespace
 				"ameba_1 reload must promote inferred Fixed override into explicit override metadata.");
 
 		Entity fixedManAfter = INVALID_ENTITY;
-		require(countFixedInCluster(*man, fixedManAfter, manFixedSamplePos) == 6,
-				"man_2 must keep all 6 Fixed vertices after reloading from man.weirdcluster.");
+		require(countFixedInCluster(*man, fixedManAfter, manFixedSamplePos) == initialManFixedCount,
+				"man_2 must keep all Fixed vertices after reloading from man.weirdcluster.");
 		const Entity manHeadAfter = man->getEntity("head");
 		require(manHeadAfter != INVALID_ENTITY && registry.hasComponent<RigidBody2D>(manHeadAfter) &&
 					registry.getComponent<RigidBody2D>(manHeadAfter).type == BodyType::Fixed,

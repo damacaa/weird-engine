@@ -96,6 +96,7 @@ namespace MenuSceneNamespace
 					{"MUSIC", "Original Music Scene visualizer", "launch_scene", "music"},
 					{"INSTRUMENTS", "Interactive synthesizer & instrument playground", "launch_scene", "instruments"},
 					{"STRESS TEST", "", "launch_scene", "destroy-test"},
+					{"EMPTY", "", "launch_scene", "empty"},
 				}},
 			MenuCategory{"MUSIC", std::move(musicItems)},
 			MenuCategory{"SETTINGS",

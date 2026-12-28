@@ -20,6 +20,17 @@
 
 using namespace WeirdEngine;
 
+class EmptyDebugScene : public WeirdEngine::Scene2D
+{
+private:
+public:
+	EmptyDebugScene()
+	{
+		addStartSystem(GlobalSystems::enableDebugOptionsSystem);
+		addUpdateSystem(GlobalSystems::sceneControlSystem);
+	}
+};
+
 int main(int argc, char* argv[])
 {
 	SceneManager& sceneManager = SceneManager::getInstance();
@@ -36,6 +47,8 @@ int main(int argc, char* argv[])
 	sceneManager.registerScene<CollisionScene>("collisions");
 	sceneManager.registerScene<ImageScene>("image");
 	sceneManager.registerScene<TetrominoScene>("tetrominoes");
+	sceneManager.registerScene<EmptyDebugScene>("empty", ASSETS_PATH "tests/example.weirdscene");
+
 	// sceneManager.registerScene<CollisionHandlingScene>("collision-handling");
 
 	// Stress tests / benchmarks (commented out due to runtime shader rebuild overhead)

@@ -190,8 +190,7 @@ namespace WeirdEngine::Tools
 		{
 			const ImVec2 mp = ImGui::GetIO().MousePos;
 			drawTextPill(drawList, ImVec2(mp.x + 14.0f, mp.y - 24.0f), IM_COL32(42, 30, 14, 230),
-						 IM_COL32(240, 185, 70, 230), IM_COL32(255, 235, 185, 255),
-						 "Driven by bindings (move bound dot)");
+						 IM_COL32(240, 185, 70, 230), IM_COL32(255, 235, 185, 255), "Driven by bindings");
 		}
 	}
 
@@ -796,11 +795,21 @@ namespace WeirdEngine::Tools
 			const auto& bindings = m_tempRegistry->getComponent<ShapeParamBindings>(m_selectedShape);
 			std::unordered_set<Entity> markedA;
 			std::unordered_set<Entity> markedB;
+			std::unordered_set<Entity> markedSourceShapes;
 			for (const auto& slot : bindings.slots)
 			{
 				if (slot.source == ShapeParamBindingSource::None)
 					continue;
 				const Entity eA = (slot.entityA == INVALID_ENTITY) ? m_selectedShape : slot.entityA;
+				if (bindingUsesShapeParam(slot.source))
+				{
+					if (eA != m_selectedShape && m_tempRegistry->isEntityAlive(eA) &&
+						m_tempRegistry->hasComponent<Shape>(eA) && markedSourceShapes.insert(eA).second)
+					{
+						drawShapeOutlineOverlay(drawList, cam, eA, IM_COL32(90, 220, 255, 220), 2.0f, true);
+					}
+					continue;
+				}
 				const bool usesB = bindingUsesEntityB(slot.source);
 				const Entity eB =
 					usesB ? ((slot.entityB == INVALID_ENTITY) ? m_selectedShape : slot.entityB) : INVALID_ENTITY;
@@ -838,9 +847,11 @@ namespace WeirdEngine::Tools
 
 		const bool pickingB = (m_bindingPick.slotIndex == -1 && m_bindingPick.presetEntityA != INVALID_ENTITY) ||
 							  (m_bindingPick.slotIndex >= 0 && m_bindingPick.targetSlotAB == 1);
+		const char* pickPrompt = m_bindingPick.pickShape ? "Pick Shape for binding (Esc/RMB cancel)"
+														 : (pickingB ? "Pick Dot B for binding (Esc/RMB cancel)"
+																	 : "Pick Dot A for binding (Esc/RMB cancel)");
 		drawTextPill(drawList, ImVec2(viewportLeft() + 14.0f, viewportTop() + 10.0f), IM_COL32(18, 34, 44, 235),
-					 IM_COL32(85, 200, 240, 240), IM_COL32(220, 245, 255, 255),
-					 pickingB ? "Pick Dot B for binding (Esc/RMB cancel)" : "Pick Dot A for binding (Esc/RMB cancel)");
+					 IM_COL32(85, 200, 240, 240), IM_COL32(220, 245, 255, 255), pickPrompt);
 
 		if (m_bindingPick.presetEntityA != INVALID_ENTITY && hasTransform(m_bindingPick.presetEntityA))
 		{
@@ -851,13 +862,24 @@ namespace WeirdEngine::Tools
 
 		if (isMouseInViewport())
 		{
-			const Entity hover = pickBallAtMouse();
-			if (isValidEntityId(hover) && hasTransform(hover))
+			if (m_bindingPick.pickShape)
 			{
-				const vec2 wH(m_tempRegistry->getComponent<Transform>(hover).position);
-				const ImVec2 sH = worldToImGuiScreen(cam, wH);
-				drawList->AddCircle(sH, 16.0f, pickingB ? IM_COL32(255, 195, 75, 255) : IM_COL32(90, 220, 255, 255), 0,
-									2.5f);
+				const Entity hoverShape = pickShapeAtMouse();
+				if (isValidEntityId(hoverShape))
+				{
+					drawShapeOutlineOverlay(drawList, cam, hoverShape, IM_COL32(90, 220, 255, 255), 2.5f);
+				}
+			}
+			else
+			{
+				const Entity hover = pickBallAtMouse();
+				if (isValidEntityId(hover) && hasTransform(hover))
+				{
+					const vec2 wH(m_tempRegistry->getComponent<Transform>(hover).position);
+					const ImVec2 sH = worldToImGuiScreen(cam, wH);
+					drawList->AddCircle(sH, 16.0f, pickingB ? IM_COL32(255, 195, 75, 255) : IM_COL32(90, 220, 255, 255),
+										0, 2.5f);
+				}
 			}
 		}
 	}

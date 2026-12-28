@@ -10,6 +10,7 @@
 #include "weird-engine/math/Default2DSDFs.h"
 #include "weird-engine/math/Default3DSDFs.h"
 #include "weird-engine/services/ClusterService.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-renderer/components/Shape.h"
 
 namespace WeirdEngine::Tools::Shared
@@ -307,6 +308,7 @@ namespace WeirdEngine::Tools::Shared
 					cb.onBeforeEdit();
 				std::copy(customData->defaultParameters.begin(), customData->defaultParameters.end(), s.parameters);
 				registry.setComponentDirty(s);
+				ShapeBindingSystem::update(registry);
 				worldRenderContext.shapesNeedUpdate = true;
 				if (cb.onModified)
 					cb.onModified(ClusterOverrideFlag::ShapeParameters);
@@ -377,6 +379,7 @@ namespace WeirdEngine::Tools::Shared
 					}
 				}
 				registry.setComponentDirty(s);
+				ShapeBindingSystem::update(registry);
 				if (cb.onModified)
 					cb.onModified(ClusterOverrideFlag::ShapeParameters);
 			}

@@ -22,9 +22,22 @@
 
 namespace WeirdEngine
 {
-	nlohmann::json SceneSerializer::serializeToJson(Scene& scene, const std::string& referencePath)
+	nlohmann::json SceneSerializer::serializeToJson(Scene& scene, const std::string& referencePath,
+													const std::unordered_map<Entity, Entity>* entityIdOverrides)
 	{
 		using json = nlohmann::json;
+
+		auto mapId = [&](Entity e) -> Entity
+		{
+			if (entityIdOverrides && e != INVALID_ENTITY)
+			{
+				if (auto it = entityIdOverrides->find(e); it != entityIdOverrides->end())
+				{
+					return it->second;
+				}
+			}
+			return e;
+		};
 
 		json j;
 		j["version"] = 2;
@@ -59,7 +72,7 @@ namespace WeirdEngine
 				if (entityMap.find(e) == entityMap.end())
 				{
 					entityMap[e] = json::object();
-					entityMap[e]["id"] = e;
+					entityMap[e]["id"] = mapId(e);
 				}
 				return entityMap[e];
 			};
@@ -133,11 +146,15 @@ namespace WeirdEngine
 						};
 						if (s.entityA != INVALID_ENTITY)
 						{
-							sj["entityA"] = s.entityA;
+							sj["entityA"] = mapId(s.entityA);
 						}
 						if (bindingUsesEntityB(s.source) && s.entityB != INVALID_ENTITY)
 						{
-							sj["entityB"] = s.entityB;
+							sj["entityB"] = mapId(s.entityB);
+						}
+						if (bindingUsesShapeParam(s.source))
+						{
+							sj["sourceParam"] = static_cast<int>(s.sourceParam);
 						}
 						if (s.source == ShapeParamBindingSource::LocalPosX ||
 							s.source == ShapeParamBindingSource::LocalPosY || s.offsetY != 0.0f)
@@ -222,18 +239,24 @@ namespace WeirdEngine
 					{"text", tr.text}, {"material", tr.material}, {"width", tr.width}, {"height", tr.height}};
 			}
 
-			// Save entities in deterministic ID order (SDF evaluation order is persisted explicitly via Shape::layer
-			// and Shape::order).
+			// Save entities in deterministic serialized-ID order (SDF evaluation order is persisted explicitly via
+			// Shape::layer and Shape::order).
+			std::vector<std::pair<Entity, Entity>> orderedEntities;
+			orderedEntities.reserve(entityMap.size());
 			for (Entity e = 0; e < scene.m_registry.getEntityCount(); ++e)
 			{
 				if (isBlacklisted(e))
 					continue;
-
-				auto it = entityMap.find(e);
-				if (it == entityMap.end())
-					continue;
-
-				entitiesJson.push_back(it->second);
+				if (entityMap.find(e) != entityMap.end())
+				{
+					orderedEntities.emplace_back(mapId(e), e);
+				}
+			}
+			std::sort(orderedEntities.begin(), orderedEntities.end(),
+					  [](const auto& a, const auto& b) { return a.first.id < b.first.id; });
+			for (const auto& [serializedId, runtimeEnt] : orderedEntities)
+			{
+				entitiesJson.push_back(entityMap[runtimeEnt]);
 			}
 		}
 
@@ -246,7 +269,7 @@ namespace WeirdEngine
 			{
 				if (isBlacklisted(entity))
 					continue;
-				namesJson.push_back({{"name", name}, {"entityId", entity}});
+				namesJson.push_back({{"name", name}, {"entityId", mapId(entity)}});
 			}
 			j["names"] = namesJson;
 		}
@@ -258,7 +281,7 @@ namespace WeirdEngine
 			{
 				if (isBlacklisted(entity) || tags.empty())
 					continue;
-				tagsJson.push_back({{"entityId", entity}, {"tags", tags}});
+				tagsJson.push_back({{"entityId", mapId(entity)}, {"tags", tags}});
 			}
 			j["entityTags"] = tagsJson;
 		}
@@ -280,7 +303,7 @@ namespace WeirdEngine
 				for (Entity e : cluster.entities)
 				{
 					if (!isBlacklisted(e))
-						entitiesJson.push_back(e);
+						entitiesJson.push_back(mapId(e));
 				}
 				cj["entities"] = entitiesJson;
 
@@ -288,7 +311,7 @@ namespace WeirdEngine
 				for (const auto& [localName, e] : cluster.localNames)
 				{
 					if (!isBlacklisted(e))
-						namesJson[localName] = e;
+						namesJson[localName] = mapId(e);
 				}
 				cj["names"] = namesJson;
 
@@ -306,7 +329,7 @@ namespace WeirdEngine
 					{
 						if (!isBlacklisted(e) && srcId != INVALID_ENTITY)
 						{
-							sourceIdsJson[std::to_string(e.id)] = srcId.id;
+							sourceIdsJson[std::to_string(mapId(e).id)] = srcId.id;
 						}
 					}
 					cj["sourceEntityIds"] = sourceIdsJson;
@@ -319,7 +342,7 @@ namespace WeirdEngine
 					{
 						if (!isBlacklisted(e) && mask != ClusterOverrideFlag::None)
 						{
-							overridesJson[std::to_string(e.id)] = mask;
+							overridesJson[std::to_string(mapId(e).id)] = mask;
 						}
 					}
 					cj["overrides"] = overridesJson;
@@ -342,8 +365,10 @@ namespace WeirdEngine
 					if (isBlacklisted(e))
 						continue;
 					auto& dc = distConstraintArray->getDataAtIdx(i);
-					distanceConstraintsJson.push_back(
-						{{"entity", e}, {"entityA", dc.entityA}, {"entityB", dc.entityB}, {"distance", dc.distance}});
+					distanceConstraintsJson.push_back({{"entity", mapId(e)},
+													   {"entityA", mapId(dc.entityA)},
+													   {"entityB", mapId(dc.entityB)},
+													   {"distance", dc.distance}});
 				}
 			}
 
@@ -357,9 +382,9 @@ namespace WeirdEngine
 					if (isBlacklisted(e))
 						continue;
 					auto& sp = springArray->getDataAtIdx(i);
-					springsJson.push_back({{"entity", e},
-										   {"entityA", sp.entityA},
-										   {"entityB", sp.entityB},
+					springsJson.push_back({{"entity", mapId(e)},
+										   {"entityA", mapId(sp.entityA)},
+										   {"entityB", mapId(sp.entityB)},
 										   {"distance", sp.restDistance},
 										   {"k", sp.stiffness}});
 				}
@@ -412,9 +437,10 @@ namespace WeirdEngine
 		return j;
 	}
 
-	void SceneSerializer::save(Scene& scene, const std::string& filename)
+	void SceneSerializer::save(Scene& scene, const std::string& filename,
+							   const std::unordered_map<Entity, Entity>* entityIdOverrides)
 	{
-		const nlohmann::json j = serializeToJson(scene, filename);
+		const nlohmann::json j = serializeToJson(scene, filename, entityIdOverrides);
 		std::filesystem::path filePath(filename);
 		if (filePath.has_parent_path())
 		{
@@ -867,6 +893,16 @@ namespace WeirdEngine
 
 					if (refBroken)
 						continue;
+
+					if (bindingUsesShapeParam(source))
+					{
+						if (!bj.contains("sourceParam") || !bj["sourceParam"].is_number_integer())
+							continue;
+						const int srcParam = bj["sourceParam"].get<int>();
+						if (srcParam < 0 || srcParam >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+							continue;
+						binding.sourceParam = static_cast<uint8_t>(srcParam);
+					}
 
 					const float defaultScale =
 						(source == ShapeParamBindingSource::MidPosX || source == ShapeParamBindingSource::MidPosY)

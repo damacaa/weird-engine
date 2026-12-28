@@ -128,6 +128,8 @@ namespace WeirdEngine::Tools
 		std::vector<BallInfo> m_balls;
 		std::vector<DistanceLink> m_links;
 		std::vector<Entity> m_shapes;
+		std::unordered_map<Entity, Entity> m_stableEntityIds;
+		uint32_t m_nextStableEntityId = 1;
 		Entity m_selectedShape = INVALID_ENTITY;
 		Entity m_boundaryOutside = INVALID_ENTITY;
 		Entity m_boundaryInside = INVALID_ENTITY;
@@ -149,6 +151,8 @@ namespace WeirdEngine::Tools
 			Entity selectedShape = INVALID_ENTITY;
 			std::unordered_map<Entity, std::string> names;
 			std::unordered_map<Entity, std::vector<std::string>> tags;
+			std::unordered_map<Entity, Entity> stableEntityIds;
+			uint32_t nextStableEntityId = 1;
 		};
 
 		struct ClusterUndoState
@@ -660,6 +664,12 @@ namespace WeirdEngine::Tools
 
 		void destroyClusterEntities();
 
+		Entity assignStableEntityId(Entity e);
+		void releaseStableEntityId(Entity e);
+		void syncStableEntityIdsFromLoaded(const std::unordered_map<Entity, Entity>& loadedSourceIds,
+										   bool resetCounter);
+		void ensureAllStableEntityIds();
+
 		void applyUndoState(const ClusterUndoState& state);
 
 		void applyGravitySettings();
@@ -822,6 +832,7 @@ namespace WeirdEngine::Tools
 		void setAllBallsDotRenderer(bool enabled);
 
 		std::string formatBallLabel(Entity e) const;
+		std::string formatShapeLabel(Entity e) const;
 
 		void handleBindingPickClick();
 

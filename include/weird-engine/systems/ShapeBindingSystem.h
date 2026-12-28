@@ -18,6 +18,9 @@ namespace WeirdEngine::ShapeBindingSystem
 			return;
 		}
 
+		bool hasShapeParamBindings = false;
+
+		// Pass 1: Evaluate all Transform-sourced bindings first so shape-to-shape bindings see up-to-date values.
 		registry.forEach<Shape, ShapeParamBindings>(
 			[&](Entity entity, Shape& shape, const ShapeParamBindings& bindings)
 			{
@@ -28,6 +31,11 @@ namespace WeirdEngine::ShapeBindingSystem
 					const ShapeParamBinding& b = bindings.slots[i];
 					if (b.source == ShapeParamBindingSource::None)
 					{
+						continue;
+					}
+					if (bindingUsesShapeParam(b.source))
+					{
+						hasShapeParamBindings = true;
 						continue;
 					}
 
@@ -149,6 +157,70 @@ namespace WeirdEngine::ShapeBindingSystem
 					registry.setComponentDirty(shape);
 				}
 			});
+
+		if (!hasShapeParamBindings)
+		{
+			return;
+		}
+
+		// Pass 2: Evaluate ShapeParam bindings with a bounded fixed-point loop so chained bindings
+		// (Transform -> Shape A -> Shape B -> Shape C) settle in the same frame regardless of entity order,
+		// while cycles terminate cleanly.
+		constexpr int MAX_SHAPE_PARAM_PASSES = 8;
+		for (int pass = 0; pass < MAX_SHAPE_PARAM_PASSES; ++pass)
+		{
+			bool anyPassChanged = false;
+
+			registry.forEach<Shape, ShapeParamBindings>(
+				[&](Entity entity, Shape& shape, const ShapeParamBindings& bindings)
+				{
+					bool changed = false;
+
+					for (size_t i = 0; i < ShapeParamBindings::MAX_SLOTS; ++i)
+					{
+						const ShapeParamBinding& b = bindings.slots[i];
+						if (!bindingUsesShapeParam(b.source) || b.sourceParam >= ShapeParamBindings::MAX_SLOTS)
+						{
+							continue;
+						}
+
+						const Entity entA = (b.entityA == INVALID_ENTITY) ? entity : b.entityA;
+						if (entA == entity && b.sourceParam == i)
+						{
+							// Ignore self-referential same-slot binding to avoid feedback drift.
+							continue;
+						}
+						if (!registry.isEntityAlive(entA) || !registry.hasComponent<Shape>(entA))
+						{
+							continue;
+						}
+
+						const auto& srcShape = registry.getComponent<Shape>(entA);
+						const float value = srcShape.parameters[b.sourceParam] * b.scale + b.offset;
+						if (!std::isfinite(value))
+						{
+							continue;
+						}
+
+						if (std::abs(shape.parameters[i] - value) > 1e-6f)
+						{
+							shape.parameters[i] = value;
+							changed = true;
+							anyPassChanged = true;
+						}
+					}
+
+					if (changed && shape.hasCollisions)
+					{
+						registry.setComponentDirty(shape);
+					}
+				});
+
+			if (!anyPassChanged)
+			{
+				break;
+			}
+		}
 	}
 
 	inline void clearReferencesToEntity(Registry& registry, Entity target)

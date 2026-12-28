@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/ecs/Registry.h"
 #include "weird-engine/math/Default2DSDFs.h"
@@ -69,6 +70,8 @@ namespace WeirdEngine::Tools::Shared
 										bool& outHasNamedParams);
 
 	void offsetShapeParameters(Shape& s, ShapeService& shapeSvc, vec2 deltaOffset);
+
+	bool areShapePositionParamsBound(const Shape& s, const ShapeParamBindings& bindings, const ShapeService& shapeSvc);
 
 	struct CustomShapeMenuEntry
 	{

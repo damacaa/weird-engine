@@ -836,6 +836,20 @@ namespace WeirdEngine::Tools
 		return "Entity #" + std::to_string(e.id);
 	}
 
+	std::string ClusterEditor::formatShapeLabel(Entity e) const
+	{
+		if (m_tempSvc && m_tempSvc->names().hasName(e))
+		{
+			return m_tempSvc->names().getEntityName(e) + " (#" + std::to_string(e.id) + ")";
+		}
+		if (m_tempRegistry && m_tempSvc && m_tempRegistry->isEntityAlive(e) && m_tempRegistry->hasComponent<Shape>(e))
+		{
+			const auto& s = m_tempRegistry->getComponent<Shape>(e);
+			return Shared::getShapeDisplayName(s, m_tempSvc->shapes()) + " (#" + std::to_string(e.id) + ")";
+		}
+		return "Shape #" + std::to_string(e.id);
+	}
+
 	void ClusterEditor::renderSelectedShapeInspector()
 	{
 		if (!isValidEntityId(m_selectedShape) || !m_tempRegistry->isEntityAlive(m_selectedShape) ||
@@ -931,6 +945,20 @@ namespace WeirdEngine::Tools
 				if (m_tempRegistry->isEntityAlive(b.entity) && hasTransform(b.entity))
 				{
 					out.push_back({b.entity, formatBallLabel(b.entity)});
+				}
+			}
+			return out;
+		};
+		bindCb.getShapeCandidates = [&]() -> std::vector<Shared::ShapeBindingCandidate>
+		{
+			std::vector<Shared::ShapeBindingCandidate> out;
+			out.reserve(m_shapes.size());
+			for (Entity se : m_shapes)
+			{
+				if (se != m_selectedShape && m_tempRegistry->isEntityAlive(se) &&
+					m_tempRegistry->hasComponent<Shape>(se))
+				{
+					out.push_back({se, formatShapeLabel(se)});
 				}
 			}
 			return out;

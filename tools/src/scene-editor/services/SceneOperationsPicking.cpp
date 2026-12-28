@@ -664,6 +664,176 @@ namespace WeirdEngine::Tools::SceneEd
 		return {};
 	}
 
+	Entity SceneOperations::pickTransformEntityAtWorld(vec2 worldPos, float worldPerPixel) const
+	{
+		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
+		{
+			return INVALID_ENTITY;
+		}
+
+		const Entity camEntity = m_ctx.services->render().getCameraEntity();
+		if (worldPerPixel <= 0.0f && m_ctx.registry->hasComponent<Transform>(camEntity))
+		{
+			const auto& cam = m_ctx.registry->getComponent<Transform>(camEntity);
+			const float halfH = (std::max)(1.0f, static_cast<float>(WeirdRenderer::Display::height) * 0.5f);
+			worldPerPixel = std::abs(cam.position.z) / halfH;
+		}
+
+		const float pointTol = (worldPerPixel > 0.0f) ? (std::max)(0.45f, worldPerPixel * 14.0f) : 0.45f;
+		Entity bestEntity = INVALID_ENTITY;
+		float bestDist = pointTol;
+
+		if (auto transformArray = m_ctx.registry->getComponentArray<Transform>())
+		{
+			for (size_t i = 0; i < transformArray->getSize(); ++i)
+			{
+				Entity e = transformArray->getEntityAtIdx(i);
+				if (e == camEntity || m_ctx.registry->isEntityDestroyed(e) ||
+					m_ctx.services->serialization().isBlacklisted(e))
+				{
+					continue;
+				}
+				const vec2 pos(transformArray->getDataAtIdx(i).position);
+				const float dist = glm::distance(worldPos, pos);
+				if (dist <= bestDist)
+				{
+					bestDist = dist;
+					bestEntity = e;
+				}
+			}
+		}
+
+		if (bestEntity != INVALID_ENTITY)
+		{
+			return bestEntity;
+		}
+
+		if (auto textArray = m_ctx.registry->getComponentArray<TextRenderer>())
+		{
+			for (int i = static_cast<int>(textArray->getSize()) - 1; i >= 0; --i)
+			{
+				Entity e = textArray->getEntityAtIdx(i);
+				if (e == camEntity || m_ctx.registry->isEntityDestroyed(e) ||
+					!m_ctx.registry->hasComponent<Transform>(e) || m_ctx.services->serialization().isBlacklisted(e))
+				{
+					continue;
+				}
+				vec2 tMin, tMax;
+				if (computeTextWorldBounds(textArray->getDataAtIdx(i), m_ctx.registry->getComponent<Transform>(e), tMin,
+										   tMax) &&
+					isPointInAABB(worldPos, tMin, tMax))
+				{
+					return e;
+				}
+			}
+		}
+
+		if (auto shapeArray = m_ctx.registry->getComponentArray<Shape>())
+		{
+			const float edgeTol = (worldPerPixel > 0.0f) ? std::clamp(worldPerPixel * 4.0f, 0.03f, 0.18f) : 0.1f;
+			const float timeNow = m_ctx.services->time().time();
+			const Shared::Shape2DPickResult shapePick = Shared::pickShape2DAtWorld(
+				[&](auto&& visit)
+				{
+					for (size_t i = 0; i < shapeArray->getSize(); ++i)
+					{
+						Entity e = shapeArray->getEntityAtIdx(i);
+						if (e == camEntity || m_ctx.registry->isEntityDestroyed(e) ||
+							!m_ctx.registry->hasComponent<Transform>(e) ||
+							m_ctx.services->serialization().isBlacklisted(e))
+						{
+							continue;
+						}
+						visit(e, shapeArray->getDataAtIdx(i), i);
+					}
+				},
+				m_ctx.services->shapes(), worldPos, timeNow, edgeTol);
+
+			if (shapePick.insideEntity != INVALID_ENTITY)
+			{
+				return shapePick.insideEntity;
+			}
+			if (shapePick.edgeEntity != INVALID_ENTITY)
+			{
+				return shapePick.edgeEntity;
+			}
+			if (shapePick.unboundedEntity != INVALID_ENTITY)
+			{
+				return shapePick.unboundedEntity;
+			}
+		}
+
+		return INVALID_ENTITY;
+	}
+
+	Entity SceneOperations::pickShapeEntityAtWorld(vec2 worldPos, float worldPerPixel, Entity preferExclude) const
+	{
+		if (m_ctx.registry == nullptr || m_ctx.services == nullptr)
+		{
+			return INVALID_ENTITY;
+		}
+
+		auto shapeArray = m_ctx.registry->getComponentArray<Shape>();
+		if (!shapeArray || shapeArray->getSize() == 0)
+		{
+			return INVALID_ENTITY;
+		}
+
+		const Entity camEntity = m_ctx.services->render().getCameraEntity();
+		if (worldPerPixel <= 0.0f && m_ctx.registry->hasComponent<Transform>(camEntity))
+		{
+			const auto& cam = m_ctx.registry->getComponent<Transform>(camEntity);
+			const float halfH = (std::max)(1.0f, static_cast<float>(WeirdRenderer::Display::height) * 0.5f);
+			worldPerPixel = std::abs(cam.position.z) / halfH;
+		}
+
+		const float edgeTol = (worldPerPixel > 0.0f) ? std::clamp(worldPerPixel * 4.0f, 0.03f, 0.18f) : 0.1f;
+		const float timeNow = m_ctx.services->time().time();
+
+		auto runPick = [&](bool excludePreferred) -> Entity
+		{
+			const Shared::Shape2DPickResult shapePick = Shared::pickShape2DAtWorld(
+				[&](auto&& visit)
+				{
+					for (size_t i = 0; i < shapeArray->getSize(); ++i)
+					{
+						Entity e = shapeArray->getEntityAtIdx(i);
+						if (e == camEntity || m_ctx.registry->isEntityDestroyed(e) ||
+							m_ctx.services->serialization().isBlacklisted(e))
+						{
+							continue;
+						}
+						if (excludePreferred && e == preferExclude)
+						{
+							continue;
+						}
+						visit(e, shapeArray->getDataAtIdx(i), i);
+					}
+				},
+				m_ctx.services->shapes(), worldPos, timeNow, edgeTol);
+
+			if (shapePick.insideEntity != INVALID_ENTITY)
+			{
+				return shapePick.insideEntity;
+			}
+			if (shapePick.edgeEntity != INVALID_ENTITY)
+			{
+				return shapePick.edgeEntity;
+			}
+			return shapePick.unboundedEntity;
+		};
+
+		if (preferExclude != INVALID_ENTITY)
+		{
+			const Entity other = runPick(true);
+			if (other != INVALID_ENTITY)
+			{
+				return other;
+			}
+		}
+		return runPick(false);
+	}
+
 	void SceneOperations::pickAtWorld(vec2 worldPos)
 	{
 		const bool isCtrl = ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift;

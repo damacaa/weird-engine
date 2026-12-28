@@ -126,8 +126,69 @@ namespace WeirdEngine::Tools
 		}
 	}
 
+	Entity ClusterEditor::assignStableEntityId(Entity e)
+	{
+		if (!isValidEntityId(e))
+		{
+			return INVALID_ENTITY;
+		}
+		auto it = m_stableEntityIds.find(e);
+		if (it != m_stableEntityIds.end() && it->second != INVALID_ENTITY)
+		{
+			return it->second;
+		}
+		const Entity stable{m_nextStableEntityId++};
+		m_stableEntityIds[e] = stable;
+		return stable;
+	}
+
+	void ClusterEditor::releaseStableEntityId(Entity e)
+	{
+		m_stableEntityIds.erase(e);
+	}
+
+	void ClusterEditor::ensureAllStableEntityIds()
+	{
+		for (const BallInfo& ball : m_balls)
+		{
+			assignStableEntityId(ball.entity);
+		}
+		for (Entity shapeEnt : m_shapes)
+		{
+			assignStableEntityId(shapeEnt);
+		}
+		for (const DistanceLink& link : m_links)
+		{
+			assignStableEntityId(link.constraintEntity);
+		}
+	}
+
+	void ClusterEditor::syncStableEntityIdsFromLoaded(const std::unordered_map<Entity, Entity>& loadedSourceIds,
+													  bool resetCounter)
+	{
+		m_stableEntityIds.clear();
+		if (resetCounter)
+		{
+			m_nextStableEntityId = 1;
+		}
+		for (const auto& [runtimeEnt, sourceId] : loadedSourceIds)
+		{
+			if (!isValidEntityId(runtimeEnt) || sourceId == INVALID_ENTITY)
+			{
+				continue;
+			}
+			m_stableEntityIds[runtimeEnt] = sourceId;
+			if (sourceId.id >= m_nextStableEntityId)
+			{
+				m_nextStableEntityId = sourceId.id + 1;
+			}
+		}
+		ensureAllStableEntityIds();
+	}
+
 	void ClusterEditor::destroyClusterEntities()
 	{
+		m_stableEntityIds.clear();
 		for (DistanceLink& link : m_links)
 		{
 			m_tempRegistry->destroyEntity(link.constraintEntity);
@@ -174,6 +235,7 @@ namespace WeirdEngine::Tools
 		m_hasManualSnapshot = false;
 
 		destroyClusterEntities();
+		m_nextStableEntityId = 1;
 
 		m_leftAction = LeftAction::None;
 		m_ballDrag.balls.clear();
@@ -334,7 +396,8 @@ namespace WeirdEngine::Tools
 			finalPath += ".weirdcluster";
 		}
 
-		m_tempSvc->serialization().saveScene(finalPath);
+		ensureAllStableEntityIds();
+		SceneSerializer::save(*this, finalPath, &m_stableEntityIds);
 		const bool sameSuppressedFile = (m_suppressRecentForCurrentFile && finalPath == m_currentFilePath);
 		m_currentFilePath = finalPath;
 		if (!sameSuppressedFile)
@@ -507,7 +570,8 @@ namespace WeirdEngine::Tools
 		// Load the file via SceneSerializer (passing outEntities avoids overwriting ClusterEditor materials)
 		SceneSerializer::NameMap loadedNames;
 		std::vector<Entity> loadedEntities;
-		SceneSerializer::load(*this, path, &loadedNames, false, &loadedEntities);
+		std::unordered_map<Entity, Entity> loadedSourceIds;
+		SceneSerializer::load(*this, path, &loadedNames, false, &loadedEntities, &loadedSourceIds);
 
 		for (const auto& [name, entity] : loadedNames)
 		{
@@ -515,6 +579,7 @@ namespace WeirdEngine::Tools
 		}
 
 		rebuildTrackedEntitiesFromRegistry();
+		syncStableEntityIdsFromLoaded(loadedSourceIds, true);
 		ShapeBindingSystem::update(*m_tempRegistry);
 		m_tempSvc->render().forceShaderRefresh2D();
 

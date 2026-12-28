@@ -21,7 +21,9 @@ namespace WeirdEngine
 
 		// Serialize the full scene state (entities, components, physics constraints,
 		// and entity names) into an in-memory JSON object.
-		static nlohmann::json serializeToJson(Scene& scene, const std::string& referencePath = "");
+		// If entityIdOverrides is non-null, maps runtime Entity IDs to persistent serialized IDs.
+		static nlohmann::json serializeToJson(Scene& scene, const std::string& referencePath = "",
+											  const std::unordered_map<Entity, Entity>* entityIdOverrides = nullptr);
 
 		// Restore scene state from an in-memory JSON object.
 		// When refreshClustersFromAssets is true (and loading a root scene with outNames == nullptr and
@@ -37,7 +39,8 @@ namespace WeirdEngine
 		// and entity names) to a .weird file (JSON internally).
 		// On failure (e.g. file cannot be opened) an error is printed to stderr and
 		// the call returns without throwing.
-		static void save(Scene& scene, const std::string& filename);
+		static void save(Scene& scene, const std::string& filename,
+						 const std::unordered_map<Entity, Entity>* entityIdOverrides = nullptr);
 
 		// Restore scene state from a previously saved .weird file.
 		// Called automatically by Scene::start() when a file path has been set via

@@ -91,6 +91,7 @@ namespace WeirdEngine::Tools
 		float playDamping = 0.01f;
 		bool suppressRecentForCurrentFile = false;
 		bool isDirty = false;
+		uint32_t nextStableEntityId = 1;
 		std::string tempSessionFilePath;
 	};
 

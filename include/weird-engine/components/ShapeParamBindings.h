@@ -22,8 +22,14 @@ namespace WeirdEngine
 		LocalPosY,
 		AngleFromRight,
 		AngleFromUp,
-		Distance
+		Distance,
+		ShapeParam
 	};
+
+	inline bool bindingUsesShapeParam(ShapeParamBindingSource src) noexcept
+	{
+		return src == ShapeParamBindingSource::ShapeParam;
+	}
 
 	inline bool bindingUsesEntityB(ShapeParamBindingSource src) noexcept
 	{
@@ -70,6 +76,8 @@ namespace WeirdEngine
 				return "AngleFromUp";
 			case ShapeParamBindingSource::Distance:
 				return "Distance";
+			case ShapeParamBindingSource::ShapeParam:
+				return "ShapeParam";
 			default:
 				return "None";
 		}
@@ -137,6 +145,11 @@ namespace WeirdEngine
 			out = ShapeParamBindingSource::Distance;
 			return true;
 		}
+		if (name == "ShapeParam")
+		{
+			out = ShapeParamBindingSource::ShapeParam;
+			return true;
+		}
 		return false;
 	}
 
@@ -145,11 +158,11 @@ namespace WeirdEngine
 		Entity entityA = INVALID_ENTITY; // INVALID_ENTITY = self (owner entity)
 		Entity entityB = INVALID_ENTITY; // Second entity for 2-transform modes
 		ShapeParamBindingSource source = ShapeParamBindingSource::None;
-		uint8_t flags = 0;
-		uint16_t reserved = 0; // Explicit zero padding for deterministic binary snapshots
-		float offset = 0.0f;   // Additive offset; for LocalPosX/Y: local X along (A -> B)
-		float offsetY = 0.0f;  // For LocalPosX/Y: local Y perp (+90 deg CCW from A -> B)
-		float scale = 1.0f;	   // Multiplier; for MidPosX/Y: lerp t (default 0.5)
+		uint8_t sourceParam = 0; // Source Shape::parameters index (0..7) for ShapeParam
+		uint16_t flags = 0;		 // Explicit zero padding / reserved flags for deterministic binary snapshots
+		float offset = 0.0f;	 // Additive offset; for LocalPosX/Y: local X along (A -> B)
+		float offsetY = 0.0f;	 // For LocalPosX/Y: local Y perp (+90 deg CCW from A -> B)
+		float scale = 1.0f;		 // Multiplier; for MidPosX/Y: lerp t (default 0.5)
 	};
 
 	struct ShapeParamBindings

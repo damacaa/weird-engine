@@ -15,6 +15,7 @@
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/math/Default2DSDFs.h"
 #include "weird-engine/math/Default3DSDFs.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-physics/components/DistanceConstraint.h"
 #include "weird-physics/components/RigidBody.h"
 #include "weird-physics/components/Spring.h"
@@ -1025,6 +1026,7 @@ namespace WeirdEngine::Tools::SceneEd
 						ctx.simulation2D->setPosition(ctx.registry->getComponent<RigidBody2D>(e).simulationId,
 													  vec2(p[0], p[1]));
 					}
+					ShapeBindingSystem::update(*ctx.registry);
 					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::Position);
 					ctx.isSceneDirty = true;
 				}
@@ -1034,6 +1036,7 @@ namespace WeirdEngine::Tools::SceneEd
 				{
 					t.rotation = vec3(r[0], r[1], r[2]);
 					ctx.registry->setComponentDirty(t);
+					ShapeBindingSystem::update(*ctx.registry);
 					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::Rotation);
 					ctx.isSceneDirty = true;
 				}
@@ -1118,6 +1121,16 @@ namespace WeirdEngine::Tools::SceneEd
 				ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeParamBindings);
 				ctx.isSceneDirty = true;
 			};
+			bindCb.onStartViewportPick = [&](const Shared::ShapeBindingPickRequest& req)
+			{
+				if (ctx.isSimulating)
+				{
+					return;
+				}
+				ctx.clearDragState();
+				ctx.clearBoxSelectState();
+				ctx.bindingPick = req;
+			};
 			bindCb.getCandidates = [&]() -> std::vector<Shared::ShapeBindingCandidate>
 			{
 				std::vector<Shared::ShapeBindingCandidate> result;
@@ -1127,9 +1140,19 @@ namespace WeirdEngine::Tools::SceneEd
 				auto appendCandidate = [&](Entity cand)
 				{
 					if (cand == camEntity || cand == e || !ctx.registry->isEntityAlive(cand) ||
-						!ctx.registry->hasComponent<Transform>(cand))
+						!ctx.registry->hasComponent<Transform>(cand) ||
+						ctx.services->serialization().isBlacklisted(cand))
 						return;
-					std::string label = sceneOps.formatEntityLabel(cand, ownerCluster);
+					auto* candCluster = ctx.services->clusters().getClusterForEntity(cand);
+					std::string label = sceneOps.formatEntityLabel(cand, candCluster ? candCluster : ownerCluster);
+					if (label.rfind("Entity ", 0) == 0 && ctx.registry->hasComponent<Dot>(cand))
+					{
+						label = "Dot (" + label + ")";
+					}
+					if (candCluster && candCluster != ownerCluster && !candCluster->name.empty())
+					{
+						label = candCluster->name + " / " + label;
+					}
 					result.push_back({cand, std::move(label)});
 				};
 
@@ -1154,8 +1177,54 @@ namespace WeirdEngine::Tools::SceneEd
 				}
 				return result;
 			};
+			bindCb.getShapeCandidates = [&]() -> std::vector<Shared::ShapeBindingCandidate>
+			{
+				std::vector<Shared::ShapeBindingCandidate> result;
+				const Entity camEntity = ctx.services->render().getCameraEntity();
+				auto* ownerCluster = ctx.services->clusters().getClusterForEntity(e);
 
-			Shared::renderShapeBindingInspector(e, *ctx.registry, *ctx.services, nullptr, bindCb);
+				auto appendCandidate = [&](Entity cand)
+				{
+					if (cand == camEntity || cand == e || !ctx.registry->isEntityAlive(cand) ||
+						!ctx.registry->hasComponent<Shape>(cand) || ctx.services->serialization().isBlacklisted(cand))
+						return;
+					auto* candCluster = ctx.services->clusters().getClusterForEntity(cand);
+					std::string label = sceneOps.formatEntityLabel(cand, candCluster ? candCluster : ownerCluster);
+					if (label.rfind("Entity ", 0) == 0)
+					{
+						const auto& cs = ctx.registry->getComponent<Shape>(cand);
+						label = Shared::getShapeDisplayName(cs, ctx.services->shapes()) + " (" + label + ")";
+					}
+					if (candCluster && candCluster != ownerCluster && !candCluster->name.empty())
+					{
+						label = candCluster->name + " / " + label;
+					}
+					result.push_back({cand, std::move(label)});
+				};
+
+				std::unordered_set<Entity> added;
+				if (ownerCluster)
+				{
+					for (Entity member : ownerCluster->entities)
+					{
+						if (added.insert(member).second)
+							appendCandidate(member);
+					}
+				}
+				auto sArr = ctx.registry->getComponentArray<Shape>();
+				if (sArr)
+				{
+					for (size_t i = 0; i < sArr->getSize(); ++i)
+					{
+						Entity cand = sArr->getEntityAtIdx(i);
+						if (added.insert(cand).second)
+							appendCandidate(cand);
+					}
+				}
+				return result;
+			};
+
+			Shared::renderShapeBindingInspector(e, *ctx.registry, *ctx.services, &ctx.bindingPick, bindCb);
 		}
 
 		// 5. RigidBody2D Component

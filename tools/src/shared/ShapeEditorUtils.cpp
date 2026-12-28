@@ -456,6 +456,37 @@ namespace WeirdEngine::Tools::Shared
 		s.parameters[1] += deltaOffset.y;
 	}
 
+	bool areShapePositionParamsBound(const Shape& s, const ShapeParamBindings& bindings, const ShapeService& shapeSvc)
+	{
+		if (s.distanceFieldId == DefaultShapes::Line)
+		{
+			return bindings.isSlotBound(DefaultShapes::Line::StartX) &&
+				   bindings.isSlotBound(DefaultShapes::Line::StartY) &&
+				   bindings.isSlotBound(DefaultShapes::Line::EndX) && bindings.isSlotBound(DefaultShapes::Line::EndY);
+		}
+		if (s.distanceFieldId == DefaultShapes::SineWave)
+		{
+			return bindings.isSlotBound(DefaultShapes::SineWave::Offset);
+		}
+		if (const auto* customData = shapeSvc.getCustomShapeData(s.distanceFieldId))
+		{
+			int posXIdx = -1;
+			int posYIdx = -1;
+			bool hasNamed = false;
+			findCustomShapePositionIndices(*customData, posXIdx, posYIdx, hasNamed);
+			if (posXIdx != -1 && posYIdx != -1)
+			{
+				return bindings.isSlotBound(static_cast<size_t>(posXIdx)) &&
+					   bindings.isSlotBound(static_cast<size_t>(posYIdx));
+			}
+			if (hasNamed)
+			{
+				return false;
+			}
+		}
+		return bindings.isSlotBound(0) && bindings.isSlotBound(1);
+	}
+
 	std::vector<CustomShapeMenuEntry> collectProjectCustomShapes(const std::string& projectRoot)
 	{
 		std::vector<CustomShapeMenuEntry> entries;

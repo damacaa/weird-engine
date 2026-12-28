@@ -707,15 +707,18 @@ namespace WeirdEngine::Tools
 			{
 				requestSideTab(SideTab::Inspector);
 			}
-			const bool hasBindings = m_tempRegistry->hasComponent<ShapeParamBindings>(hitShape) &&
-									 m_tempRegistry->getComponent<ShapeParamBindings>(hitShape).hasAnyBinding();
+			const bool posBound = m_tempRegistry->hasComponent<Shape>(hitShape) &&
+								  m_tempRegistry->hasComponent<ShapeParamBindings>(hitShape) &&
+								  Shared::areShapePositionParamsBound(
+									  m_tempRegistry->getComponent<Shape>(hitShape),
+									  m_tempRegistry->getComponent<ShapeParamBindings>(hitShape), m_tempSvc->shapes());
 			m_leftAction = LeftAction::DragShape;
 			m_shapeDrag.shape = hitShape;
 			m_shapeDrag.startMouseWorld = mouseWorld;
 			m_shapeDrag.hasMoved = false;
-			m_shapeDrag.boundHint = hasBindings;
+			m_shapeDrag.boundHint = posBound;
 			m_shapeDrag.hasPendingUndo = false;
-			if (!hasBindings && m_tempRegistry->hasComponent<Shape>(hitShape))
+			if (!posBound && m_tempRegistry->hasComponent<Shape>(hitShape))
 			{
 				const auto& s = m_tempRegistry->getComponent<Shape>(hitShape);
 				std::copy(std::begin(s.parameters), std::end(s.parameters), std::begin(m_shapeDrag.startParams));
@@ -964,6 +967,7 @@ namespace WeirdEngine::Tools
 							  std::begin(s.parameters));
 					Shared::offsetShapeParameters(s, m_tempSvc->shapes(), delta);
 					m_tempRegistry->setComponentDirty(s);
+					ShapeBindingSystem::update(*m_tempRegistry);
 				}
 			}
 			return;
@@ -1262,8 +1266,7 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::handleBindingPickClick()
 	{
-		const Entity hit = pickBallAtMouse();
-		if (!isValidEntityId(hit) || m_tempRegistry == nullptr)
+		if (m_tempRegistry == nullptr)
 		{
 			return;
 		}
@@ -1271,6 +1274,35 @@ namespace WeirdEngine::Tools
 			!m_tempRegistry->hasComponent<Shape>(m_bindingPick.shapeEntity))
 		{
 			m_bindingPick = {};
+			return;
+		}
+
+		if (m_bindingPick.pickShape)
+		{
+			const Entity hitShape = pickShapeAtMouse();
+			if (!isValidEntityId(hitShape))
+			{
+				return;
+			}
+			if (m_bindingPick.slotIndex >= 0 &&
+				m_bindingPick.slotIndex < static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+			{
+				pushUndoState();
+				auto& bindings = m_tempRegistry->hasComponent<ShapeParamBindings>(m_bindingPick.shapeEntity)
+									 ? m_tempRegistry->getComponent<ShapeParamBindings>(m_bindingPick.shapeEntity)
+									 : m_tempRegistry->addComponent<ShapeParamBindings>(m_bindingPick.shapeEntity);
+				auto& slot = bindings.slots[static_cast<size_t>(m_bindingPick.slotIndex)];
+				slot.entityA = (hitShape == m_bindingPick.shapeEntity) ? INVALID_ENTITY : hitShape;
+				m_tempRegistry->setComponentDirty(bindings);
+				ShapeBindingSystem::update(*m_tempRegistry);
+				m_bindingPick = {};
+			}
+			return;
+		}
+
+		const Entity hit = pickBallAtMouse();
+		if (!isValidEntityId(hit))
+		{
 			return;
 		}
 

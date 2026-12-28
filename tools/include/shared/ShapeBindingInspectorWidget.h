@@ -36,6 +36,7 @@ namespace WeirdEngine::Tools::Shared
 		ShapeBindingPreset preset = ShapeBindingPreset::None;
 		Entity presetEntityA = INVALID_ENTITY; // Stores first picked dot during 2-dot preset picks
 		bool keepOffset = true;
+		bool pickShape = false; // True when viewport pick targets a Shape entity (ShapeParam source)
 	};
 
 	struct ShapeBindingInspectorCallbacks
@@ -43,6 +44,7 @@ namespace WeirdEngine::Tools::Shared
 		std::function<void()> onBeforeEdit;
 		std::function<void()> onModified;
 		std::function<std::vector<ShapeBindingCandidate>()> getCandidates;
+		std::function<std::vector<ShapeBindingCandidate>()> getShapeCandidates;
 		std::function<void(const ShapeBindingPickRequest&)> onStartViewportPick;
 	};
 

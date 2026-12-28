@@ -88,6 +88,7 @@ namespace WeirdEngine::Tools
 					{
 						loadCluster(saved.tempSessionFilePath, false, true);
 					}
+					m_nextStableEntityId = (std::max)(m_nextStableEntityId, saved.nextStableEntityId);
 
 					if (saved.isDirty)
 					{
@@ -137,11 +138,13 @@ namespace WeirdEngine::Tools
 		state.gravityEnabled = m_gravityEnabled;
 		state.playGravity = m_playGravity;
 		state.playDamping = m_playDamping;
+		state.nextStableEntityId = m_nextStableEntityId;
 
 		if (state.hasEntities)
 		{
 			state.tempSessionFilePath = ToolsSession::getClusterTempSessionPath();
-			services.serialization().saveScene(state.tempSessionFilePath);
+			ensureAllStableEntityIds();
+			SceneSerializer::save(*this, state.tempSessionFilePath, &m_stableEntityIds);
 		}
 		else
 		{
@@ -337,6 +340,7 @@ namespace WeirdEngine::Tools
 			m_uiHoveredLink = static_cast<Entity>(-1);
 		}
 
+		releaseStableEntityId(oldConstraintEnt);
 		m_tempRegistry->destroyEntity(oldConstraintEnt);
 		m_tempRegistry->freeRemovedComponents();
 
@@ -702,6 +706,8 @@ namespace WeirdEngine::Tools
 		s.shapes = m_shapes;
 		s.selectedBalls = m_selectedBalls;
 		s.selectedShape = m_selectedShape;
+		s.stableEntityIds = m_stableEntityIds;
+		s.nextStableEntityId = m_nextStableEntityId;
 		if (m_tempSvc)
 		{
 			for (const auto& ball : m_balls)
@@ -739,6 +745,8 @@ namespace WeirdEngine::Tools
 		m_shapes = s.shapes;
 		m_selectedBalls = s.selectedBalls;
 		m_selectedShape = s.selectedShape;
+		m_stableEntityIds = s.stableEntityIds;
+		m_nextStableEntityId = (std::max)(m_nextStableEntityId, s.nextStableEntityId);
 		m_bindingPick = {};
 		if (m_tempSvc)
 		{
@@ -940,7 +948,9 @@ namespace WeirdEngine::Tools
 			return state;
 		}
 
-		state.sceneJson = SceneSerializer::serializeToJson(*const_cast<ClusterEditor*>(this), m_currentFilePath);
+		const_cast<ClusterEditor*>(this)->ensureAllStableEntityIds();
+		state.sceneJson =
+			SceneSerializer::serializeToJson(*const_cast<ClusterEditor*>(this), m_currentFilePath, &m_stableEntityIds);
 		state.sceneJson.erase("camera");
 		state.sceneJson.erase("materials2D");
 		state.sceneJson.erase("background");
@@ -1024,6 +1034,7 @@ namespace WeirdEngine::Tools
 		{
 			return INVALID_ENTITY;
 		}
+		assignStableEntityId(e);
 
 		auto& t = m_tempRegistry->addComponent<Transform>(e);
 		t.position = vec3(pos.x, pos.y, 0.0f);
@@ -1051,6 +1062,7 @@ namespace WeirdEngine::Tools
 		{
 			return INVALID_ENTITY;
 		}
+		assignStableEntityId(constraintEnt);
 
 		if (type == LinkType::Distance)
 		{
@@ -1105,13 +1117,16 @@ namespace WeirdEngine::Tools
 
 		destroyClusterEntities();
 
+		std::unordered_map<Entity, Entity> restoredSourceIds;
 		if (!state.sceneJson.is_null() && state.sceneJson.is_object())
 		{
 			std::vector<Entity> loadedEntities;
-			SceneSerializer::loadFromJson(*this, state.sceneJson, m_currentFilePath, nullptr, false, &loadedEntities);
+			SceneSerializer::loadFromJson(*this, state.sceneJson, m_currentFilePath, nullptr, false, &loadedEntities,
+										  &restoredSourceIds);
 		}
 
 		rebuildTrackedEntitiesFromRegistry();
+		syncStableEntityIdsFromLoaded(restoredSourceIds, false);
 		ShapeBindingSystem::update(*m_tempRegistry);
 		m_tempSvc->render().forceShaderRefresh2D();
 
@@ -1254,6 +1269,7 @@ namespace WeirdEngine::Tools
 
 		Entity constraintEnt = link.constraintEntity;
 
+		releaseStableEntityId(constraintEnt);
 		m_tempRegistry->destroyEntity(constraintEnt);
 		m_links.erase(m_links.begin() + static_cast<std::ptrdiff_t>(index));
 	}
@@ -1288,6 +1304,7 @@ namespace WeirdEngine::Tools
 				if (dc.entityA == e || dc.entityB == e)
 				{
 					Entity dcEnt = dcArray->getEntityAtIdx(i);
+					releaseStableEntityId(dcEnt);
 					m_tempRegistry->destroyEntity(dcEnt);
 				}
 			}
@@ -1302,6 +1319,7 @@ namespace WeirdEngine::Tools
 				if (sp.entityA == e || sp.entityB == e)
 				{
 					Entity spEnt = springArray->getEntityAtIdx(i);
+					releaseStableEntityId(spEnt);
 					m_tempRegistry->destroyEntity(spEnt);
 				}
 			}
@@ -1350,6 +1368,7 @@ namespace WeirdEngine::Tools
 		m_relax.velocities.erase(e);
 
 		// 6. Destroy ball entity in registry and flush deferred ECS removals
+		releaseStableEntityId(e);
 		m_tempRegistry->destroyEntity(e);
 		m_tempRegistry->freeRemovedComponents();
 
@@ -1557,6 +1576,7 @@ namespace WeirdEngine::Tools
 		{
 			return INVALID_ENTITY;
 		}
+		assignStableEntityId(e);
 
 		auto& s = m_tempRegistry->addComponent<Shape>(e);
 		s.distanceFieldId = shapeType;
@@ -1612,6 +1632,7 @@ namespace WeirdEngine::Tools
 		{
 			return INVALID_ENTITY;
 		}
+		assignStableEntityId(e);
 
 		auto& s = m_tempRegistry->addComponent<Shape>(e);
 		s.distanceFieldId = id;
@@ -1659,6 +1680,9 @@ namespace WeirdEngine::Tools
 		{
 			m_bindingPick = {};
 		}
+		// Clear any shape parameter bindings pointing at this shape so recycled entity IDs cannot hijack them
+		ShapeBindingSystem::clearReferencesToEntity(*m_tempRegistry, e);
+		releaseStableEntityId(e);
 		m_tempRegistry->destroyEntity(e);
 		m_tempRegistry->freeRemovedComponents();
 		m_tempSvc->render().forceShaderRefresh2D();

@@ -22,6 +22,7 @@ namespace WeirdEngine::Tools::Shared
 			ShapeParamBindingSource::MidPosY,	  ShapeParamBindingSource::LocalPosX,
 			ShapeParamBindingSource::LocalPosY,	  ShapeParamBindingSource::AngleFromRight,
 			ShapeParamBindingSource::AngleFromUp, ShapeParamBindingSource::Distance,
+			ShapeParamBindingSource::ShapeParam,
 		};
 
 		const char* getBindingSourceLabel(ShapeParamBindingSource src)
@@ -52,6 +53,8 @@ namespace WeirdEngine::Tools::Shared
 					return "Angle Up (A->B)";
 				case ShapeParamBindingSource::Distance:
 					return "Distance (A,B)";
+				case ShapeParamBindingSource::ShapeParam:
+					return "Shape Param";
 				default:
 					return "None";
 			}
@@ -111,11 +114,8 @@ namespace WeirdEngine::Tools::Shared
 								  const std::function<void()>& onPickClicked)
 		{
 			bool changed = false;
-			const float pickBtnW = showPickButton ? 44.0f : 0.0f;
-			const float spacing = showPickButton ? ImGui::GetStyle().ItemSpacing.x : 0.0f;
-			const float comboW = std::max(60.0f, ImGui::GetContentRegionAvail().x - pickBtnW - spacing - 62.0f);
+			ImGui::PushID(label);
 
-			ImGui::SetNextItemWidth(comboW);
 			std::string preview = findCandidateLabel(candidates, target);
 			if (ImGui::BeginCombo(label, preview.c_str()))
 			{
@@ -154,12 +154,12 @@ namespace WeirdEngine::Tools::Shared
 
 			if (showPickButton)
 			{
-				ImGui::SameLine();
+				ImGui::Indent(12.0f);
 				if (isPickingThis)
 				{
 					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.55f, 0.65f, 1.0f));
 				}
-				if (ImGui::Button("Pick", ImVec2(pickBtnW, 0.0f)))
+				if (ImGui::Button("Pick", ImVec2(52.0f, 0.0f)))
 				{
 					if (onPickClicked)
 						onPickClicked();
@@ -168,8 +168,10 @@ namespace WeirdEngine::Tools::Shared
 				{
 					ImGui::PopStyleColor();
 				}
+				ImGui::Unindent(12.0f);
 			}
 
+			ImGui::PopID();
 			return changed;
 		}
 	} // namespace
@@ -283,6 +285,25 @@ namespace WeirdEngine::Tools::Shared
 		const auto& s = registry.getComponent<Shape>(e);
 		const std::vector<ShapeBindingCandidate> candidates =
 			cb.getCandidates ? cb.getCandidates() : std::vector<ShapeBindingCandidate>{};
+		std::vector<ShapeBindingCandidate> shapeCandidates;
+		if (cb.getShapeCandidates)
+		{
+			shapeCandidates = cb.getShapeCandidates();
+		}
+		else if (auto shapeArr = registry.getComponentArray<Shape>())
+		{
+			for (size_t i = 0; i < shapeArr->getSize(); ++i)
+			{
+				const Entity cand = shapeArr->getEntityAtIdx(i);
+				if (cand == e || !registry.isEntityAlive(cand))
+				{
+					continue;
+				}
+				const auto& cs = shapeArr->getDataAtIdx(i);
+				shapeCandidates.push_back(
+					{cand, getShapeDisplayName(cs, services.shapes()) + " (#" + std::to_string(cand.id) + ")"});
+			}
+		}
 
 		static bool s_keepOffset = true;
 		static Entity s_presetEntA = INVALID_ENTITY;
@@ -386,6 +407,11 @@ namespace WeirdEngine::Tools::Shared
 																		? "Click Dot A in viewport (Esc/RMB cancel)"
 																		: "Click Dot B in viewport (Esc/RMB cancel)");
 			}
+			else if (activePick->pickShape)
+			{
+				ImGui::TextColored(ImVec4(0.4f, 0.85f, 1.0f, 1.0f), "Click Shape for slot %d (Esc/RMB cancel)",
+								   activePick->slotIndex);
+			}
 			else
 			{
 				ImGui::TextColored(ImVec4(0.4f, 0.85f, 1.0f, 1.0f), "Click Dot %s for slot %d (Esc/RMB cancel)",
@@ -406,8 +432,26 @@ namespace WeirdEngine::Tools::Shared
 			std::string paramLabel = getShapeParamLabel(s, services.shapes(), p);
 
 			ImGui::PushID(p);
-			std::string header =
-				isBound ? (paramLabel + " : " + getBindingSourceLabel(current.source)) : (paramLabel + " (unbound)");
+			std::string header;
+			if (!isBound)
+			{
+				header = paramLabel + " (unbound)";
+			}
+			else if (bindingUsesShapeParam(current.source))
+			{
+				const Entity srcEnt = (current.entityA == INVALID_ENTITY) ? e : current.entityA;
+				std::string srcParamName = "Param " + std::to_string(current.sourceParam);
+				if (registry.isEntityAlive(srcEnt) && registry.hasComponent<Shape>(srcEnt))
+				{
+					srcParamName = getShapeParamLabel(registry.getComponent<Shape>(srcEnt), services.shapes(),
+													  static_cast<int>(current.sourceParam));
+				}
+				header = paramLabel + " : Shape Param (" + srcParamName + ")";
+			}
+			else
+			{
+				header = paramLabel + " : " + getBindingSourceLabel(current.source);
+			}
 
 			ImGuiTreeNodeFlags nodeFlags = ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_SpanAvailWidth;
 			if (isBound)
@@ -430,6 +474,7 @@ namespace WeirdEngine::Tools::Shared
 					"Angle Right (A->B)",
 					"Angle Up (A->B)",
 					"Distance (A,B)",
+					"Shape Param",
 				};
 				if (ImGui::Combo("Source", &srcIdx, sourceNames, IM_ARRAYSIZE(sourceNames)))
 				{
@@ -449,6 +494,28 @@ namespace WeirdEngine::Tools::Shared
 					{
 						const ShapeParamBindingSource oldSrc = slot.source;
 						slot.source = newSrc;
+						if (bindingUsesShapeParam(newSrc))
+						{
+							if (!bindingUsesShapeParam(oldSrc))
+							{
+								slot.sourceParam = static_cast<uint8_t>(p);
+							}
+							slot.entityB = INVALID_ENTITY;
+							if (slot.entityA != INVALID_ENTITY &&
+								(!registry.isEntityAlive(slot.entityA) || !registry.hasComponent<Shape>(slot.entityA)))
+							{
+								slot.entityA = INVALID_ENTITY;
+							}
+						}
+						else if (bindingUsesShapeParam(oldSrc))
+						{
+							slot.sourceParam = 0;
+							if (slot.entityA != INVALID_ENTITY && (!registry.isEntityAlive(slot.entityA) ||
+																   !registry.hasComponent<Transform>(slot.entityA)))
+							{
+								slot.entityA = INVALID_ENTITY;
+							}
+						}
 						if (oldSrc == ShapeParamBindingSource::None)
 						{
 							slot.scale = (newSrc == ShapeParamBindingSource::MidPosX ||
@@ -473,42 +540,116 @@ namespace WeirdEngine::Tools::Shared
 					auto& slot = bindings->slots[static_cast<size_t>(p)];
 					const bool pickingA = activePick && activePick->active && activePick->shapeEntity == e &&
 										  activePick->slotIndex == p && activePick->targetSlotAB == 0;
-					if (renderEntityDropdown("Entity A", slot.entityA, candidates, hasViewportPick, pickingA,
-											 cb.onBeforeEdit,
-											 [&]()
-											 {
-												 ShapeBindingPickRequest req;
-												 req.active = true;
-												 req.shapeEntity = e;
-												 req.slotIndex = p;
-												 req.targetSlotAB = 0;
-												 req.preset = ShapeBindingPreset::None;
-												 cb.onStartViewportPick(req);
-											 }))
+					if (bindingUsesShapeParam(slot.source))
 					{
-						registry.setComponentDirty(*bindings);
-						anyModified = true;
-					}
-
-					if (bindingUsesEntityB(slot.source))
-					{
-						const bool pickingB = activePick && activePick->active && activePick->shapeEntity == e &&
-											  activePick->slotIndex == p && activePick->targetSlotAB == 1;
-						if (renderEntityDropdown("Entity B", slot.entityB, candidates, hasViewportPick, pickingB,
-												 cb.onBeforeEdit,
+						if (renderEntityDropdown("Source Shape", slot.entityA, shapeCandidates, hasViewportPick,
+												 pickingA && activePick->pickShape, cb.onBeforeEdit,
 												 [&]()
 												 {
 													 ShapeBindingPickRequest req;
 													 req.active = true;
 													 req.shapeEntity = e;
 													 req.slotIndex = p;
-													 req.targetSlotAB = 1;
+													 req.targetSlotAB = 0;
 													 req.preset = ShapeBindingPreset::None;
+													 req.pickShape = true;
 													 cb.onStartViewportPick(req);
 												 }))
 						{
 							registry.setComponentDirty(*bindings);
 							anyModified = true;
+						}
+
+						const Entity srcEnt = (slot.entityA == INVALID_ENTITY) ? e : slot.entityA;
+						const Shape* srcShapePtr =
+							(registry.isEntityAlive(srcEnt) && registry.hasComponent<Shape>(srcEnt))
+								? &registry.getComponent<Shape>(srcEnt)
+								: nullptr;
+						auto formatSrcParam = [&](int idx) -> std::string
+						{
+							std::string lbl = srcShapePtr ? getShapeParamLabel(*srcShapePtr, services.shapes(), idx)
+														  : ("Param " + std::to_string(idx));
+							if (srcEnt == e && idx == p)
+							{
+								lbl += " (self - ignored)";
+							}
+							return lbl;
+						};
+
+						const std::string srcParamPreview = formatSrcParam(static_cast<int>(slot.sourceParam));
+						if (ImGui::BeginCombo("Source Param", srcParamPreview.c_str()))
+						{
+							for (int sp = 0; sp < static_cast<int>(ShapeParamBindings::MAX_SLOTS); ++sp)
+							{
+								const bool isSameSelfSlot = (srcEnt == e && sp == p);
+								const bool selected = (static_cast<int>(slot.sourceParam) == sp);
+								ImGui::PushID(sp);
+								if (isSameSelfSlot)
+								{
+									ImGui::BeginDisabled();
+								}
+								if (ImGui::Selectable(formatSrcParam(sp).c_str(), selected))
+								{
+									if (cb.onBeforeEdit)
+										cb.onBeforeEdit();
+									slot.sourceParam = static_cast<uint8_t>(sp);
+									registry.setComponentDirty(*bindings);
+									anyModified = true;
+								}
+								if (selected)
+								{
+									ImGui::SetItemDefaultFocus();
+								}
+								if (isSameSelfSlot)
+								{
+									ImGui::EndDisabled();
+								}
+								ImGui::PopID();
+							}
+							ImGui::EndCombo();
+						}
+					}
+					else
+					{
+						if (renderEntityDropdown("Entity A", slot.entityA, candidates, hasViewportPick,
+												 pickingA && !activePick->pickShape, cb.onBeforeEdit,
+												 [&]()
+												 {
+													 ShapeBindingPickRequest req;
+													 req.active = true;
+													 req.shapeEntity = e;
+													 req.slotIndex = p;
+													 req.targetSlotAB = 0;
+													 req.preset = ShapeBindingPreset::None;
+													 req.pickShape = false;
+													 cb.onStartViewportPick(req);
+												 }))
+						{
+							registry.setComponentDirty(*bindings);
+							anyModified = true;
+						}
+
+						if (bindingUsesEntityB(slot.source))
+						{
+							const bool pickingB = activePick && activePick->active && activePick->shapeEntity == e &&
+												  activePick->slotIndex == p && activePick->targetSlotAB == 1;
+							if (renderEntityDropdown("Entity B", slot.entityB, candidates, hasViewportPick, pickingB,
+													 cb.onBeforeEdit,
+													 [&]()
+													 {
+														 ShapeBindingPickRequest req;
+														 req.active = true;
+														 req.shapeEntity = e;
+														 req.slotIndex = p;
+														 req.targetSlotAB = 1;
+														 req.preset = ShapeBindingPreset::None;
+														 req.pickShape = false;
+														 cb.onStartViewportPick(req);
+													 }))
+							{
+								registry.setComponentDirty(*bindings);
+								anyModified = true;
+							}
 						}
 					}
 

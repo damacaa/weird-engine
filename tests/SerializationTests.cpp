@@ -1099,6 +1099,442 @@ namespace
 					"Loading scene JSON without background must leave defaults untouched.");
 		}
 	}
+
+	void testShapeToShapeParamBindingsLifecycle()
+	{
+		constexpr float kPi = 3.14159265358979323846f;
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = false;
+		manager.setPhysicsSettings(settings);
+
+		const std::string authorSceneName = "test-s2s-author";
+		const std::string targetSceneName = "test-s2s-target";
+		const std::string reloadSceneName = "test-s2s-json-reload";
+		manager.registerScene<InspectableScene<Scene>>(authorSceneName);
+		manager.registerScene<InspectableScene<Scene>>(targetSceneName);
+		manager.registerScene<InspectableScene<Scene>>(reloadSceneName);
+
+		const std::filesystem::path tempClusterPath =
+			std::filesystem::temp_directory_path() / "weird_test_s2s_cluster.weirdcluster";
+		struct TempFileGuard
+		{
+			std::filesystem::path path;
+			~TempFileGuard()
+			{
+				std::error_code ec;
+				std::filesystem::remove(path, ec);
+			}
+		} clusterGuard{tempClusterPath};
+
+		// 1. Author cluster: DotA + DotB -> boneBox.SizeX (Distance * 0.5) -> linkedCircle.Radius (SizeX * 0.25 + 0.1)
+		//    linkedCircle's PosX/PosY are UNBOUND at (2, 1) so cluster instantiate must still rotate/translate it.
+		manager.loadScene(authorSceneName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& registry = *scene.registry;
+			auto& services = *scene.services;
+
+			const Entity dotA = registry.createEntity();
+			registry.addComponent<Transform>(dotA).position = vec3(-2.0f, 0.0f, 0.0f);
+			registry.addComponent<Dot>(dotA).materialId = 1;
+			registry.addComponent<RigidBody2D>(dotA).isFixed = true;
+			services.names().setName(dotA, "dotA");
+
+			const Entity dotB = registry.createEntity();
+			registry.addComponent<Transform>(dotB).position = vec3(2.0f, 0.0f, 0.0f);
+			registry.addComponent<Dot>(dotB).materialId = 2;
+			registry.addComponent<RigidBody2D>(dotB).isFixed = true;
+			services.names().setName(dotB, "dotB");
+
+			// Create linkedCircle BEFORE boneBox to test reverse-order propagation on load/instantiate
+			const Entity linkedEnt = registry.createEntity();
+			auto& linked = registry.addComponent<Shape>(linkedEnt);
+			linked.distanceFieldId = DefaultShapes::Circle;
+			linked.hasCollisions = false;
+			linked.parameters[DefaultShapes::Circle::PosX] = 2.0f;
+			linked.parameters[DefaultShapes::Circle::PosY] = 1.0f;
+			linked.parameters[DefaultShapes::Circle::Radius] = 0.0f;
+			services.names().setName(linkedEnt, "linkedCircle");
+
+			const Entity boxEnt = registry.createEntity();
+			auto& box = registry.addComponent<Shape>(boxEnt);
+			box.distanceFieldId = DefaultShapes::Box;
+			box.hasCollisions = false;
+			box.parameters[DefaultShapes::Box::SizeY] = 0.5f;
+			auto& boxBind = registry.addComponent<ShapeParamBindings>(boxEnt);
+			boxBind.slots[DefaultShapes::Box::SizeX] = {dotA, dotB, ShapeParamBindingSource::Distance, 0, 0, 0.0f,
+														0.0f, 0.5f};
+			services.names().setName(boxEnt, "boneBox");
+
+			auto& linkedBind = registry.addComponent<ShapeParamBindings>(linkedEnt);
+			linkedBind.slots[DefaultShapes::Circle::Radius] = {
+				boxEnt, INVALID_ENTITY, ShapeParamBindingSource::ShapeParam, DefaultShapes::Box::SizeX, 0, 0.1f,
+				0.0f,	0.25f};
+
+			SceneSerializer::save(scene, tempClusterPath.string());
+		}
+
+		// 2. Instantiate rotated +90 deg CCW at (10, 5), verify remapping, unbound pos transform, chain sync, reload &
+		// snapshot
+		nlohmann::json serializedScene;
+		manager.loadScene(targetSceneName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& registry = *scene.registry;
+			auto& services = *scene.services;
+
+			ClusterInstance& c1 =
+				services.clusters().instantiate(tempClusterPath.string(), vec2(10.0f, 5.0f), kPi * 0.5f, "s2s_1");
+			const uint32_t c1Id = c1.id;
+			const Entity c1Box = c1.getEntity("boneBox");
+			const Entity c1Linked = c1.getEntity("linkedCircle");
+			require(c1Box != INVALID_ENTITY && c1Linked != INVALID_ENTITY,
+					"Instantiated shape-to-shape cluster must contain boneBox and linkedCircle.");
+
+			const auto& lb = registry.getComponent<ShapeParamBindings>(c1Linked);
+			const auto& slot = lb.slots[DefaultShapes::Circle::Radius];
+			require(slot.source == ShapeParamBindingSource::ShapeParam && slot.entityA == c1Box &&
+						slot.sourceParam == DefaultShapes::Box::SizeX,
+					"Cluster instantiate must remap ShapeParam entityA and preserve sourceParam.");
+
+			const auto& ls = registry.getComponent<Shape>(c1Linked);
+			// Unbound (2, 1) rotated +90 deg CCW -> (-1, 2) + (10, 5) = (9, 7)
+			require(std::abs(ls.parameters[DefaultShapes::Circle::PosX] - 9.0f) < 1e-3f &&
+						std::abs(ls.parameters[DefaultShapes::Circle::PosY] - 7.0f) < 1e-3f,
+					"Shape with only non-position ShapeParam bindings must still transform on cluster instantiate.");
+			// Distance(dotA, dotB)=4 -> boneBox.SizeX=2 -> linkedCircle.Radius = 2 * 0.25 + 0.1 = 0.6
+			require(std::abs(ls.parameters[DefaultShapes::Circle::Radius] - 0.6f) < 1e-3f,
+					"Chained Dot -> boneBox.SizeX -> linkedCircle.Radius must sync immediately on instantiate.");
+
+			// Reload cluster and verify ShapeParam remapping + evaluation
+			require(services.clusters().reloadInstance(c1Id, tempClusterPath.string()),
+					"reloadInstance() must succeed for shape-to-shape cluster.");
+			ClusterInstance* reloaded = services.clusters().getById(c1Id);
+			require(reloaded != nullptr, "Reloaded cluster must exist.");
+			const Entity rBox = reloaded->getEntity("boneBox");
+			const Entity rLinked = reloaded->getEntity("linkedCircle");
+			const auto& rSlot = registry.getComponent<ShapeParamBindings>(rLinked).slots[DefaultShapes::Circle::Radius];
+			require(rSlot.source == ShapeParamBindingSource::ShapeParam && rSlot.entityA == rBox &&
+						rSlot.sourceParam == DefaultShapes::Box::SizeX,
+					"reloadInstance() must remap ShapeParam entityA and preserve sourceParam.");
+			require(std::abs(registry.getComponent<Shape>(rLinked).parameters[DefaultShapes::Circle::Radius] - 0.6f) <
+						1e-3f,
+					"Reloaded shape-to-shape binding must evaluate to 0.6.");
+
+			// Serialize scene JSON for round-trip check
+			serializedScene = SceneSerializer::serializeToJson(scene);
+
+			// Binary snapshot round-trip preserves sourceParam
+			SnapshotFile snap;
+			require(services.serialization().saveSnapshot(snap.path.string()),
+					"Snapshot save must support ShapeParam bindings.");
+			registry.getComponent<ShapeParamBindings>(rLinked).slots[DefaultShapes::Circle::Radius].sourceParam = 5;
+			require(services.serialization().loadSnapshot(snap.path.string()),
+					"Snapshot load must restore ShapeParam bindings.");
+			require(
+				registry.getComponent<ShapeParamBindings>(rLinked).slots[DefaultShapes::Circle::Radius].sourceParam ==
+					DefaultShapes::Box::SizeX,
+				"Snapshot restore must revert mutated ShapeParam sourceParam.");
+		}
+
+		// 3. Reload full scene JSON into a fresh scene and verify ShapeParam round-trip
+		manager.loadScene(reloadSceneName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& registry = *scene.registry;
+			SceneSerializer::loadFromJson(scene, serializedScene, "");
+
+			bool foundLinked = false;
+			auto bindArr = registry.getComponentArray<ShapeParamBindings>();
+			if (bindArr)
+			{
+				for (size_t i = 0; i < bindArr->getSize(); ++i)
+				{
+					Entity e = bindArr->getEntityAtIdx(i);
+					const auto& b = bindArr->getDataAtIdx(i);
+					const auto& s = b.slots[DefaultShapes::Circle::Radius];
+					if (s.source == ShapeParamBindingSource::ShapeParam)
+					{
+						foundLinked = true;
+						require(s.sourceParam == DefaultShapes::Box::SizeX && registry.isEntityAlive(s.entityA) &&
+									registry.hasComponent<Shape>(s.entityA),
+								"Scene JSON round-trip must preserve ShapeParam sourceParam and valid target Shape.");
+						require(std::abs(registry.getComponent<Shape>(e).parameters[DefaultShapes::Circle::Radius] -
+										 0.6f) < 1e-3f,
+								"Scene JSON round-trip must evaluate chained ShapeParam binding.");
+					}
+				}
+			}
+			require(foundLinked, "Scene JSON round-trip must restore ShapeParam binding.");
+		}
+	}
+
+	void testClusterStableIdsAndReloadBindingEdgeCases()
+	{
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = false;
+		manager.setPhysicsSettings(settings);
+
+		const std::string editScene1 = "test-stable-edit1";
+		const std::string editScene2 = "test-stable-edit2";
+		const std::string editScene3 = "test-stable-edit3";
+		const std::string editScene4 = "test-stable-edit4";
+		const std::string worldSceneName = "test-stable-world";
+		manager.registerScene<InspectableScene<Scene>>(editScene1);
+		manager.registerScene<InspectableScene<Scene>>(editScene2);
+		manager.registerScene<InspectableScene<Scene>>(editScene3);
+		manager.registerScene<InspectableScene<Scene>>(editScene4);
+		manager.registerScene<InspectableScene<Scene>>(worldSceneName);
+
+		const std::filesystem::path tempClusterV1 =
+			std::filesystem::temp_directory_path() / "weird_test_stable_v1.weirdcluster";
+		const std::filesystem::path tempClusterV2 =
+			std::filesystem::temp_directory_path() / "weird_test_stable_v2.weirdcluster";
+		const std::filesystem::path tempClusterV3 =
+			std::filesystem::temp_directory_path() / "weird_test_stable_v3.weirdcluster";
+		const std::filesystem::path tempClusterV4 =
+			std::filesystem::temp_directory_path() / "weird_test_stable_v4.weirdcluster";
+		struct TempFilesGuard
+		{
+			std::vector<std::filesystem::path> paths;
+			~TempFilesGuard()
+			{
+				std::error_code ec;
+				for (const auto& p : paths)
+				{
+					std::filesystem::remove(p, ec);
+				}
+			}
+		} clusterGuard{{tempClusterV1, tempClusterV2, tempClusterV3, tempClusterV4}};
+
+		auto addDot = [](Registry& reg, vec2 pos) -> Entity
+		{
+			Entity e = reg.createEntity();
+			reg.addComponent<Transform>(e).position = vec3(pos.x, pos.y, 0.0f);
+			reg.addComponent<Dot>(e).materialId = 1;
+			reg.addComponent<RigidBody2D>(e).isFixed = true;
+			return e;
+		};
+
+		// 1. Author v1 cluster with 5 unnamed dots (stable IDs 10..14) + 1 internal shape (stable ID 15)
+		manager.loadScene(editScene1);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			std::unordered_map<Entity, Entity> stableIds;
+			const Entity d0 = addDot(reg, vec2(-4.0f, 0.0f));
+			const Entity d1 = addDot(reg, vec2(-2.0f, 0.0f));
+			const Entity d2 = addDot(reg, vec2(0.0f, 0.0f));
+			const Entity d3 = addDot(reg, vec2(2.0f, 0.0f));
+			const Entity d4 = addDot(reg, vec2(4.0f, 0.0f));
+			const Entity s0 = reg.createEntity();
+			auto& shape = reg.addComponent<Shape>(s0);
+			shape.distanceFieldId = DefaultShapes::Circle;
+			shape.hasCollisions = false;
+			shape.parameters[DefaultShapes::Circle::Radius] = 0.5f;
+
+			stableIds[d0] = Entity{10};
+			stableIds[d1] = Entity{11};
+			stableIds[d2] = Entity{12};
+			stableIds[d3] = Entity{13};
+			stableIds[d4] = Entity{14};
+			stableIds[s0] = Entity{15};
+			SceneSerializer::save(scene, tempClusterV1.string(), &stableIds);
+		}
+
+		// Simulate ClusterEditor sessions: load previous revision -> preserve monotonic stable IDs -> delete/add ->
+		// save
+		uint32_t monotonicNextId = 16;
+		auto editClusterFile = [&](const std::string& editSceneName, const std::filesystem::path& inPath,
+								   const std::filesystem::path& outPath, const std::vector<uint32_t>& deleteSourceIds,
+								   const std::vector<vec2>& addDotPositions)
+		{
+			manager.loadScene(editSceneName);
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			std::vector<Entity> loadedEnts;
+			std::unordered_map<Entity, Entity> loadedSourceIds;
+			SceneSerializer::load(scene, inPath.string(), nullptr, false, &loadedEnts, &loadedSourceIds);
+
+			for (const auto& [rtEnt, srcId] : loadedSourceIds)
+			{
+				if (srcId.id >= monotonicNextId)
+				{
+					monotonicNextId = srcId.id + 1;
+				}
+			}
+
+			for (uint32_t delSrc : deleteSourceIds)
+			{
+				for (auto it = loadedSourceIds.begin(); it != loadedSourceIds.end();)
+				{
+					if (it->second.id == delSrc)
+					{
+						Entity rt = it->first;
+						it = loadedSourceIds.erase(it);
+						reg.destroyEntity(rt);
+					}
+					else
+					{
+						++it;
+					}
+				}
+			}
+			reg.freeRemovedComponents();
+
+			for (vec2 p : addDotPositions)
+			{
+				Entity added = addDot(reg, p);
+				loadedSourceIds[added] = Entity{monotonicNextId++};
+			}
+
+			SceneSerializer::save(scene, outPath.string(), &loadedSourceIds);
+		};
+
+		// v2: Delete lower-index dot (10) and higher-index dot (14)
+		editClusterFile(editScene2, tempClusterV1, tempClusterV2, {10, 14}, {});
+		// v3: Reopen v2 and add two brand-new dots back at completely different positions
+		editClusterFile(editScene3, tempClusterV2, tempClusterV3, {}, {vec2(-6.0f, 5.0f), vec2(6.0f, -5.0f)});
+		// v4: Delete bound dot 11 (-2, 0) and add another brand-new dot (must NOT hijack ID 11!)
+		editClusterFile(editScene4, tempClusterV3, tempClusterV4, {11}, {vec2(10.0f, 10.0f)});
+
+		// 2. Load world scene, instantiate v1, attach external 2-dot binding + external spring + internal override
+		manager.loadScene(worldSceneName);
+		{
+			auto& worldScene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& worldReg = *worldScene.registry;
+			auto& worldSvc = *worldScene.services;
+
+			auto findMemberBySourceId = [](const ClusterInstance& c, uint32_t srcId) -> Entity
+			{
+				for (const auto& [ent, sId] : c.sourceEntityIds)
+				{
+					if (sId.id == srcId)
+					{
+						return ent;
+					}
+				}
+				return INVALID_ENTITY;
+			};
+
+			ClusterInstance& c1 = worldSvc.clusters().instantiate(tempClusterV1.string(), vec2(0.0f, 0.0f), 0.0f, "c1");
+			const uint32_t c1Id = c1.id;
+			const Entity c1D0 = findMemberBySourceId(c1, 10);
+			const Entity c1D1 = findMemberBySourceId(c1, 11);
+			const Entity c1D2 = findMemberBySourceId(c1, 12);
+			const Entity c1D3 = findMemberBySourceId(c1, 13);
+			const Entity c1Shape = findMemberBySourceId(c1, 15);
+			require(c1D0 != INVALID_ENTITY && c1D1 != INVALID_ENTITY && c1D2 != INVALID_ENTITY &&
+						c1D3 != INVALID_ENTITY && c1Shape != INVALID_ENTITY,
+					"All 5 dots and internal shape must be mapped by sourceEntityIds.");
+
+			// External standalone shape bound to Dot 11 (-2, 0) and Dot 13 (2, 0)
+			const Entity extShapeEnt = worldReg.createEntity();
+			auto& extShape = worldReg.addComponent<Shape>(extShapeEnt);
+			extShape.distanceFieldId = DefaultShapes::Circle;
+			extShape.hasCollisions = false;
+			auto& extBind = worldReg.addComponent<ShapeParamBindings>(extShapeEnt);
+			extBind.slots[0] = {c1D1, c1D3, ShapeParamBindingSource::MidPosX, 0, 0, 0.0f, 0.0f, 0.5f};
+			extBind.slots[2] = {c1D1, c1D3, ShapeParamBindingSource::Distance, 0, 0, 0.0f, 0.0f, 1.0f};
+
+			// External anchor + spring connected to Dot 11 (-2, 0)
+			const Entity extAnchor = addDot(worldReg, vec2(-2.0f, 5.0f));
+			const Entity extSpringEnt = worldReg.createEntity();
+			auto& extSpring = worldReg.addComponent<Spring>(extSpringEnt);
+			extSpring.entityA = extAnchor;
+			extSpring.entityB = c1D1;
+			extSpring.restDistance = 5.0f;
+			extSpring.stiffness = 0.5f;
+
+			// Override ShapeParamBindings on internal cluster shape: slot 0 -> Dot 10 (deleted in v2), slot 1 -> Dot 12
+			auto& ovBind = worldReg.addComponent<ShapeParamBindings>(c1Shape);
+			ovBind.slots[0] = {c1D0, INVALID_ENTITY, ShapeParamBindingSource::PosX, 0, 0, 0.0f, 0.0f, 1.0f};
+			ovBind.slots[1] = {c1D2, INVALID_ENTITY, ShapeParamBindingSource::PosY, 0, 0, 0.0f, 0.0f, 1.0f};
+			worldSvc.clusters().markEntityOverride(c1Shape, ClusterOverrideFlag::ShapeParamBindings);
+			ShapeBindingSystem::update(worldReg);
+
+			// 3. Reload v2 (deleted lower-index Dot 10 & higher-index Dot 14)
+			require(worldSvc.clusters().reloadInstance(c1Id, tempClusterV2.string()), "Reload to v2 must succeed.");
+			ClusterInstance* r2 = worldSvc.clusters().getById(c1Id);
+			require(r2 != nullptr, "Cluster must remain registered after v2 reload.");
+			const Entity v2D1 = findMemberBySourceId(*r2, 11);
+			const Entity v2D2 = findMemberBySourceId(*r2, 12);
+			const Entity v2D3 = findMemberBySourceId(*r2, 13);
+			const Entity v2Shape = findMemberBySourceId(*r2, 15);
+			require(v2D1 != INVALID_ENTITY && v2D2 != INVALID_ENTITY && v2D3 != INVALID_ENTITY &&
+						v2Shape != INVALID_ENTITY,
+					"Surviving stable IDs 11, 12, 13, 15 must persist in v2.");
+			const auto& extBindV2 = worldReg.getComponent<ShapeParamBindings>(extShapeEnt);
+			require(extBindV2.slots[0].entityA == v2D1 && extBindV2.slots[0].entityB == v2D3 &&
+						extBindV2.slots[2].entityA == v2D1 && extBindV2.slots[2].entityB == v2D3,
+					"External 2-dot bindings must remap to dots 11 and 13 after deleting dots 10 and 14.");
+			require(worldReg.isEntityAlive(extSpringEnt) && worldReg.getComponent<Spring>(extSpringEnt).entityB == v2D1,
+					"External spring must remap to dot 11 after deleting dots 10 and 14.");
+			const auto& ovBindV2 = worldReg.getComponent<ShapeParamBindings>(v2Shape);
+			require(ovBindV2.slots[0].source == ShapeParamBindingSource::None &&
+						ovBindV2.slots[0].entityA == INVALID_ENTITY,
+					"Overridden cluster binding targeting deleted dot 10 must be cleared (no recycled ID hijack).");
+			require(ovBindV2.slots[1].source == ShapeParamBindingSource::PosY && ovBindV2.slots[1].entityA == v2D2,
+					"Overridden cluster binding targeting surviving dot 12 must remap cleanly.");
+
+			// 4. Reload v3 (reopened v2 + added two brand-new dots back — the exact delete+readd bug!)
+			require(worldSvc.clusters().reloadInstance(c1Id, tempClusterV3.string()), "Reload to v3 must succeed.");
+			ClusterInstance* r3 = worldSvc.clusters().getById(c1Id);
+			require(r3 != nullptr, "Cluster must remain registered after v3 reload.");
+			const Entity v3D1 = findMemberBySourceId(*r3, 11);
+			const Entity v3D3 = findMemberBySourceId(*r3, 13);
+			require(v3D1 != INVALID_ENTITY && v3D3 != INVALID_ENTITY,
+					"Stable IDs 11 and 13 must survive reopen + add-back.");
+			const auto& extBindV3 = worldReg.getComponent<ShapeParamBindings>(extShapeEnt);
+			require(extBindV3.slots[0].entityA == v3D1 && extBindV3.slots[0].entityB == v3D3 &&
+						extBindV3.slots[2].entityA == v3D1 && extBindV3.slots[2].entityB == v3D3,
+					"External bindings must still target dots 11 and 13 after reopening and adding new dots back.");
+			require(std::abs(worldReg.getComponent<Shape>(extShapeEnt).parameters[2] - 4.0f) < 1e-3f,
+					"Distance between bound dots (-2,0) and (2,0) must remain 4.0 after adding new dots.");
+			require(worldReg.isEntityAlive(extSpringEnt) && worldReg.getComponent<Spring>(extSpringEnt).entityB == v3D1,
+					"External spring must still target dot 11 after adding new dots.");
+
+			// 5. Reload v4 (deleted bound dot 11 while adding a brand-new dot -> external 2-dot slot must clear
+			// cleanly)
+			require(worldSvc.clusters().reloadInstance(c1Id, tempClusterV4.string()), "Reload to v4 must succeed.");
+			const auto& extBindV4 = worldReg.getComponent<ShapeParamBindings>(extShapeEnt);
+			require(extBindV4.slots[0].source == ShapeParamBindingSource::None &&
+						extBindV4.slots[0].entityA == INVALID_ENTITY && extBindV4.slots[0].entityB == INVALID_ENTITY &&
+						extBindV4.slots[2].source == ShapeParamBindingSource::None &&
+						extBindV4.slots[2].entityA == INVALID_ENTITY && extBindV4.slots[2].entityB == INVALID_ENTITY,
+					"Deleting Dot A of an external 2-dot binding must completely clear the slot (both A and B).");
+			require(!worldReg.isEntityAlive(extSpringEnt),
+					"External spring to deleted cluster dot 11 must be destroyed on reload.");
+
+			// 6. Cross-cluster external binding (Dot 13 from Cluster 1 + Dot 13 from Cluster 2)
+			ClusterInstance& c2 =
+				worldSvc.clusters().instantiate(tempClusterV4.string(), vec2(20.0f, 0.0f), 0.0f, "c2");
+			const uint32_t c2Id = c2.id;
+			ClusterInstance* c1Ptr = worldSvc.clusters().getById(c1Id);
+			const Entity c1Target = findMemberBySourceId(*c1Ptr, 13);
+			const Entity c2Target = findMemberBySourceId(c2, 13);
+			require(c1Target != INVALID_ENTITY && c2Target != INVALID_ENTITY,
+					"Both clusters must expose stable Dot 13.");
+
+			auto& crossBind = worldReg.getComponent<ShapeParamBindings>(extShapeEnt);
+			crossBind.slots[0] = {c1Target, c2Target, ShapeParamBindingSource::Distance, 0, 0, 0.0f, 0.0f, 1.0f};
+			require(worldSvc.clusters().reloadInstance(c1Id, tempClusterV4.string()),
+					"Cross-cluster reload of Cluster 1 must succeed.");
+			const Entity c1ReloadedTarget = findMemberBySourceId(*worldSvc.clusters().getById(c1Id), 13);
+			require(worldReg.getComponent<ShapeParamBindings>(extShapeEnt).slots[0].entityA == c1ReloadedTarget &&
+						worldReg.getComponent<ShapeParamBindings>(extShapeEnt).slots[0].entityB == c2Target,
+					"Reloading Cluster 1 must remap only entityA while preserving Cluster 2's entityB.");
+
+			require(worldSvc.clusters().reloadInstance(c2Id, tempClusterV4.string()),
+					"Cross-cluster reload of Cluster 2 must succeed.");
+			const Entity c2ReloadedTarget = findMemberBySourceId(*worldSvc.clusters().getById(c2Id), 13);
+			require(worldReg.getComponent<ShapeParamBindings>(extShapeEnt).slots[0].entityA == c1ReloadedTarget &&
+						worldReg.getComponent<ShapeParamBindings>(extShapeEnt).slots[0].entityB == c2ReloadedTarget,
+					"Reloading Cluster 2 must remap only entityB while preserving Cluster 1's entityA.");
+		}
+	}
 } // namespace
 
 int main(int argc, char** argv)
@@ -1118,5 +1554,7 @@ int main(int argc, char** argv)
 			{"SceneLoadAutoRefreshesClusters-single", []() { testSceneLoadAutoRefreshesClusters(false); }},
 			{"SceneLoadAutoRefreshesClusters-threaded", []() { testSceneLoadAutoRefreshesClusters(true); }},
 			{"SceneSerializerBackgroundRoundTrip", testSceneSerializerBackgroundRoundTrip},
+			{"ShapeToShapeParamBindingsLifecycle", testShapeToShapeParamBindingsLifecycle},
+			{"ClusterStableIdsAndReloadBindingEdgeCases", testClusterStableIdsAndReloadBindingEdgeCases},
 		});
 }

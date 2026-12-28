@@ -2,6 +2,7 @@
 
 #include "scene-editor/core/EditorTypes.h"
 #include "scene-editor/EditorProject.h"
+#include "shared/ShapeBindingInspectorWidget.h"
 #include "shared/ShapeInspectorWidget.h"
 #include "UnsavedChangesPrompt.h"
 #include "weird-engine/ecs/Entity.h"
@@ -154,6 +155,7 @@ namespace WeirdEngine::Tools::SceneEd
 		int layerEditValue = 0;
 		int multiSelectShapeLayer = 0;
 		Shared::ShapeInspectorState shapeInspectorState;
+		Shared::ShapeBindingPickRequest bindingPick;
 
 		// Materials editor state
 		bool selectMaterialsTab = false;
@@ -244,6 +246,11 @@ namespace WeirdEngine::Tools::SceneEd
 			boxSelectBaseClusterIds.clear();
 		}
 
+		void clearBindingPickState()
+		{
+			bindingPick = {};
+		}
+
 		void deselectAll()
 		{
 			selectedEntities.clear();
@@ -254,6 +261,7 @@ namespace WeirdEngine::Tools::SceneEd
 			clearSelectedAsset();
 			hoveredGizmoHandle = ViewportGizmoHandle::None;
 			clearDragState();
+			clearBindingPickState();
 			hasShiftAnchor = false;
 		}
 

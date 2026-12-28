@@ -40,8 +40,16 @@ namespace WeirdEngine::Tools::SceneEd
 			return p.x >= boxMin.x && p.x <= boxMax.x && p.y >= boxMin.y && p.y <= boxMax.y;
 		}
 
-		nlohmann::json serializeShapeParamBindingsEntry(Registry& reg, Entity owner, size_t ownerIdx,
-														const std::unordered_map<Entity, size_t>& entityToIdx)
+		struct ClipboardClusterMemberRef
+		{
+			size_t clusterIdx = 0;
+			size_t memberIdx = 0;
+		};
+
+		nlohmann::json serializeShapeParamBindingsEntry(
+			Registry& reg, Entity owner, size_t ownerIdx, const std::unordered_map<Entity, size_t>& localEntityToIdx,
+			const std::unordered_map<Entity, ClipboardClusterMemberRef>* clusterMemberMap = nullptr,
+			const std::unordered_map<Entity, size_t>* standaloneEntityToIdx = nullptr)
 		{
 			if (!reg.hasComponent<ShapeParamBindings>(owner))
 			{
@@ -52,6 +60,50 @@ namespace WeirdEngine::Tools::SceneEd
 			{
 				return {};
 			}
+
+			auto writeRef = [&](nlohmann::json& sj, Entity target, const char* idxKey, const char* clusterIdxKey,
+								const char* clusterMemberIdxKey, const char* standaloneIdxKey, const char* rawEntKey)
+			{
+				if (target == INVALID_ENTITY)
+				{
+					return;
+				}
+				if (auto it = localEntityToIdx.find(target); it != localEntityToIdx.end())
+				{
+					sj[idxKey] = it->second;
+				}
+				else if (clusterMemberMap)
+				{
+					if (auto itC = clusterMemberMap->find(target); itC != clusterMemberMap->end())
+					{
+						sj[clusterIdxKey] = itC->second.clusterIdx;
+						sj[clusterMemberIdxKey] = itC->second.memberIdx;
+						return;
+					}
+					if (standaloneEntityToIdx)
+					{
+						if (auto itS = standaloneEntityToIdx->find(target); itS != standaloneEntityToIdx->end())
+						{
+							sj[standaloneIdxKey] = itS->second;
+							return;
+						}
+					}
+					sj[rawEntKey] = target;
+				}
+				else if (standaloneEntityToIdx)
+				{
+					if (auto itS = standaloneEntityToIdx->find(target); itS != standaloneEntityToIdx->end())
+					{
+						sj[standaloneIdxKey] = itS->second;
+						return;
+					}
+					sj[rawEntKey] = target;
+				}
+				else
+				{
+					sj[rawEntKey] = target;
+				}
+			};
 
 			nlohmann::json slotsJson = nlohmann::json::array();
 			for (size_t slot = 0; slot < ShapeParamBindings::MAX_SLOTS; ++slot)
@@ -66,27 +118,16 @@ namespace WeirdEngine::Tools::SceneEd
 					{"offset", s.offset}, {"offsetY", s.offsetY},
 					{"scale", s.scale},
 				};
-				if (s.entityA != INVALID_ENTITY)
+				writeRef(sj, s.entityA, "indexA", "clusterIndexA", "clusterMemberIndexA", "standaloneIndexA",
+						 "entityA");
+				if (bindingUsesEntityB(s.source))
 				{
-					if (auto itA = entityToIdx.find(s.entityA); itA != entityToIdx.end())
-					{
-						sj["indexA"] = itA->second;
-					}
-					else
-					{
-						sj["entityA"] = s.entityA;
-					}
+					writeRef(sj, s.entityB, "indexB", "clusterIndexB", "clusterMemberIndexB", "standaloneIndexB",
+							 "entityB");
 				}
-				if (bindingUsesEntityB(s.source) && s.entityB != INVALID_ENTITY)
+				if (bindingUsesShapeParam(s.source))
 				{
-					if (auto itB = entityToIdx.find(s.entityB); itB != entityToIdx.end())
-					{
-						sj["indexB"] = itB->second;
-					}
-					else
-					{
-						sj["entityB"] = s.entityB;
-					}
+					sj["sourceParam"] = static_cast<int>(s.sourceParam);
 				}
 				slotsJson.push_back(std::move(sj));
 			}
@@ -99,20 +140,91 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		void deserializeShapeParamBindingsArray(Registry& reg, const nlohmann::json& bindingsArray,
-												const std::vector<Entity>& entities)
+												const std::vector<Entity>& localEntities,
+												const std::vector<std::vector<Entity>>* spawnedClusterMembers = nullptr,
+												const std::vector<Entity>* standaloneEntities = nullptr)
 		{
 			if (!bindingsArray.is_array())
 			{
 				return;
 			}
+			auto resolveRef = [&](const nlohmann::json& sj, ShapeParamBindingSource src, const char* idxKey,
+								  const char* clusterIdxKey, const char* clusterMemberIdxKey,
+								  const char* standaloneIdxKey, const char* rawEntKey, Entity& outEnt) -> bool
+			{
+				if (sj.contains(idxKey))
+				{
+					const size_t idx = sj.value(idxKey, static_cast<size_t>(-1));
+					if (idx < localEntities.size() && localEntities[idx] != INVALID_ENTITY)
+					{
+						outEnt = localEntities[idx];
+						return true;
+					}
+					return false;
+				}
+				if (sj.contains(clusterIdxKey) && sj.contains(clusterMemberIdxKey))
+				{
+					if (!spawnedClusterMembers)
+					{
+						return false;
+					}
+					const size_t cIdx = sj.value(clusterIdxKey, static_cast<size_t>(-1));
+					const size_t mIdx = sj.value(clusterMemberIdxKey, static_cast<size_t>(-1));
+					if (cIdx < spawnedClusterMembers->size() && mIdx < (*spawnedClusterMembers)[cIdx].size() &&
+						(*spawnedClusterMembers)[cIdx][mIdx] != INVALID_ENTITY)
+					{
+						outEnt = (*spawnedClusterMembers)[cIdx][mIdx];
+						return true;
+					}
+					return false;
+				}
+				if (sj.contains(standaloneIdxKey))
+				{
+					if (!standaloneEntities)
+					{
+						return false;
+					}
+					const size_t sIdx = sj.value(standaloneIdxKey, static_cast<size_t>(-1));
+					if (sIdx < standaloneEntities->size() && (*standaloneEntities)[sIdx] != INVALID_ENTITY)
+					{
+						outEnt = (*standaloneEntities)[sIdx];
+						return true;
+					}
+					return false;
+				}
+				if (sj.contains(rawEntKey))
+				{
+					const Entity rawEnt = sj[rawEntKey].get<Entity>();
+					if (rawEnt == INVALID_ENTITY)
+					{
+						outEnt = INVALID_ENTITY;
+						return true;
+					}
+					const bool hasReqComp = bindingUsesShapeParam(src) ? reg.hasComponent<Shape>(rawEnt)
+																	   : reg.hasComponent<Transform>(rawEnt);
+					if (!reg.isEntityAlive(rawEnt) || !hasReqComp)
+					{
+						return false;
+					}
+					outEnt = rawEnt;
+					return true;
+				}
+				outEnt = INVALID_ENTITY;
+				return true;
+			};
+
 			for (const auto& bj : bindingsArray)
 			{
 				const size_t ownerIdx = bj.value("ownerIndex", static_cast<size_t>(-1));
-				if (ownerIdx >= entities.size() || !bj.contains("slots") || !bj["slots"].is_array())
+				if (ownerIdx >= localEntities.size() || !bj.contains("slots") || !bj["slots"].is_array())
 				{
 					continue;
 				}
-				Entity owner = entities[ownerIdx];
+				Entity owner = localEntities[ownerIdx];
+				if (owner == INVALID_ENTITY)
+				{
+					continue;
+				}
 				ShapeParamBindings comp{};
 				for (const auto& sj : bj["slots"])
 				{
@@ -130,40 +242,27 @@ namespace WeirdEngine::Tools::SceneEd
 
 					ShapeParamBinding slot{};
 					slot.source = src;
-					if (sj.contains("indexA"))
+					if (!resolveRef(sj, src, "indexA", "clusterIndexA", "clusterMemberIndexA", "standaloneIndexA",
+									"entityA", slot.entityA))
 					{
-						const size_t idxA = sj.value("indexA", static_cast<size_t>(-1));
-						if (idxA < entities.size())
-						{
-							slot.entityA = entities[idxA];
-						}
-						else
+						continue;
+					}
+					if (bindingUsesEntityB(src))
+					{
+						if (!resolveRef(sj, src, "indexB", "clusterIndexB", "clusterMemberIndexB", "standaloneIndexB",
+										"entityB", slot.entityB))
 						{
 							continue;
 						}
 					}
-					else if (sj.contains("entityA"))
+					if (bindingUsesShapeParam(src))
 					{
-						slot.entityA = sj["entityA"].get<Entity>();
-					}
-					if (bindingUsesEntityB(src))
-					{
-						if (sj.contains("indexB"))
+						const int srcParam = sj.value("sourceParam", -1);
+						if (srcParam < 0 || srcParam >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
 						{
-							const size_t idxB = sj.value("indexB", static_cast<size_t>(-1));
-							if (idxB < entities.size())
-							{
-								slot.entityB = entities[idxB];
-							}
-							else
-							{
-								continue;
-							}
+							continue;
 						}
-						else if (sj.contains("entityB"))
-						{
-							slot.entityB = sj["entityB"].get<Entity>();
-						}
+						slot.sourceParam = static_cast<uint8_t>(srcParam);
 					}
 					slot.offset = sj.value("offset", 0.0f);
 					slot.offsetY = sj.value("offsetY", 0.0f);
@@ -1022,70 +1121,10 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		outJson["entities"] = std::move(entitiesJson);
 
-		nlohmann::json constraintsJson = nlohmann::json::array();
-		if (auto springArray = m_ctx.registry->getComponentArray<Spring>())
-		{
-			for (size_t i = 0; i < springArray->getSize(); ++i)
-			{
-				Entity ce = springArray->getEntityAtIdx(i);
-				const auto& sp = springArray->getDataAtIdx(i);
-				auto itA = entityToPayloadIdx.find(sp.entityA);
-				auto itB = entityToPayloadIdx.find(sp.entityB);
-				if (itA != entityToPayloadIdx.end() && itB != entityToPayloadIdx.end())
-				{
-					nlohmann::json cj;
-					cj["kind"] = "spring";
-					cj["indexA"] = itA->second;
-					cj["indexB"] = itB->second;
-					cj["stiffness"] = sp.stiffness;
-					cj["restDistance"] = sp.restDistance;
-					std::string cName = m_ctx.services->names().getName(ce);
-					if (!cName.empty())
-					{
-						cj["name"] = cName;
-					}
-					constraintsJson.push_back(std::move(cj));
-				}
-			}
-		}
-		if (auto dcArray = m_ctx.registry->getComponentArray<DistanceConstraint>())
-		{
-			for (size_t i = 0; i < dcArray->getSize(); ++i)
-			{
-				Entity ce = dcArray->getEntityAtIdx(i);
-				const auto& dc = dcArray->getDataAtIdx(i);
-				auto itA = entityToPayloadIdx.find(dc.entityA);
-				auto itB = entityToPayloadIdx.find(dc.entityB);
-				if (itA != entityToPayloadIdx.end() && itB != entityToPayloadIdx.end())
-				{
-					nlohmann::json cj;
-					cj["kind"] = "distanceConstraint";
-					cj["indexA"] = itA->second;
-					cj["indexB"] = itB->second;
-					cj["distance"] = dc.distance;
-					std::string cName = m_ctx.services->names().getName(ce);
-					if (!cName.empty())
-					{
-						cj["name"] = cName;
-					}
-					constraintsJson.push_back(std::move(cj));
-				}
-			}
-		}
-		outJson["constraints"] = std::move(constraintsJson);
-
-		nlohmann::json shapeBindingsJson = nlohmann::json::array();
-		for (size_t ownerIdx = 0; ownerIdx < standaloneEntities.size(); ++ownerIdx)
-		{
-			nlohmann::json entry = serializeShapeParamBindingsEntry(*m_ctx.registry, standaloneEntities[ownerIdx],
-																	ownerIdx, entityToPayloadIdx);
-			if (!entry.is_null())
-			{
-				shapeBindingsJson.push_back(std::move(entry));
-			}
-		}
-		outJson["shapeBindings"] = std::move(shapeBindingsJson);
-
+		// Build cluster payload member table first so cross-cluster & standalone->cluster bindings/constraints remap
+		// cleanly
+		std::unordered_map<Entity, ClipboardClusterMemberRef> clusterMemberToPayloadRef;
+		std::vector<std::unordered_map<Entity, size_t>> perClusterMemberToIdx;
 		nlohmann::json clustersJson = nlohmann::json::array();
 		for (uint32_t cId : clusterIds)
 		{
@@ -1094,6 +1133,7 @@ namespace WeirdEngine::Tools::SceneEd
 			{
 				continue;
 			}
+			const size_t cIdx = clustersJson.size();
 			nlohmann::json cj = nlohmann::json::object();
 			cj["name"] = cluster->name;
 			cj["type"] = cluster->type;
@@ -1112,7 +1152,9 @@ namespace WeirdEngine::Tools::SceneEd
 				{
 					continue;
 				}
-				memberToIdx[me] = membersJson.size();
+				const size_t mIdx = membersJson.size();
+				memberToIdx[me] = mIdx;
+				clusterMemberToPayloadRef[me] = {cIdx, mIdx};
 
 				nlohmann::json mj = nlohmann::json::object();
 				Entity srcId = cluster->getSourceEntityId(me);
@@ -1154,19 +1196,118 @@ namespace WeirdEngine::Tools::SceneEd
 			// Fallback internal constraints in case asset file is unavailable when pasting
 			cj["constraints"] = serializeConstraintsBetweenEntities(*m_ctx.registry, memberToIdx);
 
+			perClusterMemberToIdx.push_back(std::move(memberToIdx));
+			clustersJson.push_back(std::move(cj));
+		}
+
+		// Serialize cluster-level shapeBindings now that all cluster member refs are known
+		for (size_t cIdx = 0; cIdx < clustersJson.size(); ++cIdx)
+		{
 			nlohmann::json clusterBindingsJson = nlohmann::json::array();
-			for (const auto& [me, ownerIdx] : memberToIdx)
+			for (const auto& [me, ownerIdx] : perClusterMemberToIdx[cIdx])
 			{
-				nlohmann::json entry = serializeShapeParamBindingsEntry(*m_ctx.registry, me, ownerIdx, memberToIdx);
+				nlohmann::json entry =
+					serializeShapeParamBindingsEntry(*m_ctx.registry, me, ownerIdx, perClusterMemberToIdx[cIdx],
+													 &clusterMemberToPayloadRef, &entityToPayloadIdx);
 				if (!entry.is_null())
 				{
 					clusterBindingsJson.push_back(std::move(entry));
 				}
 			}
-			cj["shapeBindings"] = std::move(clusterBindingsJson);
-			clustersJson.push_back(std::move(cj));
+			clustersJson[cIdx]["shapeBindings"] = std::move(clusterBindingsJson);
 		}
 		outJson["clusters"] = std::move(clustersJson);
+
+		auto writeConstraintEndpoint = [&](nlohmann::json& cj, Entity ent, const char* idxKey,
+										   const char* clusterIdxKey, const char* clusterMemberIdxKey,
+										   int& outClusterOwner) -> bool
+		{
+			if (auto itS = entityToPayloadIdx.find(ent); itS != entityToPayloadIdx.end())
+			{
+				cj[idxKey] = itS->second;
+				outClusterOwner = -1;
+				return true;
+			}
+			if (auto itC = clusterMemberToPayloadRef.find(ent); itC != clusterMemberToPayloadRef.end())
+			{
+				cj[clusterIdxKey] = itC->second.clusterIdx;
+				cj[clusterMemberIdxKey] = itC->second.memberIdx;
+				outClusterOwner = static_cast<int>(itC->second.clusterIdx);
+				return true;
+			}
+			return false;
+		};
+
+		nlohmann::json constraintsJson = nlohmann::json::array();
+		if (auto springArray = m_ctx.registry->getComponentArray<Spring>())
+		{
+			for (size_t i = 0; i < springArray->getSize(); ++i)
+			{
+				Entity ce = springArray->getEntityAtIdx(i);
+				const auto& sp = springArray->getDataAtIdx(i);
+				nlohmann::json cj;
+				int ownerA = -2;
+				int ownerB = -2;
+				if (writeConstraintEndpoint(cj, sp.entityA, "indexA", "clusterIndexA", "clusterMemberIndexA", ownerA) &&
+					writeConstraintEndpoint(cj, sp.entityB, "indexB", "clusterIndexB", "clusterMemberIndexB", ownerB))
+				{
+					if (ownerA >= 0 && ownerA == ownerB)
+					{
+						continue; // Internal to a single cluster (handled by cluster asset/fallback)
+					}
+					cj["kind"] = "spring";
+					cj["stiffness"] = sp.stiffness;
+					cj["restDistance"] = sp.restDistance;
+					std::string cName = m_ctx.services->names().getName(ce);
+					if (!cName.empty())
+					{
+						cj["name"] = cName;
+					}
+					constraintsJson.push_back(std::move(cj));
+				}
+			}
+		}
+		if (auto dcArray = m_ctx.registry->getComponentArray<DistanceConstraint>())
+		{
+			for (size_t i = 0; i < dcArray->getSize(); ++i)
+			{
+				Entity ce = dcArray->getEntityAtIdx(i);
+				const auto& dc = dcArray->getDataAtIdx(i);
+				nlohmann::json cj;
+				int ownerA = -2;
+				int ownerB = -2;
+				if (writeConstraintEndpoint(cj, dc.entityA, "indexA", "clusterIndexA", "clusterMemberIndexA", ownerA) &&
+					writeConstraintEndpoint(cj, dc.entityB, "indexB", "clusterIndexB", "clusterMemberIndexB", ownerB))
+				{
+					if (ownerA >= 0 && ownerA == ownerB)
+					{
+						continue; // Internal to a single cluster (handled by cluster asset/fallback)
+					}
+					cj["kind"] = "distanceConstraint";
+					cj["distance"] = dc.distance;
+					std::string cName = m_ctx.services->names().getName(ce);
+					if (!cName.empty())
+					{
+						cj["name"] = cName;
+					}
+					constraintsJson.push_back(std::move(cj));
+				}
+			}
+		}
+		outJson["constraints"] = std::move(constraintsJson);
+
+		nlohmann::json shapeBindingsJson = nlohmann::json::array();
+		for (size_t ownerIdx = 0; ownerIdx < standaloneEntities.size(); ++ownerIdx)
+		{
+			nlohmann::json entry =
+				serializeShapeParamBindingsEntry(*m_ctx.registry, standaloneEntities[ownerIdx], ownerIdx,
+												 entityToPayloadIdx, &clusterMemberToPayloadRef);
+			if (!entry.is_null())
+			{
+				shapeBindingsJson.push_back(std::move(entry));
+			}
+		}
+		outJson["shapeBindings"] = std::move(shapeBindingsJson);
 
 		if (hasBounds)
 		{
@@ -1229,57 +1370,10 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 		}
 
-		if (j.contains("constraints") && j["constraints"].is_array())
-		{
-			for (const auto& cj : j["constraints"])
-			{
-				size_t idxA = cj.value("indexA", static_cast<size_t>(0));
-				size_t idxB = cj.value("indexB", static_cast<size_t>(0));
-				if (idxA >= spawnedEntities.size() || idxB >= spawnedEntities.size())
-				{
-					continue;
-				}
-				Entity entA = spawnedEntities[idxA];
-				Entity entB = spawnedEntities[idxB];
-				std::string kind = cj.value("kind", "");
-
-				Entity cEnt = m_ctx.registry->createEntity();
-				if (kind == "spring")
-				{
-					auto& sp = m_ctx.registry->addComponent<Spring>(cEnt);
-					sp.entityA = entA;
-					sp.entityB = entB;
-					sp.stiffness = cj.value("stiffness", 1.0f);
-					sp.restDistance = cj.value("restDistance", 1.0f);
-					m_ctx.registry->setComponentDirty(sp);
-				}
-				else if (kind == "distanceConstraint")
-				{
-					auto& dc = m_ctx.registry->addComponent<DistanceConstraint>(cEnt);
-					dc.entityA = entA;
-					dc.entityB = entB;
-					dc.distance = cj.value("distance", 1.0f);
-					m_ctx.registry->setComponentDirty(dc);
-				}
-
-				if (cj.contains("name") && cj["name"].is_string())
-				{
-					std::string uniqueName = makeUniqueEntityName(cj["name"].get<std::string>());
-					if (!uniqueName.empty())
-					{
-						m_ctx.services->names().setName(cEnt, uniqueName);
-					}
-				}
-			}
-		}
-
-		if (j.contains("shapeBindings"))
-		{
-			deserializeShapeParamBindingsArray(*m_ctx.registry, j["shapeBindings"], spawnedEntities);
-		}
-
+		std::vector<std::vector<Entity>> spawnedClusterMembers;
 		if (j.contains("clusters") && j["clusters"].is_array())
 		{
+			spawnedClusterMembers.reserve(j["clusters"].size());
 			for (const auto& cj : j["clusters"])
 			{
 				std::string assetPath = cj.value("assetPath", "");
@@ -1329,9 +1423,10 @@ namespace WeirdEngine::Tools::SceneEd
 					newCluster = &m_ctx.services->clusters().addInstance(std::move(fallback));
 				}
 
+				std::vector<Entity> matchedByOrder;
 				if (newCluster && cj.contains("members") && cj["members"].is_array())
 				{
-					std::vector<Entity> matchedByOrder;
+					matchedByOrder.assign(cj["members"].size(), INVALID_ENTITY);
 					std::unordered_set<Entity> alreadyMatched;
 					const bool manualCluster = newCluster->entities.empty();
 
@@ -1388,7 +1483,7 @@ namespace WeirdEngine::Tools::SceneEd
 							continue;
 						}
 						alreadyMatched.insert(targetMember);
-						matchedByOrder.push_back(targetMember);
+						matchedByOrder[mi] = targetMember;
 
 						if (mj.contains("components") && mj["components"].is_object())
 						{
@@ -1428,14 +1523,18 @@ namespace WeirdEngine::Tools::SceneEd
 					{
 						for (const auto& ccj : cj["constraints"])
 						{
-							size_t idxA = ccj.value("indexA", static_cast<size_t>(0));
-							size_t idxB = ccj.value("indexB", static_cast<size_t>(0));
+							size_t idxA = ccj.value("indexA", static_cast<size_t>(-1));
+							size_t idxB = ccj.value("indexB", static_cast<size_t>(-1));
 							if (idxA >= matchedByOrder.size() || idxB >= matchedByOrder.size())
 							{
 								continue;
 							}
 							Entity entA = matchedByOrder[idxA];
 							Entity entB = matchedByOrder[idxB];
+							if (entA == INVALID_ENTITY || entB == INVALID_ENTITY)
+							{
+								continue;
+							}
 							std::string kind = ccj.value("kind", "");
 							Entity cEnt = m_ctx.registry->createEntity();
 							if (kind == "spring")
@@ -1457,11 +1556,9 @@ namespace WeirdEngine::Tools::SceneEd
 							}
 						}
 					}
-					if (cj.contains("shapeBindings"))
-					{
-						deserializeShapeParamBindingsArray(*m_ctx.registry, cj["shapeBindings"], matchedByOrder);
-					}
 				}
+
+				spawnedClusterMembers.push_back(std::move(matchedByOrder));
 
 				if (newCluster)
 				{
@@ -1469,6 +1566,91 @@ namespace WeirdEngine::Tools::SceneEd
 					spawnedClusterIds.push_back(newCluster->id);
 				}
 			}
+
+			// Restore cluster-level shapeBindings after all clusters are instantiated so cross-cluster refs resolve
+			for (size_t cIdx = 0; cIdx < j["clusters"].size() && cIdx < spawnedClusterMembers.size(); ++cIdx)
+			{
+				const auto& cj = j["clusters"][cIdx];
+				if (cj.contains("shapeBindings"))
+				{
+					deserializeShapeParamBindingsArray(*m_ctx.registry, cj["shapeBindings"],
+													   spawnedClusterMembers[cIdx], &spawnedClusterMembers,
+													   &spawnedEntities);
+				}
+			}
+		}
+
+		// Restore standalone + cross-cluster constraints now that both standalone entities and clusters exist
+		if (j.contains("constraints") && j["constraints"].is_array())
+		{
+			auto resolveConstraintEndpoint = [&](const nlohmann::json& cj, const char* idxKey,
+												 const char* clusterIdxKey, const char* clusterMemberIdxKey) -> Entity
+			{
+				if (cj.contains(idxKey))
+				{
+					const size_t idx = cj.value(idxKey, static_cast<size_t>(-1));
+					if (idx < spawnedEntities.size())
+					{
+						return spawnedEntities[idx];
+					}
+					return INVALID_ENTITY;
+				}
+				if (cj.contains(clusterIdxKey) && cj.contains(clusterMemberIdxKey))
+				{
+					const size_t cIdx = cj.value(clusterIdxKey, static_cast<size_t>(-1));
+					const size_t mIdx = cj.value(clusterMemberIdxKey, static_cast<size_t>(-1));
+					if (cIdx < spawnedClusterMembers.size() && mIdx < spawnedClusterMembers[cIdx].size())
+					{
+						return spawnedClusterMembers[cIdx][mIdx];
+					}
+				}
+				return INVALID_ENTITY;
+			};
+
+			for (const auto& cj : j["constraints"])
+			{
+				const Entity entA = resolveConstraintEndpoint(cj, "indexA", "clusterIndexA", "clusterMemberIndexA");
+				const Entity entB = resolveConstraintEndpoint(cj, "indexB", "clusterIndexB", "clusterMemberIndexB");
+				if (entA == INVALID_ENTITY || entB == INVALID_ENTITY)
+				{
+					continue;
+				}
+				std::string kind = cj.value("kind", "");
+
+				Entity cEnt = m_ctx.registry->createEntity();
+				if (kind == "spring")
+				{
+					auto& sp = m_ctx.registry->addComponent<Spring>(cEnt);
+					sp.entityA = entA;
+					sp.entityB = entB;
+					sp.stiffness = cj.value("stiffness", 1.0f);
+					sp.restDistance = cj.value("restDistance", 1.0f);
+					m_ctx.registry->setComponentDirty(sp);
+				}
+				else if (kind == "distanceConstraint")
+				{
+					auto& dc = m_ctx.registry->addComponent<DistanceConstraint>(cEnt);
+					dc.entityA = entA;
+					dc.entityB = entB;
+					dc.distance = cj.value("distance", 1.0f);
+					m_ctx.registry->setComponentDirty(dc);
+				}
+
+				if (cj.contains("name") && cj["name"].is_string())
+				{
+					std::string uniqueName = makeUniqueEntityName(cj["name"].get<std::string>());
+					if (!uniqueName.empty())
+					{
+						m_ctx.services->names().setName(cEnt, uniqueName);
+					}
+				}
+			}
+		}
+
+		if (j.contains("shapeBindings"))
+		{
+			deserializeShapeParamBindingsArray(*m_ctx.registry, j["shapeBindings"], spawnedEntities,
+											   &spawnedClusterMembers, &spawnedEntities);
 		}
 
 		ShapeBindingSystem::update(*m_ctx.registry);

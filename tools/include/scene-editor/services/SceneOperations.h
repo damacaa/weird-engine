@@ -132,6 +132,9 @@ namespace WeirdEngine::Tools::SceneEd
 
 		// Picking & selection helpers
 		WorldPickResult hitTestAtWorld(vec2 worldPos, float worldPerPixel = 0.0f) const;
+		Entity pickTransformEntityAtWorld(vec2 worldPos, float worldPerPixel = 0.0f) const;
+		Entity pickShapeEntityAtWorld(vec2 worldPos, float worldPerPixel = 0.0f,
+									  Entity preferExclude = INVALID_ENTITY) const;
 		bool getEntityWorldBounds(Entity e, vec2& outMin, vec2& outMax) const;
 		bool doesEntityOverlapWorldBox(Entity e, vec2 boxMin, vec2 boxMax) const;
 		void selectInWorldBox(vec2 boxMin, vec2 boxMax, const std::unordered_set<Entity>& baseEntities,

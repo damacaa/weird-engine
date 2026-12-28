@@ -1,12 +1,15 @@
 #include "scene-editor/ui/ViewportInteraction.h"
 #include "scene-editor/services/SceneOperations.h"
+#include "shared/ShapeBindingInspectorWidget.h"
 #include "shared/ShapeEditorUtils.h"
 #include "ToolsSession.h"
 #include "UndoHistory.h"
 
 #include "weird-engine.h"
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/math/Default2DSDFs.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-renderer/components/Camera.h"
 #include "weird-renderer/components/Shape.h"
 
@@ -255,6 +258,16 @@ namespace WeirdEngine::Tools::SceneEd
 			dl->AddCircleFilled(centerPx, radiusPx, fillCol);
 			dl->AddCircle(centerPx, radiusPx, ringCol, 0, 2.0f);
 		}
+
+		void drawTextPill(ImDrawList* dl, ImVec2 pos, ImU32 bgCol, ImU32 borderCol, ImU32 textCol, const char* text)
+		{
+			const ImVec2 sz = ImGui::CalcTextSize(text);
+			const ImVec2 pad(6.0f, 3.0f);
+			const ImVec2 maxP(pos.x + sz.x + pad.x * 2.0f, pos.y + sz.y + pad.y * 2.0f);
+			dl->AddRectFilled(pos, maxP, bgCol, 4.0f);
+			dl->AddRect(pos, maxP, borderCol, 4.0f, 0, 1.0f);
+			dl->AddText(ImVec2(pos.x + pad.x, pos.y + pad.y), textCol, text);
+		}
 	} // namespace
 	void ViewportInteraction::handleHotkeys(EditorContext& ctx, SceneOperations& sceneOps)
 	{
@@ -270,7 +283,11 @@ namespace WeirdEngine::Tools::SceneEd
 
 		if (ctx.services->input().getKeyDown(Input::Esc))
 		{
-			if (ctx.isBoxSelecting)
+			if (ctx.bindingPick.active)
+			{
+				ctx.clearBindingPickState();
+			}
+			else if (ctx.isBoxSelecting)
 			{
 				ctx.selectedGroupId = 0;
 				ctx.selectedEntities = ctx.boxSelectBaseEntities;
@@ -500,6 +517,106 @@ namespace WeirdEngine::Tools::SceneEd
 		const float winH = static_cast<float>((std::max)(1, WeirdRenderer::Display::height));
 		const float halfResY = (std::max)(1.0f, winH * 0.5f);
 		const float worldPerPixel = (std::max)(1e-5f, std::abs(cam.position.z) / halfResY);
+
+		if (ctx.bindingPick.active)
+		{
+			if (ctx.isSimulating || ctx.bindingPick.shapeEntity != ctx.selectedEntity ||
+				!ctx.registry->isEntityAlive(ctx.bindingPick.shapeEntity) ||
+				!ctx.registry->hasComponent<Shape>(ctx.bindingPick.shapeEntity))
+			{
+				ctx.clearBindingPickState();
+			}
+		}
+
+		if (ctx.bindingPick.active)
+		{
+			ctx.hoveredGizmoHandle = ViewportGizmoHandle::None;
+			if (!io.WantCaptureMouse && !modalBlocking)
+			{
+				if (ctx.services->input().getMouseButtonDown(Input::RightClick))
+				{
+					ctx.clearBindingPickState();
+					return;
+				}
+				if (ctx.services->input().getMouseButtonDown(Input::LeftClick))
+				{
+					const Entity shapeEnt = ctx.bindingPick.shapeEntity;
+					if (ctx.bindingPick.pickShape)
+					{
+						const Entity hitShape = sceneOps.pickShapeEntityAtWorld(mouseWorld, worldPerPixel, shapeEnt);
+						if (hitShape != INVALID_ENTITY && ctx.bindingPick.slotIndex >= 0 &&
+							ctx.bindingPick.slotIndex < static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+						{
+							auto& bindings = ctx.registry->hasComponent<ShapeParamBindings>(shapeEnt)
+												 ? ctx.registry->getComponent<ShapeParamBindings>(shapeEnt)
+												 : ctx.registry->addComponent<ShapeParamBindings>(shapeEnt);
+							auto& slot = bindings.slots[static_cast<size_t>(ctx.bindingPick.slotIndex)];
+							slot.entityA = (hitShape == shapeEnt) ? INVALID_ENTITY : hitShape;
+							ctx.registry->setComponentDirty(bindings);
+							ShapeBindingSystem::update(*ctx.registry);
+							ctx.services->clusters().markEntityOverride(shapeEnt,
+																		ClusterOverrideFlag::ShapeParamBindings);
+							ctx.isSceneDirty = true;
+							ctx.clearBindingPickState();
+						}
+						return;
+					}
+
+					const Entity hit = sceneOps.pickTransformEntityAtWorld(mouseWorld, worldPerPixel);
+					if (hit != INVALID_ENTITY)
+					{
+						if (ctx.bindingPick.slotIndex >= 0 &&
+							ctx.bindingPick.slotIndex < static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+						{
+							auto& bindings = ctx.registry->hasComponent<ShapeParamBindings>(shapeEnt)
+												 ? ctx.registry->getComponent<ShapeParamBindings>(shapeEnt)
+												 : ctx.registry->addComponent<ShapeParamBindings>(shapeEnt);
+							auto& slot = bindings.slots[static_cast<size_t>(ctx.bindingPick.slotIndex)];
+							const Entity resolvedTarget = (hit == shapeEnt) ? INVALID_ENTITY : hit;
+							if (ctx.bindingPick.targetSlotAB == 0)
+							{
+								slot.entityA = resolvedTarget;
+							}
+							else
+							{
+								slot.entityB = resolvedTarget;
+							}
+							ctx.registry->setComponentDirty(bindings);
+							ShapeBindingSystem::update(*ctx.registry);
+							ctx.services->clusters().markEntityOverride(shapeEnt,
+																		ClusterOverrideFlag::ShapeParamBindings);
+							ctx.isSceneDirty = true;
+							ctx.clearBindingPickState();
+						}
+						else if (ctx.bindingPick.preset == Shared::ShapeBindingPreset::AttachDot)
+						{
+							Shared::applyShapeBindingPreset(*ctx.registry, shapeEnt, ctx.bindingPick.preset, hit,
+															INVALID_ENTITY, ctx.bindingPick.keepOffset);
+							ctx.services->clusters().markEntityOverride(shapeEnt,
+																		ClusterOverrideFlag::ShapeParamBindings);
+							ctx.isSceneDirty = true;
+							ctx.clearBindingPickState();
+						}
+						else if (ctx.bindingPick.presetEntityA == INVALID_ENTITY)
+						{
+							ctx.bindingPick.presetEntityA = hit;
+						}
+						else if (hit != ctx.bindingPick.presetEntityA)
+						{
+							Shared::applyShapeBindingPreset(*ctx.registry, shapeEnt, ctx.bindingPick.preset,
+															ctx.bindingPick.presetEntityA, hit,
+															ctx.bindingPick.keepOffset);
+							ctx.services->clusters().markEntityOverride(shapeEnt,
+																		ClusterOverrideFlag::ShapeParamBindings);
+							ctx.isSceneDirty = true;
+							ctx.clearBindingPickState();
+						}
+					}
+					return;
+				}
+			}
+			return;
+		}
 
 		if (!ctx.isDragging && !ctx.isBoxSelecting && !io.WantCaptureMouse && !modalBlocking)
 		{
@@ -978,7 +1095,7 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		// Render interactive position gizmo handles on active selection
-		if (layout.visible && !ctx.isBoxSelecting)
+		if (layout.visible && !ctx.isBoxSelecting && !ctx.bindingPick.active)
 		{
 			const ViewportGizmoHandle highlight = ctx.isDragging ? ctx.activeGizmoHandle : ctx.hoveredGizmoHandle;
 			const ImU32 darkFill = IM_COL32(20, 26, 34, 225);
@@ -1048,6 +1165,140 @@ namespace WeirdEngine::Tools::SceneEd
 				const ImVec2 rMax((std::max)(p0.x, p1.x), (std::max)(p0.y, p1.y));
 				dl->AddRectFilled(rMin, rMax, IM_COL32(80, 165, 255, 42));
 				dl->AddRect(rMin, rMax, IM_COL32(105, 190, 255, 230), 0.0f, 0, 1.5f);
+			}
+		}
+
+		// Shape parameter binding reference overlay for a single selected shape
+		if (drawEntities.size() == 1 && drawClusters.empty())
+		{
+			const Entity selShape = *drawEntities.begin();
+			if (ctx.registry->isEntityAlive(selShape) && ctx.registry->hasComponent<ShapeParamBindings>(selShape))
+			{
+				const auto& bindings = ctx.registry->getComponent<ShapeParamBindings>(selShape);
+				std::unordered_set<Entity> markedA;
+				std::unordered_set<Entity> markedB;
+				std::unordered_set<Entity> markedSourceShapes;
+				for (const auto& slot : bindings.slots)
+				{
+					if (slot.source == ShapeParamBindingSource::None)
+					{
+						continue;
+					}
+					const Entity eA = (slot.entityA == INVALID_ENTITY) ? selShape : slot.entityA;
+					if (bindingUsesShapeParam(slot.source))
+					{
+						if (eA != selShape && ctx.registry->isEntityAlive(eA) &&
+							ctx.registry->hasComponent<Shape>(eA) && markedSourceShapes.insert(eA).second)
+						{
+							const auto& srcS = ctx.registry->getComponent<Shape>(eA);
+							if (!Shared::drawShape2DOutline(dl, srcS, cam, winH, clipMinX, clipMaxX, timeNow,
+															IM_COL32(90, 220, 255, 220), 2.0f, true, true))
+							{
+								vec2 bMin(0.0f);
+								vec2 bMax(0.0f);
+								if (sceneOps.getEntityWorldBounds(eA, bMin, bMax))
+								{
+									const ImVec2 pA = toImGui(bMin);
+									const ImVec2 pB = toImGui(bMax);
+									const ImVec2 rMin((std::min)(pA.x, pB.x) - 2.0f, (std::min)(pA.y, pB.y) - 2.0f);
+									const ImVec2 rMax((std::max)(pA.x, pB.x) + 2.0f, (std::max)(pA.y, pB.y) + 2.0f);
+									const ImVec2 rectPts[4] = {ImVec2(rMin.x, rMin.y), ImVec2(rMax.x, rMin.y),
+															   ImVec2(rMax.x, rMax.y), ImVec2(rMin.x, rMax.y)};
+									Shared::drawDottedPolyline(dl, rectPts, 4, true, IM_COL32(90, 220, 255, 220), 2.0f);
+								}
+							}
+						}
+						continue;
+					}
+
+					const bool usesB = bindingUsesEntityB(slot.source);
+					const Entity eB =
+						usesB ? ((slot.entityB == INVALID_ENTITY) ? selShape : slot.entityB) : INVALID_ENTITY;
+					if (ctx.registry->isEntityAlive(eA) && ctx.registry->hasComponent<Transform>(eA))
+					{
+						const ImVec2 sA = toImGui(vec2(ctx.registry->getComponent<Transform>(eA).position));
+						if (markedA.insert(eA).second)
+						{
+							dl->AddCircle(sA, 13.0f, IM_COL32(90, 220, 255, 220), 0, 2.0f);
+							drawTextPill(dl, ImVec2(sA.x + 10.0f, sA.y - 22.0f), IM_COL32(14, 30, 40, 220),
+										 IM_COL32(90, 220, 255, 220), IM_COL32(220, 248, 255, 255), "A");
+						}
+						if (usesB && ctx.registry->isEntityAlive(eB) && ctx.registry->hasComponent<Transform>(eB))
+						{
+							const ImVec2 sB = toImGui(vec2(ctx.registry->getComponent<Transform>(eB).position));
+							dl->AddLine(sA, sB, IM_COL32(255, 200, 90, 175), 1.5f);
+							if (markedB.insert(eB).second)
+							{
+								dl->AddCircle(sB, 16.0f, IM_COL32(255, 195, 75, 220), 0, 2.0f);
+								drawTextPill(dl, ImVec2(sB.x + 10.0f, sB.y + 4.0f), IM_COL32(42, 30, 12, 220),
+											 IM_COL32(255, 195, 75, 220), IM_COL32(255, 240, 200, 255), "B");
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Active binding viewport pick prompt and hover highlight
+		if (ctx.bindingPick.active)
+		{
+			const bool pickingB =
+				(ctx.bindingPick.slotIndex == -1 && ctx.bindingPick.presetEntityA != INVALID_ENTITY) ||
+				(ctx.bindingPick.slotIndex >= 0 && ctx.bindingPick.targetSlotAB == 1);
+			const char* pickPrompt = ctx.bindingPick.pickShape
+										 ? "Pick Shape for binding (Esc/RMB cancel)"
+										 : (pickingB ? "Pick Transform / Dot B for binding (Esc/RMB cancel)"
+													 : "Pick Transform / Dot A for binding (Esc/RMB cancel)");
+			drawTextPill(dl, ImVec2(clipMinX + 14.0f, clipMinY + 10.0f), IM_COL32(18, 34, 44, 235),
+						 IM_COL32(85, 200, 240, 240), IM_COL32(220, 245, 255, 255), pickPrompt);
+
+			if (ctx.bindingPick.presetEntityA != INVALID_ENTITY &&
+				ctx.registry->isEntityAlive(ctx.bindingPick.presetEntityA) &&
+				ctx.registry->hasComponent<Transform>(ctx.bindingPick.presetEntityA))
+			{
+				const ImVec2 sA =
+					toImGui(vec2(ctx.registry->getComponent<Transform>(ctx.bindingPick.presetEntityA).position));
+				dl->AddCircle(sA, 15.0f, IM_COL32(90, 220, 255, 255), 0, 2.5f);
+			}
+
+			if (!ImGui::GetIO().WantCaptureMouse)
+			{
+				const vec2 mouseWorld = getMouseWorld(ctx);
+				const float halfResY = (std::max)(1.0f, winH * 0.5f);
+				const float worldPerPixel = (std::max)(1e-5f, std::abs(cam.position.z) / halfResY);
+				if (ctx.bindingPick.pickShape)
+				{
+					const Entity hoverShape =
+						sceneOps.pickShapeEntityAtWorld(mouseWorld, worldPerPixel, ctx.bindingPick.shapeEntity);
+					if (hoverShape != INVALID_ENTITY && ctx.registry->hasComponent<Shape>(hoverShape))
+					{
+						const auto& hs = ctx.registry->getComponent<Shape>(hoverShape);
+						if (!Shared::drawShape2DOutline(dl, hs, cam, winH, clipMinX, clipMaxX, timeNow,
+														IM_COL32(90, 220, 255, 255), 2.5f))
+						{
+							vec2 bMin(0.0f);
+							vec2 bMax(0.0f);
+							if (sceneOps.getEntityWorldBounds(hoverShape, bMin, bMax))
+							{
+								const ImVec2 pA = toImGui(bMin);
+								const ImVec2 pB = toImGui(bMax);
+								dl->AddRect(ImVec2((std::min)(pA.x, pB.x) - 2.0f, (std::min)(pA.y, pB.y) - 2.0f),
+											ImVec2((std::max)(pA.x, pB.x) + 2.0f, (std::max)(pA.y, pB.y) + 2.0f),
+											IM_COL32(90, 220, 255, 255), 0.0f, 0, 2.5f);
+							}
+						}
+					}
+				}
+				else
+				{
+					const Entity hover = sceneOps.pickTransformEntityAtWorld(mouseWorld, worldPerPixel);
+					if (hover != INVALID_ENTITY && ctx.registry->hasComponent<Transform>(hover))
+					{
+						const ImVec2 sH = toImGui(vec2(ctx.registry->getComponent<Transform>(hover).position));
+						const ImU32 col = pickingB ? IM_COL32(255, 195, 75, 255) : IM_COL32(90, 220, 255, 255);
+						dl->AddCircle(sH, 16.0f, col, 0, 2.5f);
+					}
+				}
 			}
 		}
 

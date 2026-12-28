@@ -995,16 +995,41 @@ namespace WeirdEngine
 			return outPosXIdx != -1 && outPosYIdx != -1;
 		}
 
-		// Translates and rotates an unbound 2D shape from `centroid` by `rotation` (CCW) plus `targetOffset`.
-		void transformUnboundShape2D(Shape& s, vec2 centroid, vec2 targetOffset, float rotation,
-									 const ShapeService& shapes)
+		// Translates and rotates any unbound position/angle parameters of a 2D shape from `centroid` by
+		// `rotation` (CCW) plus `targetOffset`. Returns true if any parameter was modified.
+		bool transformUnboundShape2D(Shape& s, vec2 centroid, vec2 targetOffset, float rotation,
+									 const ShapeService& shapes, const ShapeParamBindings* bindings)
 		{
-			auto xformPoint = [&](float& px, float& py)
+			bool modified = false;
+			auto xformPoint = [&](size_t ix, size_t iy)
 			{
-				vec2 rel = vec2(px, py) - centroid;
+				const bool boundX = bindings && bindings->isSlotBound(ix);
+				const bool boundY = bindings && bindings->isSlotBound(iy);
+				if (boundX && boundY)
+				{
+					return;
+				}
+				vec2 rel = vec2(s.parameters[ix], s.parameters[iy]) - centroid;
 				vec2 newWorld = centroid + rotateVec2(rel, rotation) + targetOffset;
-				px = newWorld.x;
-				py = newWorld.y;
+				if (!boundX)
+				{
+					s.parameters[ix] = newWorld.x;
+					modified = true;
+				}
+				if (!boundY)
+				{
+					s.parameters[iy] = newWorld.y;
+					modified = true;
+				}
+			};
+			auto xformAngle = [&](size_t ia)
+			{
+				if (!bindings || !bindings->isSlotBound(ia))
+				{
+					// SDF rotate(p, angle) rotates sample point CCW, so rendered shape rotates CW.
+					s.parameters[ia] -= rotation;
+					modified = true;
+				}
 			};
 
 			if (s.distanceFieldId < DefaultShapes::COUNT_2D)
@@ -1012,36 +1037,36 @@ namespace WeirdEngine
 				switch (s.distanceFieldId)
 				{
 					case DefaultShapes::Circle:
-						xformPoint(s.parameters[DefaultShapes::Circle::PosX],
-								   s.parameters[DefaultShapes::Circle::PosY]);
-						return;
+						xformPoint(DefaultShapes::Circle::PosX, DefaultShapes::Circle::PosY);
+						return modified;
 					case DefaultShapes::Box:
-						xformPoint(s.parameters[DefaultShapes::Box::PosX], s.parameters[DefaultShapes::Box::PosY]);
-						// SDF rotate(p, angle) rotates sample point CCW, so rendered shape rotates CW.
-						s.parameters[DefaultShapes::Box::Angle] -= rotation;
-						return;
+						xformPoint(DefaultShapes::Box::PosX, DefaultShapes::Box::PosY);
+						xformAngle(DefaultShapes::Box::Angle);
+						return modified;
 					case DefaultShapes::Triangle:
-						xformPoint(s.parameters[DefaultShapes::Triangle::PosX],
-								   s.parameters[DefaultShapes::Triangle::PosY]);
-						s.parameters[DefaultShapes::Triangle::Angle] -= rotation;
-						return;
+						xformPoint(DefaultShapes::Triangle::PosX, DefaultShapes::Triangle::PosY);
+						xformAngle(DefaultShapes::Triangle::Angle);
+						return modified;
 					case DefaultShapes::Line:
-						xformPoint(s.parameters[DefaultShapes::Line::StartX],
-								   s.parameters[DefaultShapes::Line::StartY]);
-						xformPoint(s.parameters[DefaultShapes::Line::EndX], s.parameters[DefaultShapes::Line::EndY]);
-						return;
+						xformPoint(DefaultShapes::Line::StartX, DefaultShapes::Line::StartY);
+						xformPoint(DefaultShapes::Line::EndX, DefaultShapes::Line::EndY);
+						return modified;
 					case DefaultShapes::Ramp:
-						xformPoint(s.parameters[DefaultShapes::Ramp::PosX], s.parameters[DefaultShapes::Ramp::PosY]);
-						s.parameters[DefaultShapes::Ramp::Angle] -= rotation;
-						return;
+						xformPoint(DefaultShapes::Ramp::PosX, DefaultShapes::Ramp::PosY);
+						xformAngle(DefaultShapes::Ramp::Angle);
+						return modified;
 					case DefaultShapes::Star:
-						xformPoint(s.parameters[DefaultShapes::Star::PosX], s.parameters[DefaultShapes::Star::PosY]);
-						return;
+						xformPoint(DefaultShapes::Star::PosX, DefaultShapes::Star::PosY);
+						return modified;
 					case DefaultShapes::SineWave:
-						s.parameters[DefaultShapes::SineWave::Offset] += targetOffset.y;
-						return;
+						if (!bindings || !bindings->isSlotBound(DefaultShapes::SineWave::Offset))
+						{
+							s.parameters[DefaultShapes::SineWave::Offset] += targetOffset.y;
+							modified = true;
+						}
+						return modified;
 					default:
-						return;
+						return false;
 				}
 			}
 
@@ -1052,22 +1077,17 @@ namespace WeirdEngine
 				bool hasNamed = false;
 				if (findCustomPosParamIndices(*customData, posXIdx, posYIdx, hasNamed))
 				{
-					xformPoint(s.parameters[posXIdx], s.parameters[posYIdx]);
-					return;
+					xformPoint(static_cast<size_t>(posXIdx), static_cast<size_t>(posYIdx));
+					return modified;
 				}
 				if (hasNamed)
 				{
-					return;
+					return false;
 				}
 			}
 
-			xformPoint(s.parameters[0], s.parameters[1]);
-		}
-
-		bool hasActiveShapeBindings(Registry& registry, Entity e)
-		{
-			return registry.hasComponent<ShapeParamBindings>(e) &&
-				   registry.getComponent<ShapeParamBindings>(e).hasAnyBinding();
+			xformPoint(0, 1);
+			return modified;
 		}
 	} // namespace
 
@@ -1165,11 +1185,16 @@ namespace WeirdEngine
 					}
 				}
 
-				if (m_scene.m_registry.hasComponent<Shape>(e) && !hasActiveShapeBindings(m_scene.m_registry, e))
+				if (m_scene.m_registry.hasComponent<Shape>(e))
 				{
 					auto& s = m_scene.m_registry.getComponent<Shape>(e);
-					transformUnboundShape2D(s, centroid, position, rotation, m_scene.m_services.shapes());
-					m_scene.m_registry.getComponentArray<Shape>()->setEntityDirty(e, true);
+					const ShapeParamBindings* bindings = m_scene.m_registry.hasComponent<ShapeParamBindings>(e)
+															 ? &m_scene.m_registry.getComponent<ShapeParamBindings>(e)
+															 : nullptr;
+					if (transformUnboundShape2D(s, centroid, position, rotation, m_scene.m_services.shapes(), bindings))
+					{
+						m_scene.m_registry.getComponentArray<Shape>()->setEntityDirty(e, true);
+					}
 				}
 			}
 		}
@@ -1596,12 +1621,21 @@ namespace WeirdEngine
 				auto it = newBySourceId.find(oldSnaps[i].sourceEntityId);
 				if (it != newBySourceId.end())
 				{
-					size_t j = newIdxByEntity[it->second];
+					Entity newEnt = it->second;
+					// Guard against corrupted/external ID collisions across distinct component categories
+					// (allow Dot renderer toggling on RigidBody2D balls, but never match a Shape to a RigidBody/Text).
+					if (oldSnaps[i].hasShape != registry.hasComponent<Shape>(newEnt) ||
+						oldSnaps[i].hasRigidBody != registry.hasComponent<RigidBody2D>(newEnt) ||
+						oldSnaps[i].hasText != registry.hasComponent<TextRenderer>(newEnt))
+					{
+						continue;
+					}
+					size_t j = newIdxByEntity[newEnt];
 					if (!newMatched[j])
 					{
 						oldMatched[i] = true;
 						newMatched[j] = true;
-						oldToNew[oldSnaps[i].oldEntity] = it->second;
+						oldToNew[oldSnaps[i].oldEntity] = newEnt;
 					}
 				}
 			}
@@ -1653,6 +1687,16 @@ namespace WeirdEngine
 					for (int c = 0; c < realCols; ++c)
 					{
 						Entity newEnt = newMembers[unmatchedNew[c]];
+						const auto newSrcIt = newSourceIds.find(newEnt);
+						const bool newHasSourceId =
+							(newSrcIt != newSourceIds.end() && newSrcIt->second != INVALID_ENTITY);
+						if (oldSnap.sourceEntityId != INVALID_ENTITY && newHasSourceId)
+						{
+							// Both entities carry explicit, distinct stable template IDs: oldSnap was deleted and
+							// newEnt is freshly added; never hijack deleted IDs via spatial proximity.
+							cost[r][c] = rejectThreshold + 1000.0;
+							continue;
+						}
 						double spatialDist = 0.0;
 						if (oldSnap.hasTransform && registry.hasComponent<Transform>(newEnt))
 						{
@@ -1748,8 +1792,8 @@ namespace WeirdEngine
 
 		void applyEntityOverrides(const OldClusterEntitySnapshot& oldSnap, Entity newEnt, uint32_t mask, vec2 centroid,
 								  float currentRot, const std::unordered_map<Entity, Entity>& oldToNew,
-								  Registry& registry, Simulation2D& simulation2D, ServiceProvider& services,
-								  bool& outShapesNeedUpdate)
+								  const std::unordered_set<Entity>& oldEntitySet, Registry& registry,
+								  Simulation2D& simulation2D, ServiceProvider& services, bool& outShapesNeedUpdate)
 		{
 			if (mask == ClusterOverrideFlag::None)
 				return;
@@ -1887,34 +1931,59 @@ namespace WeirdEngine
 				}
 			}
 
-			if ((mask & ClusterOverrideFlag::ShapeParamBindings) && oldSnap.hasShapeBindings)
+			if (mask & ClusterOverrideFlag::ShapeParamBindings)
 			{
-				auto& bindings = registry.hasComponent<ShapeParamBindings>(newEnt)
-									 ? registry.getComponent<ShapeParamBindings>(newEnt)
-									 : registry.addComponent<ShapeParamBindings>(newEnt);
-				ShapeParamBindings remapped = oldSnap.shapeBindings;
-				for (auto& slot : remapped.slots)
+				if (!oldSnap.hasShapeBindings)
 				{
-					if (slot.source == ShapeParamBindingSource::None)
-						continue;
-					if (slot.entityA != INVALID_ENTITY)
+					if (registry.hasComponent<ShapeParamBindings>(newEnt))
 					{
-						if (auto itA = oldToNew.find(slot.entityA); itA != oldToNew.end())
-						{
-							slot.entityA = itA->second;
-						}
-					}
-					if (bindingUsesEntityB(slot.source) && slot.entityB != INVALID_ENTITY)
-					{
-						if (auto itB = oldToNew.find(slot.entityB); itB != oldToNew.end())
-						{
-							slot.entityB = itB->second;
-						}
+						registry.getComponentManager<ShapeParamBindings>()->removeData(newEnt);
+						outShapesNeedUpdate = true;
 					}
 				}
-				bindings = remapped;
-				registry.getComponentArray<ShapeParamBindings>()->setEntityDirty(newEnt, true);
-				outShapesNeedUpdate = true;
+				else
+				{
+					auto& bindings = registry.hasComponent<ShapeParamBindings>(newEnt)
+										 ? registry.getComponent<ShapeParamBindings>(newEnt)
+										 : registry.addComponent<ShapeParamBindings>(newEnt);
+					ShapeParamBindings remapped = oldSnap.shapeBindings;
+					for (auto& slot : remapped.slots)
+					{
+						if (slot.source == ShapeParamBindingSource::None)
+							continue;
+
+						bool broken = false;
+						if (slot.entityA != INVALID_ENTITY)
+						{
+							if (auto itA = oldToNew.find(slot.entityA); itA != oldToNew.end())
+							{
+								slot.entityA = itA->second;
+							}
+							else if (oldEntitySet.count(slot.entityA) > 0 || !registry.isEntityAlive(slot.entityA))
+							{
+								broken = true;
+							}
+						}
+						if (!broken && bindingUsesEntityB(slot.source) && slot.entityB != INVALID_ENTITY)
+						{
+							if (auto itB = oldToNew.find(slot.entityB); itB != oldToNew.end())
+							{
+								slot.entityB = itB->second;
+							}
+							else if (oldEntitySet.count(slot.entityB) > 0 || !registry.isEntityAlive(slot.entityB))
+							{
+								broken = true;
+							}
+						}
+						if (broken)
+						{
+							slot = ShapeParamBinding{};
+						}
+					}
+					bindings = remapped;
+					registry.getComponentArray<ShapeParamBindings>()->setEntityDirty(newEnt, true);
+					outShapesNeedUpdate = true;
+				}
 			}
 
 			if (oldSnap.hasText && registry.hasComponent<TextRenderer>(newEnt))
@@ -2164,11 +2233,17 @@ namespace WeirdEngine
 				}
 			}
 
-			if (m_scene.m_registry.hasComponent<Shape>(e) && !hasActiveShapeBindings(m_scene.m_registry, e))
+			if (m_scene.m_registry.hasComponent<Shape>(e))
 			{
 				auto& s = m_scene.m_registry.getComponent<Shape>(e);
-				transformUnboundShape2D(s, assetCentroid, reloadOffset, currentRot, m_scene.m_services.shapes());
-				m_scene.m_registry.getComponentArray<Shape>()->setEntityDirty(e, true);
+				const ShapeParamBindings* bindings = m_scene.m_registry.hasComponent<ShapeParamBindings>(e)
+														 ? &m_scene.m_registry.getComponent<ShapeParamBindings>(e)
+														 : nullptr;
+				if (transformUnboundShape2D(s, assetCentroid, reloadOffset, currentRot, m_scene.m_services.shapes(),
+											bindings))
+				{
+					m_scene.m_registry.getComponentArray<Shape>()->setEntityDirty(e, true);
+				}
 			}
 		}
 
@@ -2204,8 +2279,8 @@ namespace WeirdEngine
 			}
 			if (mask != ClusterOverrideFlag::None)
 			{
-				applyEntityOverrides(oldSnap, newEnt, mask, centroid, currentRot, oldToNew, m_scene.m_registry,
-									 m_scene.m_simulation2D, m_scene.m_services, shapesNeedUpdate);
+				applyEntityOverrides(oldSnap, newEnt, mask, centroid, currentRot, oldToNew, oldEntitySet,
+									 m_scene.m_registry, m_scene.m_simulation2D, m_scene.m_services, shapesNeedUpdate);
 				newOverrides[newEnt] = mask;
 			}
 		}
@@ -2251,6 +2326,10 @@ namespace WeirdEngine
 				continue;
 			auto& b = m_scene.m_registry.getComponent<ShapeParamBindings>(ext.owner);
 			auto& slot = b.slots[ext.slot];
+			if (slot.source == ShapeParamBindingSource::None)
+			{
+				continue; // Already cleared because the other endpoint in this slot was deleted
+			}
 			auto mapIt = oldToNew.find(ext.oldTarget);
 			if (mapIt == oldToNew.end())
 			{

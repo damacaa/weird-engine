@@ -734,11 +734,12 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		if (m_ctx.registry->hasComponent<Shape>(e))
 		{
-			const bool hasBindings = m_ctx.registry->hasComponent<ShapeParamBindings>(e) &&
-									 m_ctx.registry->getComponent<ShapeParamBindings>(e).hasAnyBinding();
-			if (!hasBindings)
+			auto& s = m_ctx.registry->getComponent<Shape>(e);
+			const bool posBound = m_ctx.registry->hasComponent<ShapeParamBindings>(e) &&
+								  Shared::areShapePositionParamsBound(
+									  s, m_ctx.registry->getComponent<ShapeParamBindings>(e), m_ctx.services->shapes());
+			if (!posBound)
 			{
-				auto& s = m_ctx.registry->getComponent<Shape>(e);
 				offsetShapeParameters(s, delta);
 				m_ctx.registry->setComponentDirty(s);
 			}
@@ -826,6 +827,7 @@ namespace WeirdEngine::Tools::SceneEd
 	void SceneOperations::toggleSimulation()
 	{
 		m_ctx.clearDragState();
+		m_ctx.clearBindingPickState();
 		m_ctx.clearBoxSelectState();
 		if (!m_ctx.isSimulating)
 		{

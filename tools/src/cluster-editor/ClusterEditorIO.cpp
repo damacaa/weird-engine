@@ -1,4 +1,5 @@
 #include "cluster-editor/ClusterEditor.h"
+#include "weird-engine/CompactJson.h"
 #include "weird-engine/shapes/NodeGraph.h"
 #include "weird-engine/shapes/NodeGraphPresets.h"
 #include "weird-engine/shapes/NodeGraphSerializer.h"
@@ -638,7 +639,7 @@ namespace WeirdEngine::Tools
 			Logger::error("[ClusterEditor] Failed to create shape asset at: " + finalPath.string());
 			return {};
 		}
-		outFile << j.dump(2);
+		outFile << WeirdEngine::dumpCompactJson(j, 2);
 		outFile.close();
 
 		syncResourceBasePath();

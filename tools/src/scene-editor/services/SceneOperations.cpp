@@ -3,6 +3,7 @@
 
 #include "ToolsSession.h"
 #include "weird-engine.h"
+#include "weird-engine/CompactJson.h"
 #include "weird-engine/components/FlyMovement.h"
 #include "weird-engine/components/FlyMovement2D.h"
 #include "weird-engine/components/ShapeParamBindings.h"
@@ -390,7 +391,7 @@ namespace WeirdEngine::Tools::SceneEd
 				std::ofstream outFile(finalPath);
 				if (outFile.is_open())
 				{
-					outFile << j.dump(4);
+					outFile << WeirdEngine::dumpCompactJson(j, 2);
 					outFile.close();
 				}
 			}

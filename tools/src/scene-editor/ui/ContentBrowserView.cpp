@@ -4,6 +4,7 @@
 
 #include "ToolsSession.h"
 #include "weird-engine.h"
+#include "weird-engine/CompactJson.h"
 #include "weird-renderer/components/Shape.h"
 
 #include <algorithm>
@@ -457,7 +458,7 @@ namespace WeirdEngine::Tools::SceneEd
 				Logger::error("[SceneEditor] Failed to update asset references in " + upd.filePath.string());
 				continue;
 			}
-			outFile << upd.doc.dump(2);
+			outFile << WeirdEngine::dumpCompactJson(upd.doc, 2);
 			outFile.close();
 			++updatedDiskFiles;
 
@@ -989,7 +990,7 @@ namespace WeirdEngine::Tools::SceneEd
 				Logger::error("[SceneEditor] Failed to update asset references in " + upd.targetFilePath.string());
 				continue;
 			}
-			outFile << upd.doc.dump(2);
+			outFile << WeirdEngine::dumpCompactJson(upd.doc, 2);
 			outFile.close();
 			++updatedDiskFiles;
 

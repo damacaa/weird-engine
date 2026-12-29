@@ -6,6 +6,7 @@
 #include <unordered_set>
 
 #include "shape-editor/model/NodeGraphSerializer.h"
+#include <weird-engine/CompactJson.h>
 #include <weird-engine/Logger.h>
 
 #ifndef WEIRD_TOOLS_SHAPE_EDITOR_ONLY
@@ -122,7 +123,7 @@ namespace WeirdEngine::Tools::ShapeEd
 			Logger::error("Failed to open file for writing: " + finalPath);
 			return false;
 		}
-		f << NodeGraphSerializer::serialize(graph).dump(2);
+		f << WeirdEngine::dumpCompactJson(NodeGraphSerializer::serialize(graph), 2);
 		const bool sameSuppressedFile = (m_suppressRecentForCurrentFile && finalPath == m_currentFilePath);
 		m_currentFilePath = finalPath;
 		if (!sameSuppressedFile)
@@ -212,7 +213,7 @@ namespace WeirdEngine::Tools::ShapeEd
 
 	void EditorFileManager::saveGraphToWeb(const NodeGraph& graph)
 	{
-		std::string jsonText = NodeGraphSerializer::serialize(graph).dump(2);
+		std::string jsonText = WeirdEngine::dumpCompactJson(NodeGraphSerializer::serialize(graph), 2);
 		EM_ASM(
 			{
 				var blob = new Blob([UTF8ToString($0)],

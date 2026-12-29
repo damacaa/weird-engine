@@ -3,6 +3,7 @@
 
 #include "ToolsSession.h"
 #include "weird-engine.h"
+#include "weird-engine/CompactJson.h"
 #include "weird-engine/components/FlyMovement.h"
 #include "weird-engine/components/FlyMovement2D.h"
 #include "weird-engine/components/ShapeParamBindings.h"
@@ -1265,7 +1266,7 @@ namespace WeirdEngine::Tools::SceneEd
 			Logger::error("[SceneEditor] Failed to write cluster asset: " + finalPath.string());
 			return {};
 		}
-		outFile << outJson.dump(2);
+		outFile << WeirdEngine::dumpCompactJson(outJson, 2);
 		outFile.close();
 
 		m_ctx.project.scanAssets();

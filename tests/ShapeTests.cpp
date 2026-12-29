@@ -908,30 +908,69 @@ namespace
 					std::abs(shapeC.parameters[0] - 23.0f) < 1e-5f,
 				"Subsequent chain updates must propagate with zero frame lag.");
 
-		// 4. 2-entity cycle terminates cleanly with finite values
+		// 4. 2-entity cycle and 2-slot self-cycle are detected and skipped without drift or dirty-flooding
 		const Entity cycAEnt = reg.createEntity();
 		auto& cycA = reg.addComponent<Shape>(cycAEnt);
-		cycA.hasCollisions = false;
+		cycA.hasCollisions = true;
 		cycA.parameters[0] = 1.0f;
 		auto& cycABind = reg.addComponent<ShapeParamBindings>(cycAEnt);
 
 		const Entity cycBEnt = reg.createEntity();
 		auto& cycB = reg.addComponent<Shape>(cycBEnt);
-		cycB.hasCollisions = false;
-		cycB.parameters[0] = 1.0f;
+		cycB.hasCollisions = true;
+		cycB.parameters[0] = 2.0f;
 		auto& cycBBind = reg.addComponent<ShapeParamBindings>(cycBEnt);
 
-		cycABind.slots[0] = {cycBEnt, INVALID_ENTITY, ShapeParamBindingSource::ShapeParam, 0, 0, 1.0f, 0.0f, 1.0f};
-		cycBBind.slots[0] = {cycAEnt, INVALID_ENTITY, ShapeParamBindingSource::ShapeParam, 0, 0, 1.0f, 0.0f, 1.0f};
+		cycABind.slots[0] = {cycBEnt, INVALID_ENTITY, ShapeParamBindingSource::ShapeParam, 0, 0, 1.0f, 0.0f, 2.0f};
+		cycBBind.slots[0] = {cycAEnt, INVALID_ENTITY, ShapeParamBindingSource::ShapeParam, 0, 0, 1.0f, 0.0f, 2.0f};
+		reg.setComponentDirty(cycA, false);
+		reg.setComponentDirty(cycB, false);
 		ShapeBindingSystem::update(reg);
-		require(std::isfinite(cycA.parameters[0]) && std::isfinite(cycB.parameters[0]),
-				"Cyclic ShapeParam bindings must terminate cleanly with finite values.");
+		ShapeBindingSystem::update(reg);
+		require(std::abs(cycA.parameters[0] - 1.0f) < 1e-5f && std::abs(cycB.parameters[0] - 2.0f) < 1e-5f,
+				"2-entity ShapeParam cycle must be rejected without drifting.");
+		require(!reg.isComponentDirty(cycA) && !reg.isComponentDirty(cycB),
+				"Rejected ShapeParam cycle must not dirty collidable shapes.");
 
-		// 5. clearReferencesToEntity + dead source entity safety
+		const Entity selfCycEnt = reg.createEntity();
+		auto& selfCyc = reg.addComponent<Shape>(selfCycEnt);
+		selfCyc.hasCollisions = true;
+		selfCyc.parameters[0] = 3.0f;
+		selfCyc.parameters[1] = 4.0f;
+		auto& selfCycBind = reg.addComponent<ShapeParamBindings>(selfCycEnt);
+		selfCycBind.slots[0] = {
+			INVALID_ENTITY, INVALID_ENTITY, ShapeParamBindingSource::ShapeParam, 1, 0, 1.0f, 0.0f, 1.0f};
+		selfCycBind.slots[1] = {
+			INVALID_ENTITY, INVALID_ENTITY, ShapeParamBindingSource::ShapeParam, 0, 0, 1.0f, 0.0f, 1.0f};
+		reg.setComponentDirty(selfCyc, false);
+		ShapeBindingSystem::update(reg);
+		require(std::abs(selfCyc.parameters[0] - 3.0f) < 1e-5f && std::abs(selfCyc.parameters[1] - 4.0f) < 1e-5f &&
+					!reg.isComponentDirty(selfCyc),
+				"2-slot self ShapeParam cycle must be rejected without drift or dirtying.");
+
+		// 5. Pending-destroy owner shape (before freeRemovedComponents) is skipped cleanly
+		const Entity doomedEnt = reg.createEntity();
+		auto& doomedShape = reg.addComponent<Shape>(doomedEnt);
+		doomedShape.hasCollisions = true;
+		doomedShape.parameters[0] = 0.0f;
+		auto& doomedBind = reg.addComponent<ShapeParamBindings>(doomedEnt);
+		doomedBind.slots[0] = {dotEnt, INVALID_ENTITY, ShapeParamBindingSource::PosX, 0, 0, 0.0f, 0.0f, 1.0f};
+		reg.setComponentDirty(doomedShape, false);
+		reg.destroyEntity(doomedEnt);
+		ShapeBindingSystem::update(reg);
+		require(std::abs(doomedShape.parameters[0]) < 1e-5f && !reg.isComponentDirty(doomedShape),
+				"Pending-destroy owner shape must be skipped by ShapeBindingSystem::update.");
+		reg.freeRemovedComponents();
+
+		// 6. clearReferencesToEntity marks modified bindings dirty + dead source entity safety
+		reg.setComponentDirty(dstVisBind, false);
+		reg.setComponentDirty(dstSolidBind, false);
 		ShapeBindingSystem::clearReferencesToEntity(reg, srcEnt);
 		require(!dstVisBind.isSlotBound(DefaultShapes::Circle::Radius) &&
 					!dstSolidBind.isSlotBound(DefaultShapes::Circle::Radius),
 				"clearReferencesToEntity must clear ShapeParam bindings referencing the removed shape.");
+		require(reg.isComponentDirty(dstVisBind) && reg.isComponentDirty(dstSolidBind),
+				"clearReferencesToEntity must mark modified ShapeParamBindings dirty.");
 		reg.destroyEntity(shapeAEnt);
 		reg.freeRemovedComponents();
 		ShapeBindingSystem::update(reg);

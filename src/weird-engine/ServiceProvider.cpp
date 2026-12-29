@@ -957,18 +957,19 @@ namespace WeirdEngine
 
 	namespace
 	{
-		vec2 rotateVec2(vec2 v, float angleRad)
+		vec2 rotate2D(vec2 v, float angleRad)
 		{
 			const float c = std::cos(angleRad);
 			const float s = std::sin(angleRad);
 			return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
 		}
 
-		bool findCustomPosParamIndices(const CustomShapeData& customData, int& outPosXIdx, int& outPosYIdx,
-									   bool& outHasNamedParams)
+		void findCustomTransformParamIndices(const CustomShapeData& customData, int& outPosXIdx, int& outPosYIdx,
+											 int& outAngleIdx, bool& outHasNamedParams)
 		{
 			outPosXIdx = -1;
 			outPosYIdx = -1;
+			outAngleIdx = -1;
 			outHasNamedParams = false;
 			for (int p = 0; p < 8; ++p)
 			{
@@ -991,52 +992,141 @@ namespace WeirdEngine
 				{
 					outPosYIdx = p;
 				}
+				else if (outAngleIdx == -1 && (nameLower == "angle" || nameLower == "rot" || nameLower == "rotation"))
+				{
+					outAngleIdx = p;
+				}
 			}
-			return outPosXIdx != -1 && outPosYIdx != -1;
 		}
 
-		vec2 getShapePosition2D(const Shape& s, Entity e, Registry& registry, const ShapeService& shapes)
+		// Returns true and writes the shape's 2D world position if at least one of its position parameters is unbound.
+		// Keeps centroid calculation aligned with transformUnboundShape2D() for built-in, custom, and programmatic
+		// shapes.
+		bool tryGetUnboundShapePosition2D(const Shape& s, Entity e, Registry& registry, const ShapeService& shapes,
+										  const ShapeParamBindings* bindings, vec2& outPos)
 		{
+			auto isBound = [&](size_t slot) -> bool { return bindings != nullptr && bindings->isSlotBound(slot); };
+
 			if (s.distanceFieldId == DefaultShapes::Line)
 			{
-				return vec2(
-					(s.parameters[DefaultShapes::Line::StartX] + s.parameters[DefaultShapes::Line::EndX]) * 0.5f,
-					(s.parameters[DefaultShapes::Line::StartY] + s.parameters[DefaultShapes::Line::EndY]) * 0.5f);
+				if (isBound(DefaultShapes::Line::StartX) && isBound(DefaultShapes::Line::StartY) &&
+					isBound(DefaultShapes::Line::EndX) && isBound(DefaultShapes::Line::EndY))
+				{
+					return false;
+				}
+				outPos =
+					vec2((s.parameters[DefaultShapes::Line::StartX] + s.parameters[DefaultShapes::Line::EndX]) * 0.5f,
+						 (s.parameters[DefaultShapes::Line::StartY] + s.parameters[DefaultShapes::Line::EndY]) * 0.5f);
+				return true;
 			}
 
 			if (s.distanceFieldId == DefaultShapes::SineWave)
 			{
+				if (isBound(DefaultShapes::SineWave::Offset))
+				{
+					return false;
+				}
 				const float x =
 					registry.hasComponent<Transform>(e) ? registry.getComponent<Transform>(e).position.x : 0.0f;
-				return vec2(x, s.parameters[DefaultShapes::SineWave::Offset]);
+				outPos = vec2(x, s.parameters[DefaultShapes::SineWave::Offset]);
+				return true;
+			}
+
+			if (s.distanceFieldId < DefaultShapes::COUNT_2D)
+			{
+				if (isBound(0) && isBound(1))
+				{
+					return false;
+				}
+				outPos = vec2(s.parameters[0], s.parameters[1]);
+				return true;
 			}
 
 			if (const auto* customData = shapes.getCustomShapeData(s.distanceFieldId))
 			{
 				int posXIdx = -1;
 				int posYIdx = -1;
+				int angleIdx = -1;
 				bool hasNamed = false;
-				if (findCustomPosParamIndices(*customData, posXIdx, posYIdx, hasNamed))
+				findCustomTransformParamIndices(*customData, posXIdx, posYIdx, angleIdx, hasNamed);
+				if (posXIdx != -1 && posYIdx != -1)
 				{
-					return vec2(s.parameters[posXIdx], s.parameters[posYIdx]);
+					if (isBound(static_cast<size_t>(posXIdx)) && isBound(static_cast<size_t>(posYIdx)))
+					{
+						return false;
+					}
+					outPos = vec2(s.parameters[posXIdx], s.parameters[posYIdx]);
+					return true;
 				}
-				if (hasNamed && registry.hasComponent<Transform>(e))
+				if (hasNamed)
 				{
-					return vec2(registry.getComponent<Transform>(e).position);
+					return false;
 				}
 			}
 
-			if (s.distanceFieldId < DefaultShapes::COUNT_2D)
+			if (isBound(0) && isBound(1))
 			{
-				return vec2(s.parameters[0], s.parameters[1]);
+				return false;
+			}
+			outPos = vec2(s.parameters[0], s.parameters[1]);
+			return true;
+		}
+
+		vec2 computeEntitiesCentroid(const std::vector<Entity>& entities, vec2 fallbackPosition, Registry& registry,
+									 const ShapeService& shapes)
+		{
+			vec2 transformCentroid(0.0f);
+			size_t transformCount = 0;
+			vec2 shapeCentroid(0.0f);
+			size_t shapeCount = 0;
+			vec2 anyShapeCentroid(0.0f);
+			size_t anyShapeCount = 0;
+
+			for (Entity e : entities)
+			{
+				if (!registry.isEntityAlive(e))
+				{
+					continue;
+				}
+
+				if (registry.hasComponent<Transform>(e))
+				{
+					transformCentroid += vec2(registry.getComponent<Transform>(e).position);
+					++transformCount;
+				}
+				else if (registry.hasComponent<Shape>(e))
+				{
+					const auto& s = registry.getComponent<Shape>(e);
+					const ShapeParamBindings* bindings = registry.hasComponent<ShapeParamBindings>(e)
+															 ? &registry.getComponent<ShapeParamBindings>(e)
+															 : nullptr;
+					vec2 p(0.0f);
+					if (tryGetUnboundShapePosition2D(s, e, registry, shapes, bindings, p))
+					{
+						anyShapeCentroid += p;
+						++anyShapeCount;
+						if (s.distanceFieldId != DefaultShapes::SineWave)
+						{
+							shapeCentroid += p;
+							++shapeCount;
+						}
+					}
+				}
 			}
 
-			if (registry.hasComponent<Transform>(e))
+			if (transformCount > 0)
 			{
-				return vec2(registry.getComponent<Transform>(e).position);
+				return transformCentroid / static_cast<float>(transformCount);
 			}
-
-			return vec2(0.0f);
+			if (shapeCount > 0)
+			{
+				return shapeCentroid / static_cast<float>(shapeCount);
+			}
+			if (anyShapeCount > 0)
+			{
+				return anyShapeCentroid / static_cast<float>(anyShapeCount);
+			}
+			return fallbackPosition;
 		}
 
 		// Translates and rotates any unbound position/angle parameters of a 2D shape from `centroid` by
@@ -1044,6 +1134,13 @@ namespace WeirdEngine
 		bool transformUnboundShape2D(Shape& s, vec2 centroid, vec2 targetOffset, float rotation,
 									 const ShapeService& shapes, const ShapeParamBindings* bindings)
 		{
+			const bool hasMove = (targetOffset.x != 0.0f || targetOffset.y != 0.0f);
+			const bool hasRot = (rotation != 0.0f);
+			if (!hasMove && !hasRot)
+			{
+				return false;
+			}
+
 			bool modified = false;
 			auto xformPoint = [&](size_t ix, size_t iy)
 			{
@@ -1054,13 +1151,13 @@ namespace WeirdEngine
 					return;
 				}
 				vec2 rel = vec2(s.parameters[ix], s.parameters[iy]) - centroid;
-				vec2 newWorld = centroid + rotateVec2(rel, rotation) + targetOffset;
-				if (!boundX)
+				vec2 newWorld = centroid + (hasRot ? rotate2D(rel, rotation) : rel) + targetOffset;
+				if (!boundX && newWorld.x != s.parameters[ix])
 				{
 					s.parameters[ix] = newWorld.x;
 					modified = true;
 				}
-				if (!boundY)
+				if (!boundY && newWorld.y != s.parameters[iy])
 				{
 					s.parameters[iy] = newWorld.y;
 					modified = true;
@@ -1068,7 +1165,7 @@ namespace WeirdEngine
 			};
 			auto xformAngle = [&](size_t ia)
 			{
-				if (!bindings || !bindings->isSlotBound(ia))
+				if (hasRot && (!bindings || !bindings->isSlotBound(ia)))
 				{
 					// SDF rotate(p, angle) rotates sample point CCW, so rendered shape rotates CW.
 					s.parameters[ia] -= rotation;
@@ -1103,7 +1200,8 @@ namespace WeirdEngine
 						xformPoint(DefaultShapes::Star::PosX, DefaultShapes::Star::PosY);
 						return modified;
 					case DefaultShapes::SineWave:
-						if (!bindings || !bindings->isSlotBound(DefaultShapes::SineWave::Offset))
+						if (targetOffset.y != 0.0f &&
+							(!bindings || !bindings->isSlotBound(DefaultShapes::SineWave::Offset)))
 						{
 							s.parameters[DefaultShapes::SineWave::Offset] += targetOffset.y;
 							modified = true;
@@ -1118,15 +1216,20 @@ namespace WeirdEngine
 			{
 				int posXIdx = -1;
 				int posYIdx = -1;
+				int angleIdx = -1;
 				bool hasNamed = false;
-				if (findCustomPosParamIndices(*customData, posXIdx, posYIdx, hasNamed))
+				findCustomTransformParamIndices(*customData, posXIdx, posYIdx, angleIdx, hasNamed);
+				if (posXIdx != -1 && posYIdx != -1)
 				{
 					xformPoint(static_cast<size_t>(posXIdx), static_cast<size_t>(posYIdx));
-					return modified;
 				}
-				if (hasNamed)
+				if (angleIdx != -1)
 				{
-					return false;
+					xformAngle(static_cast<size_t>(angleIdx));
+				}
+				if ((posXIdx != -1 && posYIdx != -1) || angleIdx != -1 || hasNamed)
+				{
+					return modified;
 				}
 			}
 
@@ -1193,21 +1296,8 @@ namespace WeirdEngine
 
 		if (position != vec2(0.0f) || rotation != 0.0f)
 		{
-			vec2 centroid(0.0f);
-			size_t count = 0;
-			for (Entity e : instance.entities)
-			{
-				if (m_scene.m_registry.hasComponent<Transform>(e))
-				{
-					centroid += vec2(m_scene.m_registry.getComponent<Transform>(e).position);
-					count++;
-				}
-			}
-			if (count > 0)
-				centroid /= static_cast<float>(count);
-
-			float cosR = std::cos(rotation);
-			float sinR = std::sin(rotation);
+			const vec2 centroid =
+				computeEntitiesCentroid(instance.entities, vec2(0.0f), m_scene.m_registry, m_scene.m_services.shapes());
 
 			for (Entity e : instance.entities)
 			{
@@ -1215,8 +1305,7 @@ namespace WeirdEngine
 				{
 					auto& t = m_scene.m_registry.getComponent<Transform>(e);
 					vec2 rel = vec2(t.position) - centroid;
-					vec2 rotated = vec2(rel.x * cosR - rel.y * sinR, rel.x * sinR + rel.y * cosR);
-					vec2 newWorld = centroid + rotated + position;
+					vec2 newWorld = centroid + rotate2D(rel, rotation) + position;
 					t.position.x = newWorld.x;
 					t.position.y = newWorld.y;
 					t.rotation.z += rotation;
@@ -1235,13 +1324,17 @@ namespace WeirdEngine
 					const ShapeParamBindings* bindings = m_scene.m_registry.hasComponent<ShapeParamBindings>(e)
 															 ? &m_scene.m_registry.getComponent<ShapeParamBindings>(e)
 															 : nullptr;
-					if (transformUnboundShape2D(s, centroid, position, rotation, m_scene.m_services.shapes(), bindings))
+					if (transformUnboundShape2D(s, centroid, position, rotation, m_scene.m_services.shapes(),
+												bindings) &&
+						s.hasCollisions)
 					{
 						m_scene.m_registry.getComponentArray<Shape>()->setEntityDirty(e, true);
 					}
 				}
 			}
 		}
+
+		instance.position = computeCentroid(instance);
 
 		ShapeBindingSystem::update(m_scene.m_registry);
 		if (hasAnyShape)
@@ -1255,73 +1348,31 @@ namespace WeirdEngine
 
 	vec2 ClusterService::computeCentroid(const ClusterInstance& cluster) const
 	{
-		auto& registry = m_scene.m_registry;
-		const auto& shapes = m_scene.m_services.shapes();
-
-		vec2 transformCentroid(0.0f);
-		size_t transformCount = 0;
-		vec2 shapeCentroid(0.0f);
-		size_t shapeCount = 0;
-		vec2 anyShapeCentroid(0.0f);
-		size_t anyShapeCount = 0;
-
-		for (Entity e : cluster.entities)
-		{
-			if (!registry.isEntityAlive(e))
-			{
-				continue;
-			}
-
-			if (registry.hasComponent<Transform>(e))
-			{
-				transformCentroid += vec2(registry.getComponent<Transform>(e).position);
-				++transformCount;
-			}
-			else if (registry.hasComponent<Shape>(e))
-			{
-				const bool hasBindings = registry.hasComponent<ShapeParamBindings>(e) &&
-										 registry.getComponent<ShapeParamBindings>(e).hasAnyBinding();
-				if (!hasBindings)
-				{
-					const auto& s = registry.getComponent<Shape>(e);
-					const vec2 p = getShapePosition2D(s, e, registry, shapes);
-					anyShapeCentroid += p;
-					++anyShapeCount;
-					if (s.distanceFieldId != DefaultShapes::SineWave)
-					{
-						shapeCentroid += p;
-						++shapeCount;
-					}
-				}
-			}
-		}
-
-		if (transformCount > 0)
-		{
-			return transformCentroid / static_cast<float>(transformCount);
-		}
-		if (shapeCount > 0)
-		{
-			return shapeCentroid / static_cast<float>(shapeCount);
-		}
-		if (anyShapeCount > 0)
-		{
-			return anyShapeCentroid / static_cast<float>(anyShapeCount);
-		}
-		return cluster.position;
+		return computeEntitiesCentroid(cluster.entities, cluster.position, m_scene.m_registry,
+									   m_scene.m_services.shapes());
 	}
 
 	void ClusterService::moveTo(ClusterInstance& cluster, vec2 targetPosition, bool resetVelocities)
 	{
 		const vec2 currentCentroid = computeCentroid(cluster);
 		const vec2 delta = targetPosition - currentCentroid;
-		if (!resetVelocities && delta.x == 0.0f && delta.y == 0.0f)
+		const bool moved = (delta.x != 0.0f || delta.y != 0.0f);
+		if (!resetVelocities && !moved)
 		{
+			cluster.position = targetPosition;
 			return;
 		}
 
-		const bool moved = (delta.x != 0.0f || delta.y != 0.0f);
-		bool anyShapeModified = false;
+		bool batchedPhysics = false;
+		auto ensurePhysicsBatch = [&]()
+		{
+			if (!batchedPhysics)
+			{
+				m_scene.m_simulation2D.beginCommandBatch();
+				batchedPhysics = true;
+			}
+		};
+
 		for (Entity e : cluster.entities)
 		{
 			if (!m_scene.m_registry.isEntityAlive(e))
@@ -1335,6 +1386,13 @@ namespace WeirdEngine
 				t.position.x += delta.x;
 				t.position.y += delta.y;
 				m_scene.m_registry.setComponentDirty(t);
+
+				if (m_scene.m_registry.hasComponent<RigidBody2D>(e))
+				{
+					auto& rb = m_scene.m_registry.getComponent<RigidBody2D>(e);
+					ensurePhysicsBatch();
+					m_scene.m_simulation2D.setPosition(rb.simulationId, vec2(t.position));
+				}
 			}
 
 			if (resetVelocities && m_scene.m_registry.hasComponent<RigidBody2D>(e))
@@ -1344,6 +1402,9 @@ namespace WeirdEngine
 				rb.pendingImpulseForce = vec2(0.0f);
 				rb.pendingContinuousForce = vec2(0.0f);
 				m_scene.m_registry.setComponentDirty(rb);
+
+				ensurePhysicsBatch();
+				m_scene.m_simulation2D.setVelocity(rb.simulationId, vec2(0.0f));
 			}
 
 			if (moved && m_scene.m_registry.hasComponent<Shape>(e))
@@ -1352,23 +1413,24 @@ namespace WeirdEngine
 				const ShapeParamBindings* bindings = m_scene.m_registry.hasComponent<ShapeParamBindings>(e)
 														 ? &m_scene.m_registry.getComponent<ShapeParamBindings>(e)
 														 : nullptr;
-				if (transformUnboundShape2D(s, currentCentroid, delta, 0.0f, m_scene.m_services.shapes(), bindings))
+				if (transformUnboundShape2D(s, currentCentroid, delta, 0.0f, m_scene.m_services.shapes(), bindings) &&
+					s.hasCollisions)
 				{
 					m_scene.m_registry.setComponentDirty(s);
-					anyShapeModified = true;
 				}
 			}
+		}
+
+		if (batchedPhysics)
+		{
+			m_scene.m_simulation2D.endCommandBatch();
 		}
 
 		if (moved)
 		{
 			ShapeBindingSystem::update(m_scene.m_registry);
-			if (anyShapeModified)
-			{
-				m_scene.m_2DWorldRenderContext.shapesNeedUpdate = true;
-			}
-			cluster.position = targetPosition;
 		}
+		cluster.position = targetPosition;
 	}
 
 	ClusterInstance* ClusterService::getById(uint32_t id)
@@ -1482,6 +1544,38 @@ namespace WeirdEngine
 		if (it == m_clusters.end())
 			return;
 
+		std::unordered_set<Entity> destroyedSet(it->entities.begin(), it->entities.end());
+
+		// Clear external ShapeParamBindings referencing destroyed cluster entities before their IDs can be recycled.
+		if (auto bindingArray = m_scene.m_registry.getComponentArray<ShapeParamBindings>())
+		{
+			for (size_t i = 0; i < bindingArray->getSize(); ++i)
+			{
+				Entity owner = bindingArray->getEntityAtIdx(i);
+				if (destroyedSet.count(owner) > 0)
+					continue;
+				auto& b = bindingArray->getDataAtIdx(i);
+				bool cleared = false;
+				for (auto& slot : b.slots)
+				{
+					if (slot.source == ShapeParamBindingSource::None)
+						continue;
+					const bool hitA = (slot.entityA != INVALID_ENTITY && destroyedSet.count(slot.entityA) > 0);
+					const bool hitB = (bindingUsesEntityB(slot.source) && slot.entityB != INVALID_ENTITY &&
+									   destroyedSet.count(slot.entityB) > 0);
+					if (hitA || hitB)
+					{
+						slot = ShapeParamBinding{};
+						cleared = true;
+					}
+				}
+				if (cleared)
+				{
+					bindingArray->setDirty(i, true);
+				}
+			}
+		}
+
 		for (Entity e : it->entities)
 		{
 			m_scene.m_services.names().removeName(e);
@@ -1566,13 +1660,6 @@ namespace WeirdEngine
 			bool clusterOnA = true;
 			Entity oldClusterEntity = INVALID_ENTITY;
 		};
-
-		vec2 rotate2D(vec2 v, float angleRad)
-		{
-			float c = std::cos(angleRad);
-			float s = std::sin(angleRad);
-			return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
-		}
 
 		// Minimum-cost rectangular Hungarian solver (rows <= cols).
 		std::vector<int> solveMinCostAssignment(const std::vector<std::vector<double>>& cost)
@@ -1769,6 +1856,15 @@ namespace WeirdEngine
 			std::vector<bool> oldMatched(oldSnaps.size(), false);
 			std::vector<bool> newMatched(newMembers.size(), false);
 
+			// Guard against corrupted/external ID or name collisions across distinct component categories
+			// (allow Dot renderer toggling on RigidBody2D balls, but never match a Shape to a RigidBody/Text).
+			auto isCategoryCompatible = [&](const OldClusterEntitySnapshot& oldSnap, Entity newEnt) -> bool
+			{
+				return oldSnap.hasShape == registry.hasComponent<Shape>(newEnt) &&
+					   oldSnap.hasRigidBody == registry.hasComponent<RigidBody2D>(newEnt) &&
+					   oldSnap.hasText == registry.hasComponent<TextRenderer>(newEnt);
+			};
+
 			// 1. Exact template entity ID match (when available)
 			std::unordered_map<Entity, Entity> newBySourceId;
 			for (const auto& [newEnt, srcId] : newSourceIds)
@@ -1784,11 +1880,7 @@ namespace WeirdEngine
 				if (it != newBySourceId.end())
 				{
 					Entity newEnt = it->second;
-					// Guard against corrupted/external ID collisions across distinct component categories
-					// (allow Dot renderer toggling on RigidBody2D balls, but never match a Shape to a RigidBody/Text).
-					if (oldSnaps[i].hasShape != registry.hasComponent<Shape>(newEnt) ||
-						oldSnaps[i].hasRigidBody != registry.hasComponent<RigidBody2D>(newEnt) ||
-						oldSnaps[i].hasText != registry.hasComponent<TextRenderer>(newEnt))
+					if (!isCategoryCompatible(oldSnaps[i], newEnt))
 					{
 						continue;
 					}
@@ -1810,12 +1902,15 @@ namespace WeirdEngine
 				auto it = newLocalNames.find(oldSnaps[i].localName);
 				if (it == newLocalNames.end())
 					continue;
-				auto idxIt = newIdxByEntity.find(it->second);
+				Entity newEnt = it->second;
+				if (!isCategoryCompatible(oldSnaps[i], newEnt))
+					continue;
+				auto idxIt = newIdxByEntity.find(newEnt);
 				if (idxIt != newIdxByEntity.end() && !newMatched[idxIt->second])
 				{
 					oldMatched[i] = true;
 					newMatched[idxIt->second] = true;
-					oldToNew[oldSnaps[i].oldEntity] = it->second;
+					oldToNew[oldSnaps[i].oldEntity] = newEnt;
 				}
 			}
 
@@ -2231,24 +2326,22 @@ namespace WeirdEngine
 			return false;
 		}
 
-		// 1. Calculate current centroid and rotation of the cluster
-		vec2 centroid(0.0f);
-		size_t count = 0;
+		// 1. Calculate current centroid and rotation of the cluster, plus per-layer Shape::order anchors
+		const vec2 centroid = computeEntitiesCentroid(cluster->entities, cluster->position, m_scene.m_registry,
+													  m_scene.m_services.shapes());
+
+		std::unordered_map<uint16_t, int32_t> oldMinOrderByLayer;
 		for (Entity e : cluster->entities)
 		{
-			if (m_scene.m_registry.hasComponent<Transform>(e))
+			if (m_scene.m_registry.isEntityAlive(e) && m_scene.m_registry.hasComponent<Shape>(e))
 			{
-				centroid += vec2(m_scene.m_registry.getComponent<Transform>(e).position);
-				count++;
+				const auto& s = m_scene.m_registry.getComponent<Shape>(e);
+				auto it = oldMinOrderByLayer.find(s.layer);
+				if (it == oldMinOrderByLayer.end() || s.order < it->second)
+				{
+					oldMinOrderByLayer[s.layer] = s.order;
+				}
 			}
-		}
-		if (count > 0)
-		{
-			centroid /= static_cast<float>(count);
-		}
-		else
-		{
-			centroid = cluster->position;
 		}
 
 		float currentRot = cluster->rotation;
@@ -2359,22 +2452,91 @@ namespace WeirdEngine
 			}
 		}
 
-		// 5. Offset and rotate new entities to (centroid, currentRot)
-		vec2 assetCentroid(0.0f);
-		size_t assetCount = 0;
-		for (Entity e : newEntities)
+		// 5. Restore per-layer Shape::order anchors relative to surrounding scene shapes, then offset and rotate
+		//    new Transform entities to (centroid, currentRot). Unbound Shapes are transformed after Step 6/7 so
+		//    ShapeParamBindings overrides are respected.
+		if (!oldMinOrderByLayer.empty())
 		{
-			if (m_scene.m_registry.hasComponent<Transform>(e))
+			auto shapeArray = m_scene.m_registry.getComponentArray<Shape>();
+			if (shapeArray)
 			{
-				assetCentroid += vec2(m_scene.m_registry.getComponent<Transform>(e).position);
-				assetCount++;
+				std::unordered_set<Entity> newEntitySet(newEntities.begin(), newEntities.end());
+				std::unordered_map<uint16_t, std::vector<Entity>> newShapesByLayer;
+				for (Entity e : newEntities)
+				{
+					if (m_scene.m_registry.hasComponent<Shape>(e))
+					{
+						const uint16_t layer = m_scene.m_registry.getComponent<Shape>(e).layer;
+						if (oldMinOrderByLayer.count(layer) > 0)
+						{
+							newShapesByLayer[layer].push_back(e);
+						}
+					}
+				}
+
+				for (auto& [layer, layerShapes] : newShapesByLayer)
+				{
+					std::stable_sort(layerShapes.begin(), layerShapes.end(),
+									 [&](Entity a, Entity b) {
+										 return m_scene.m_registry.getComponent<Shape>(a).order <
+												m_scene.m_registry.getComponent<Shape>(b).order;
+									 });
+
+					const int32_t anchorOrder = oldMinOrderByLayer[layer];
+					int32_t minExistingAtOrAbove = std::numeric_limits<int32_t>::max();
+					for (size_t i = 0; i < shapeArray->getSize(); ++i)
+					{
+						Entity existingEnt = shapeArray->getEntityAtIdx(i);
+						if (newEntitySet.count(existingEnt) > 0)
+							continue;
+						const auto& existingShape = shapeArray->getDataAtIdx(i);
+						if (existingShape.layer == layer && existingShape.order >= anchorOrder)
+						{
+							minExistingAtOrAbove = (std::min)(minExistingAtOrAbove, existingShape.order);
+						}
+					}
+
+					const int32_t requiredEnd = anchorOrder + static_cast<int32_t>(layerShapes.size());
+					if (minExistingAtOrAbove != std::numeric_limits<int32_t>::max() &&
+						requiredEnd > minExistingAtOrAbove)
+					{
+						const int32_t shift = requiredEnd - minExistingAtOrAbove;
+						for (size_t i = 0; i < shapeArray->getSize(); ++i)
+						{
+							Entity existingEnt = shapeArray->getEntityAtIdx(i);
+							if (newEntitySet.count(existingEnt) > 0)
+								continue;
+							auto& existingShape = shapeArray->getDataAtIdx(i);
+							if (existingShape.layer == layer && existingShape.order >= minExistingAtOrAbove)
+							{
+								existingShape.order += shift;
+								if (existingShape.hasCollisions)
+								{
+									shapeArray->setEntityDirty(existingEnt, true);
+								}
+							}
+						}
+					}
+
+					for (size_t i = 0; i < layerShapes.size(); ++i)
+					{
+						auto& s = m_scene.m_registry.getComponent<Shape>(layerShapes[i]);
+						const int32_t restoredOrder = anchorOrder + static_cast<int32_t>(i);
+						if (s.order != restoredOrder)
+						{
+							s.order = restoredOrder;
+							if (s.hasCollisions)
+							{
+								shapeArray->setEntityDirty(layerShapes[i], true);
+							}
+						}
+					}
+				}
 			}
 		}
-		if (assetCount > 0)
-		{
-			assetCentroid /= static_cast<float>(assetCount);
-		}
 
+		const vec2 assetCentroid =
+			computeEntitiesCentroid(newEntities, vec2(0.0f), m_scene.m_registry, m_scene.m_services.shapes());
 		const vec2 reloadOffset = centroid - assetCentroid;
 		for (Entity e : newEntities)
 		{
@@ -2394,19 +2556,6 @@ namespace WeirdEngine
 					m_scene.m_simulation2D.setPosition(rb.simulationId, newWorld);
 				}
 			}
-
-			if (m_scene.m_registry.hasComponent<Shape>(e))
-			{
-				auto& s = m_scene.m_registry.getComponent<Shape>(e);
-				const ShapeParamBindings* bindings = m_scene.m_registry.hasComponent<ShapeParamBindings>(e)
-														 ? &m_scene.m_registry.getComponent<ShapeParamBindings>(e)
-														 : nullptr;
-				if (transformUnboundShape2D(s, assetCentroid, reloadOffset, currentRot, m_scene.m_services.shapes(),
-											bindings))
-				{
-					m_scene.m_registry.getComponentArray<Shape>()->setEntityDirty(e, true);
-				}
-			}
 		}
 
 		// 6. Match old cluster members to new members and re-apply scene overrides
@@ -2414,6 +2563,7 @@ namespace WeirdEngine
 			oldSnapshots, newEntities, newSourceEntityIds, newLocalNames, m_scene.m_registry, oldMaxRadius);
 
 		std::unordered_map<Entity, uint32_t> newOverrides;
+		std::unordered_set<Entity> shapeParamsOverridden;
 		bool shapesNeedUpdate = true;
 		for (const auto& oldSnap : oldSnapshots)
 		{
@@ -2444,6 +2594,10 @@ namespace WeirdEngine
 				applyEntityOverrides(oldSnap, newEnt, mask, centroid, currentRot, oldToNew, oldEntitySet,
 									 m_scene.m_registry, m_scene.m_simulation2D, m_scene.m_services, shapesNeedUpdate);
 				newOverrides[newEnt] = mask;
+				if ((mask & ClusterOverrideFlag::ShapeParameters) != 0 && oldSnap.hasShape)
+				{
+					shapeParamsOverridden.insert(newEnt);
+				}
 			}
 		}
 
@@ -2508,6 +2662,26 @@ namespace WeirdEngine
 			m_scene.m_registry.getComponentArray<ShapeParamBindings>()->setEntityDirty(ext.owner, true);
 		}
 		m_scene.m_registry.freeRemovedComponents();
+
+		// Transform unbound 2D shapes now that ShapeParamBindings overrides (including removals) have been flushed.
+		for (Entity e : newEntities)
+		{
+			if (shapeParamsOverridden.count(e) > 0 || !m_scene.m_registry.isEntityAlive(e) ||
+				!m_scene.m_registry.hasComponent<Shape>(e))
+			{
+				continue;
+			}
+			auto& s = m_scene.m_registry.getComponent<Shape>(e);
+			const ShapeParamBindings* bindings = m_scene.m_registry.hasComponent<ShapeParamBindings>(e)
+													 ? &m_scene.m_registry.getComponent<ShapeParamBindings>(e)
+													 : nullptr;
+			if (transformUnboundShape2D(s, assetCentroid, reloadOffset, currentRot, m_scene.m_services.shapes(),
+										bindings) &&
+				s.hasCollisions)
+			{
+				m_scene.m_registry.getComponentArray<Shape>()->setEntityDirty(e, true);
+			}
+		}
 
 		// 8. Update cluster instance
 		cluster->assetPath = path;

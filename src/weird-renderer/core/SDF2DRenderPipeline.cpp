@@ -1399,9 +1399,13 @@ namespace WeirdEngine
 						break;
 				}
 
-				if (!injectedCode.empty())
+				if (injectedCode.find_first_not_of(" \t\r\n") != std::string::npos)
 				{
 					injectedCode = "#define HAS_CUSTOM_BACKGROUND\n" + injectedCode;
+				}
+				else
+				{
+					injectedCode.clear();
 				}
 				m_defaultBackgroundShader.setFragmentIncludeCode(0, injectedCode);
 			}

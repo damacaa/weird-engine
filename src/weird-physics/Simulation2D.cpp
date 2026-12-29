@@ -1015,10 +1015,11 @@ namespace WeirdEngine
 			float speedT = glm::length(vRelT);
 			if (speedT > EPSILON)
 			{
+				const float contactFriction = m_contactFriction.load(std::memory_order_relaxed);
 				vec2 tangent = vRelT / speedT;
 				float normalAcceleration = m_push * penetration;
-				float coulombDrop = m_contactFriction * normalAcceleration * m_fixedDeltaTimeF;
-				float viscousDrop = m_contactFriction * speedT * 10.0f * m_fixedDeltaTimeF;
+				float coulombDrop = contactFriction * normalAcceleration * m_fixedDeltaTimeF;
+				float viscousDrop = contactFriction * speedT * 10.0f * m_fixedDeltaTimeF;
 				float drop = std::min(coulombDrop + viscousDrop, 0.5f * speedT);
 
 				// Fixed bodies must not gain velocity: unlike the impulse and penalty
@@ -1126,6 +1127,7 @@ namespace WeirdEngine
 		m_collisionQueue.clear();
 
 		// Apply extra forces
+		const float gravity = m_gravity.load(std::memory_order_relaxed);
 		for (size_t i = 0; i < m_size; i++)
 		{
 			if (!m_bodyActive[i])
@@ -1136,7 +1138,7 @@ namespace WeirdEngine
 			// Gravity
 			if (!m_attracttionEnabled)
 			{
-				m_forces[i].y += m_mass[i] * m_gravity;
+				m_forces[i].y += m_mass[i] * gravity;
 			}
 		}
 	}
@@ -1233,6 +1235,7 @@ namespace WeirdEngine
 	void Simulation2D::integrateVelocity(const float timeStep)
 	{
 		float invTimeStep = 1.0f / timeStep;
+		const float damping = m_damping.load(std::memory_order_relaxed);
 		for (size_t i = 0; i < m_size; i++)
 		{
 			if (!m_bodyActive[i])
@@ -1246,7 +1249,7 @@ namespace WeirdEngine
 			vec2 newVelocity = (m_positions[i] - m_previousPositions[i]) * invTimeStep;
 
 			// Apply damping and store
-			m_velocities[i] = newVelocity * (1.0f - m_damping);
+			m_velocities[i] = newVelocity * (1.0f - damping);
 
 			WEIRD_ASSERT(!std::isnan(m_velocities[i].x) && !std::isnan(m_velocities[i].y),
 						 "integrateVelocity resulted in NaN velocity");
@@ -1978,9 +1981,9 @@ namespace WeirdEngine
 		executeSynchronous(
 			[&]
 			{
-				settings.gravity = m_gravity;
-				settings.damping = m_damping;
-				settings.friction = m_contactFriction;
+				settings.gravity = m_gravity.load(std::memory_order_relaxed);
+				settings.damping = m_damping.load(std::memory_order_relaxed);
+				settings.friction = m_contactFriction.load(std::memory_order_relaxed);
 				settings.paused = m_isPaused;
 				settings.attractionEnabled = m_attracttionEnabled;
 				settings.repulsionEnabled = m_repulsionEnabled;
@@ -1994,9 +1997,9 @@ namespace WeirdEngine
 		executeSynchronous(
 			[this, settings]
 			{
-				m_gravity = settings.gravity;
-				m_damping = settings.damping;
-				m_contactFriction = settings.friction;
+				m_gravity.store(settings.gravity, std::memory_order_relaxed);
+				m_damping.store(settings.damping, std::memory_order_relaxed);
+				m_contactFriction.store(settings.friction, std::memory_order_relaxed);
 				m_attracttionEnabled = settings.attractionEnabled;
 				m_repulsionEnabled = settings.repulsionEnabled;
 				m_liftEnabled = settings.liftEnabled;

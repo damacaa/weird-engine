@@ -112,6 +112,160 @@
       "customInt": 0,
       "customVec2X": 0.0,
       "customVec2Y": 0.0,
+      "id": 28,
+      "inputFloats": [
+        0.0,
+        0.0
+      ],
+      "inputVec2s": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "posX": 888.6958618164063,
+      "posY": 101.86862182617188,
+      "typeId": "union"
+    },
+    {
+      "customFloat": 1.0,
+      "customInt": 0,
+      "customVec2X": 0.0,
+      "customVec2Y": 0.0,
+      "id": 27,
+      "inputFloats": [
+        0.0,
+        0.0
+      ],
+      "inputVec2s": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.3499999940395355,
+          -0.10000000149011612
+        ]
+      ],
+      "posX": 500.69586181640625,
+      "posY": 107.86862182617188,
+      "typeId": "translate"
+    },
+    {
+      "customFloat": 1.0,
+      "customInt": 0,
+      "customVec2X": 0.0,
+      "customVec2Y": 0.0,
+      "id": 26,
+      "inputFloats": [
+        0.0,
+        0.5,
+        0.800000011920929
+      ],
+      "inputVec2s": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "posX": 680.6958618164063,
+      "posY": 112.86862182617188,
+      "typeId": "triangle"
+    },
+    {
+      "customFloat": 1.0,
+      "customInt": 0,
+      "customVec2X": 0.0,
+      "customVec2Y": 0.0,
+      "id": 25,
+      "inputFloats": [
+        0.0,
+        0.0
+      ],
+      "inputVec2s": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          -0.20000000298023224,
+          0.5
+        ]
+      ],
+      "posX": 514.6958618164063,
+      "posY": -21.131378173828125,
+      "typeId": "translate"
+    },
+    {
+      "customFloat": 1.0,
+      "customInt": 0,
+      "customVec2X": 0.0,
+      "customVec2Y": 0.0,
+      "id": 24,
+      "inputFloats": [
+        0.0,
+        0.5,
+        0.800000011920929
+      ],
+      "inputVec2s": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "posX": 689.6958618164063,
+      "posY": -39.131378173828125,
+      "typeId": "triangle"
+    },
+    {
+      "customFloat": 1.0,
+      "customInt": 0,
+      "customVec2X": 0.0,
+      "customVec2Y": 0.0,
+      "id": 23,
+      "inputFloats": [
+        5.0,
+        0.0
+      ],
+      "inputVec2s": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "posX": 1026.6041259765625,
+      "posY": 249.94984436035156,
+      "typeId": "union"
+    },
+    {
+      "customFloat": 1.0,
+      "customInt": 0,
+      "customVec2X": 0.0,
+      "customVec2Y": 0.0,
       "id": 7,
       "inputFloats": [],
       "inputVec2s": [],
@@ -204,8 +358,8 @@
           0.0
         ]
       ],
-      "posX": 443.6183166503906,
-      "posY": 660.750732421875,
+      "posX": 773.2467651367188,
+      "posY": 779.1801147460938,
       "typeId": "triangle"
     },
     {
@@ -228,8 +382,8 @@
           -0.10000000149011612
         ]
       ],
-      "posX": 258.56689453125,
-      "posY": 526.7035522460938,
+      "posX": 432.26336669921875,
+      "posY": 795.1434326171875,
       "typeId": "translate"
     },
     {
@@ -252,8 +406,8 @@
           0.0
         ]
       ],
-      "posX": 353.9326171875,
-      "posY": 377.61395263671875,
+      "posX": 529.6029052734375,
+      "posY": 282.8704528808594,
       "typeId": "circle"
     },
     {
@@ -276,8 +430,8 @@
           0.0
         ]
       ],
-      "posX": 279.40850830078125,
-      "posY": 665.1439208984375,
+      "posX": 601.1416625976563,
+      "posY": 797.39013671875,
       "typeId": "rotate"
     },
     {
@@ -305,8 +459,8 @@
           0.0
         ]
       ],
-      "posX": 774.6064453125,
-      "posY": 439.6043395996094,
+      "posX": 1187.13525390625,
+      "posY": 496.8451843261719,
       "typeId": "smooth_union"
     },
     {
@@ -324,8 +478,8 @@
           0.0
         ]
       ],
-      "posX": 950.6016235351563,
-      "posY": 481.88970947265625,
+      "posX": 1363.13037109375,
+      "posY": 539.1305541992188,
       "typeId": "sdf_output"
     },
     {
@@ -375,160 +529,6 @@
       "posX": -194.7393798828125,
       "posY": 506.9769287109375,
       "typeId": "param_var"
-    },
-    {
-      "customFloat": 1.0,
-      "customInt": 0,
-      "customVec2X": 0.0,
-      "customVec2Y": 0.0,
-      "id": 23,
-      "inputFloats": [
-        5.0,
-        0.0
-      ],
-      "inputVec2s": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0
-        ]
-      ],
-      "posX": 685.1326904296875,
-      "posY": 313.1121520996094,
-      "typeId": "union"
-    },
-    {
-      "customFloat": 1.0,
-      "customInt": 0,
-      "customVec2X": 0.0,
-      "customVec2Y": 0.0,
-      "id": 24,
-      "inputFloats": [
-        0.0,
-        0.5,
-        0.800000011920929
-      ],
-      "inputVec2s": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0
-        ]
-      ],
-      "posX": 514.0255737304688,
-      "posY": 55.61212158203125,
-      "typeId": "triangle"
-    },
-    {
-      "customFloat": 1.0,
-      "customInt": 0,
-      "customVec2X": 0.0,
-      "customVec2Y": 0.0,
-      "id": 25,
-      "inputFloats": [
-        0.0,
-        0.0
-      ],
-      "inputVec2s": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          -0.20000000298023224,
-          0.5
-        ]
-      ],
-      "posX": 339.02557373046875,
-      "posY": 73.61212158203125,
-      "typeId": "translate"
-    },
-    {
-      "customFloat": 1.0,
-      "customInt": 0,
-      "customVec2X": 0.0,
-      "customVec2Y": 0.0,
-      "id": 26,
-      "inputFloats": [
-        0.0,
-        0.5,
-        0.800000011920929
-      ],
-      "inputVec2s": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0
-        ]
-      ],
-      "posX": 505.02557373046875,
-      "posY": 207.61212158203125,
-      "typeId": "triangle"
-    },
-    {
-      "customFloat": 1.0,
-      "customInt": 0,
-      "customVec2X": 0.0,
-      "customVec2Y": 0.0,
-      "id": 27,
-      "inputFloats": [
-        0.0,
-        0.0
-      ],
-      "inputVec2s": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.3499999940395355,
-          -0.10000000149011612
-        ]
-      ],
-      "posX": 325.02557373046875,
-      "posY": 202.61212158203125,
-      "typeId": "translate"
-    },
-    {
-      "customFloat": 1.0,
-      "customInt": 0,
-      "customVec2X": 0.0,
-      "customVec2Y": 0.0,
-      "id": 28,
-      "inputFloats": [
-        0.0,
-        0.0
-      ],
-      "inputVec2s": [
-        [
-          0.0,
-          0.0
-        ],
-        [
-          0.0,
-          0.0
-        ]
-      ],
-      "posX": 713.0255737304688,
-      "posY": 196.61212158203125,
-      "typeId": "union"
     }
   ],
   "parameterNames": [

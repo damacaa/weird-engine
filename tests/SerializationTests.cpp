@@ -33,14 +33,14 @@ namespace
 		const std::string resolvedRel = resources.resolveAssetPath("clam.weirdshape");
 		const std::string resolvedSibling = resources.resolveAssetPath("clam.weirdshape", sceneCtx);
 		const std::string resolvedWinLegacy = resources.resolveAssetPath(
-			"D:\\Projects\\weird-engine\\examples\\sample-scenes\\assets\\platformer_player.weirdshape");
+			"D:\\Projects\\weird-engine\\examples\\sample-scenes\\assets\\player_head.weirdshape");
 		const std::string resolvedWinLegacySubfolder = resources.resolveAssetPath(
 			"D:\\Projects\\weird-engine\\examples\\sample-scenes\\assets\\tests\\fann.weirdshape");
 
 		require(std::filesystem::exists(resolvedRel) && resolvedRel == resolvedSibling,
 				"Relative shape asset paths must resolve cleanly against asset root and scene directory.");
 		require(std::filesystem::exists(resolvedWinLegacy) &&
-					std::filesystem::path(resolvedWinLegacy).filename() == "platformer_player.weirdshape",
+					std::filesystem::path(resolvedWinLegacy).filename() == "player_head.weirdshape",
 				"Legacy cross-machine asset paths must resolve via assets/ suffix fallback.");
 		require(std::filesystem::exists(resolvedWinLegacySubfolder) &&
 					std::filesystem::path(resolvedWinLegacySubfolder).filename() == "fann.weirdshape",
@@ -1535,6 +1535,526 @@ namespace
 					"Reloading Cluster 2 must remap only entityB while preserving Cluster 1's entityA.");
 		}
 	}
+
+	void testClusterMoveToAndShapeOnlyLifecycle(bool threaded)
+	{
+		constexpr float kPi = 3.14159265358979323846f;
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = threaded;
+		manager.setPhysicsSettings(settings);
+		manager.setAssetsPath(ASSETS_PATH);
+
+		const std::string suffix = threaded ? "threaded" : "single";
+		const std::string physSceneName = "test-moveto-phys-" + suffix;
+		const std::string shapeAuthorName = "test-moveto-shape-author-" + suffix;
+		const std::string shapeWorldName = "test-moveto-shape-world-" + suffix;
+		manager.registerScene<InspectableScene<Scene>>(physSceneName);
+		manager.registerScene<InspectableScene<Scene>>(shapeAuthorName);
+		manager.registerScene<InspectableScene<Scene>>(shapeWorldName);
+
+		const std::filesystem::path tempPhysCluster =
+			std::filesystem::temp_directory_path() / ("weird_test_moveto_phys_" + suffix + ".weirdcluster");
+		const std::filesystem::path tempShapeOnlyCluster =
+			std::filesystem::temp_directory_path() / ("weird_test_moveto_shapeonly_" + suffix + ".weirdcluster");
+		struct TempCleanup
+		{
+			std::vector<std::filesystem::path> paths;
+			~TempCleanup()
+			{
+				std::error_code ec;
+				for (const auto& p : paths)
+					std::filesystem::remove(p, ec);
+			}
+		} cleanup{{tempPhysCluster, tempShapeOnlyCluster}};
+
+		// 1. Author a physics cluster (2 dots + 1 bound visual Box with unbound Angle) and test moveTo() sync
+		{
+			nlohmann::json cj = {
+				{"version", 2},
+				{"clusters", nlohmann::json::array()},
+				{"entities",
+				 {{{"id", 10},
+				   {"dot", {{"isStatic", false}, {"materialId", 1}}},
+				   {"rigidBody2D",
+					{{"bodyType", 0},
+					 {"enableCollision", true},
+					 {"enableShapeCollision", true},
+					 {"mass", 1.0f},
+					 {"physicsPosition", {-1.0f, 0.0f}},
+					 {"simulationId", 0},
+					 {"velocity", {0.0f, 0.0f}}}},
+				   {"transform",
+					{{"position", {-1.0f, 0.0f, 0.0f}},
+					 {"rotation", {0.0f, 0.0f, 0.0f}},
+					 {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				  {{"id", 20},
+				   {"dot", {{"isStatic", false}, {"materialId", 1}}},
+				   {"rigidBody2D",
+					{{"bodyType", 0},
+					 {"enableCollision", true},
+					 {"enableShapeCollision", true},
+					 {"mass", 1.0f},
+					 {"physicsPosition", {1.0f, 0.0f}},
+					 {"simulationId", 1},
+					 {"velocity", {0.0f, 0.0f}}}},
+				   {"transform",
+					{{"position", {1.0f, 0.0f, 0.0f}},
+					 {"rotation", {0.0f, 0.0f, 0.0f}},
+					 {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				  {{"id", 30},
+				   {"shape",
+					{{"combination", 0},
+					 {"hasCollisions", false},
+					 {"layer", 0},
+					 {"material", 2},
+					 {"order", 0},
+					 {"parameters", {0.0f, 0.0f, 1.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f}},
+					 {"smoothFactor", 0.0f},
+					 {"type", "Box"}}},
+				   {"shapeParamBindings",
+					{{{"param", 0}, {"source", "MidPosX"}, {"entityA", 10}, {"entityB", 20}, {"scale", 0.5f}},
+					 {{"param", 1}, {"source", "MidPosY"}, {"entityA", 10}, {"entityB", 20}, {"scale", 0.5f}}}}}}},
+				{"names",
+				 {{{"name", "dotA"}, {"entityId", 10}},
+				  {{"name", "dotB"}, {"entityId", 20}},
+				  {{"name", "bodyBox"}, {"entityId", 30}}}},
+				{"entityTags", nlohmann::json::array()},
+				{"physics",
+				 {{"distanceConstraints", nlohmann::json::array()},
+				  {"springs", {{{"entity", 25}, {"entityA", 10}, {"entityB", 20}, {"distance", 2.0f}, {"k", 0.5f}}}}}},
+				{"materials2D", nlohmann::json::array()}};
+			std::ofstream out(tempPhysCluster);
+			out << cj.dump(2);
+		}
+
+		manager.loadScene(physSceneName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			auto& svc = *scene.services;
+
+			// Exercise atomic tuning setters while physics thread may be active
+			svc.physics().setGravity(0.0f);
+			svc.physics().setDamping(0.05f);
+			svc.physics().setFriction(0.35f);
+			require(std::abs(svc.physics().getGravity()) < 1e-5f &&
+						std::abs(svc.physics().getDamping() - 0.05f) < 1e-5f &&
+						std::abs(svc.physics().getFriction() - 0.35f) < 1e-5f,
+					"Atomic PhysicsService gravity/damping/friction getters must reflect updates immediately.");
+
+			ClusterInstance& cluster =
+				svc.clusters().instantiate(tempPhysCluster.string(), vec2(0.0f, 0.0f), 0.0f, "p");
+			const Entity dotA = cluster.getEntity("dotA");
+			const Entity dotB = cluster.getEntity("dotB");
+			const Entity box = cluster.getEntity("bodyBox");
+
+			// Give bodies velocity/pending forces and clear visual Box dirty flag before moveTo()
+			auto& rbA = reg.getComponent<RigidBody2D>(dotA);
+			auto& rbB = reg.getComponent<RigidBody2D>(dotB);
+			rbA.velocity = vec2(12.0f, -6.0f);
+			rbA.pendingImpulseForce = vec2(5.0f, 2.0f);
+			rbA.pendingContinuousForce = vec2(3.0f, -1.0f);
+			rbB.velocity = vec2(12.0f, -6.0f);
+			reg.setComponentDirty(rbA, true);
+			reg.setComponentDirty(rbB, true);
+			reg.setComponentDirty(reg.getComponent<Shape>(box), false);
+
+			// Teleport cluster and reset velocities: Simulation2D read buffers must reflect target immediately
+			svc.clusters().moveTo(cluster, vec2(25.0f, 15.0f), true);
+
+			const vec2 centroidAfter = svc.clusters().computeCentroid(cluster);
+			require(std::abs(centroidAfter.x - 25.0f) < 1e-3f && std::abs(centroidAfter.y - 15.0f) < 1e-3f,
+					"computeCentroid() must match target position immediately after moveTo().");
+			require(rbA.velocity == vec2(0.0f) && rbA.pendingImpulseForce == vec2(0.0f) &&
+						rbA.pendingContinuousForce == vec2(0.0f) && rbB.velocity == vec2(0.0f),
+					"moveTo(..., resetVelocities=true) must clear velocities and pending forces.");
+			require(!reg.isComponentDirty(reg.getComponent<Shape>(box)),
+					"Visual Box with bound PosX/PosY and unbound Angle must not be dirtied by zero-rotation moveTo().");
+
+			const nlohmann::json snapJson = SceneSerializer::serializeToJson(scene);
+			vec2 simCentroid(0.0f);
+			int simCount = 0;
+			for (const auto& ej : snapJson["entities"])
+			{
+				if (ej.contains("rigidBody2D") && ej["rigidBody2D"].contains("physicsPosition"))
+				{
+					simCentroid.x += ej["rigidBody2D"]["physicsPosition"][0].get<float>();
+					simCentroid.y += ej["rigidBody2D"]["physicsPosition"][1].get<float>();
+					++simCount;
+				}
+			}
+			require(simCount == 2 && std::abs(simCentroid.x * 0.5f - 25.0f) < 1e-2f &&
+						std::abs(simCentroid.y * 0.5f - 15.0f) < 1e-2f,
+					"Simulation2D read positions must reflect moveTo() immediately before the next frame.");
+
+			// Verify atomic tuning settings & moved state survive snapshot capture/restore round-trip
+			SnapshotFile snap;
+			require(svc.serialization().saveSnapshot(snap.path.string()), "Snapshot save after moveTo must succeed.");
+			svc.physics().setGravity(-9.8f);
+			svc.physics().setDamping(0.2f);
+			svc.physics().setFriction(0.9f);
+			require(svc.serialization().loadSnapshot(snap.path.string()), "Snapshot load after moveTo must succeed.");
+			require(std::abs(svc.physics().getGravity()) < 1e-5f &&
+						std::abs(svc.physics().getDamping() - 0.05f) < 1e-5f &&
+						std::abs(svc.physics().getFriction() - 0.35f) < 1e-5f,
+					"Snapshot round-trip must preserve atomic gravity/damping/friction values.");
+			const vec2 centroidRestored = svc.clusters().computeCentroid(cluster);
+			require(std::abs(centroidRestored.x - 25.0f) < 1e-2f && std::abs(centroidRestored.y - 15.0f) < 1e-2f,
+					"Snapshot round-trip must preserve moved cluster position.");
+		}
+
+		// 2. Author an off-center shape-only cluster (no Transform entities):
+		//    circleA at (8, 0), circleB at (12, 0) with Radius bound to circleA.Radius -> assetCentroid = (10, 0)
+		manager.loadScene(shapeAuthorName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			auto& svc = *scene.services;
+
+			const Entity cA = reg.createEntity();
+			auto& sA = reg.addComponent<Shape>(cA);
+			sA.distanceFieldId = DefaultShapes::Circle;
+			sA.hasCollisions = false;
+			sA.parameters[DefaultShapes::Circle::PosX] = 8.0f;
+			sA.parameters[DefaultShapes::Circle::PosY] = 0.0f;
+			sA.parameters[DefaultShapes::Circle::Radius] = 1.5f;
+			svc.names().setName(cA, "circleA");
+
+			const Entity cB = reg.createEntity();
+			auto& sB = reg.addComponent<Shape>(cB);
+			sB.distanceFieldId = DefaultShapes::Circle;
+			sB.hasCollisions = false;
+			sB.parameters[DefaultShapes::Circle::PosX] = 12.0f;
+			sB.parameters[DefaultShapes::Circle::PosY] = 0.0f;
+			sB.parameters[DefaultShapes::Circle::Radius] = 0.0f;
+			auto& bB = reg.addComponent<ShapeParamBindings>(cB);
+			bB.slots[DefaultShapes::Circle::Radius] = {
+				cA,	 INVALID_ENTITY, ShapeParamBindingSource::ShapeParam, DefaultShapes::Circle::Radius, 0, 0.0f, 0.0f,
+				0.5f};
+			svc.names().setName(cB, "circleB");
+
+			SceneSerializer::save(scene, tempShapeOnlyCluster.string());
+		}
+
+		// 3. Instantiate rotated +90 deg CCW -> moveTo -> reloadInstance: centroid & world positions must stay exact
+		manager.loadScene(shapeWorldName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			auto& svc = *scene.services;
+
+			ClusterInstance& sc =
+				svc.clusters().instantiate(tempShapeOnlyCluster.string(), vec2(5.0f, 0.0f), kPi * 0.5f, "prop");
+			const uint32_t scId = sc.id;
+			const Entity cA = sc.getEntity("circleA");
+			const Entity cB = sc.getEntity("circleB");
+			// Asset centroid (10, 0): cA rel (-2,0) rot +90 -> (0,-2) + (10,0) + (5,0) = (15,-2); cB = (15,+2)
+			const auto& sA = reg.getComponent<Shape>(cA);
+			const auto& sB = reg.getComponent<Shape>(cB);
+			require(std::abs(sA.parameters[0] - 15.0f) < 1e-3f && std::abs(sA.parameters[1] - (-2.0f)) < 1e-3f &&
+						std::abs(sB.parameters[0] - 15.0f) < 1e-3f && std::abs(sB.parameters[1] - 2.0f) < 1e-3f,
+					"Shape-only cluster instantiate() must rotate around its shape centroid, including shapes with "
+					"non-position bindings.");
+			require(std::abs(sB.parameters[DefaultShapes::Circle::Radius] - 0.75f) < 1e-4f,
+					"Shape-only cluster Radius binding must evaluate on instantiate().");
+
+			const vec2 initCentroid = svc.clusters().computeCentroid(sc);
+			require(std::abs(initCentroid.x - 15.0f) < 1e-3f && std::abs(initCentroid.y) < 1e-3f,
+					"computeCentroid() must include shapes whose position params are unbound even when Radius is "
+					"bound.");
+
+			svc.clusters().moveTo(sc, vec2(20.0f, 3.0f));
+			require(std::abs(sA.parameters[0] - 20.0f) < 1e-3f && std::abs(sA.parameters[1] - 1.0f) < 1e-3f &&
+						std::abs(sB.parameters[0] - 20.0f) < 1e-3f && std::abs(sB.parameters[1] - 5.0f) < 1e-3f,
+					"moveTo() must translate shape-only cluster cleanly to (20, 3).");
+
+			require(svc.clusters().reloadInstance(scId, tempShapeOnlyCluster.string()),
+					"reloadInstance() must succeed for shape-only cluster.");
+			ClusterInstance* reloaded = svc.clusters().getById(scId);
+			const auto& rA = reg.getComponent<Shape>(reloaded->getEntity("circleA"));
+			const auto& rB = reg.getComponent<Shape>(reloaded->getEntity("circleB"));
+			require(std::abs(rA.parameters[0] - 20.0f) < 1e-3f && std::abs(rA.parameters[1] - 1.0f) < 1e-3f &&
+						std::abs(rB.parameters[0] - 20.0f) < 1e-3f && std::abs(rB.parameters[1] - 5.0f) < 1e-3f,
+					"reloadInstance() on moved & rotated shape-only cluster must preserve exact world positions.");
+
+			// Programmatic (unnamed custom) SDF shape cluster must not drift on repeated moveTo() calls
+			using namespace SDF;
+			ShapeId progId = svc.shapes().registerSDF(sdCircle(translate(point(), {var(0), var(1)}), var(2)));
+			const Entity progEnt = reg.createEntity();
+			auto& progShape = reg.addComponent<Shape>(progEnt);
+			progShape.distanceFieldId = progId;
+			progShape.hasCollisions = false;
+			progShape.parameters[0] = 4.0f;
+			progShape.parameters[1] = -2.0f;
+			progShape.parameters[2] = 1.0f;
+			ClusterInstance progCluster;
+			progCluster.id = 99;
+			progCluster.name = "prog";
+			progCluster.entities.push_back(progEnt);
+			ClusterInstance& addedProg = svc.clusters().addInstance(std::move(progCluster));
+			svc.clusters().moveTo(addedProg, vec2(10.0f, 6.0f));
+			svc.clusters().moveTo(addedProg, vec2(10.0f, 6.0f));
+			require(std::abs(progShape.parameters[0] - 10.0f) < 1e-3f &&
+						std::abs(progShape.parameters[1] - 6.0f) < 1e-3f,
+					"Repeated moveTo() on programmatic SDF shape cluster must converge without drifting.");
+		}
+	}
+
+	void testClusterDestroyOrderAndSerializerEdgeCases()
+	{
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = false;
+		manager.setPhysicsSettings(settings);
+		manager.setAssetsPath(ASSETS_PATH);
+
+		const std::string sceneName = "test-cluster-edges-main";
+		const std::string inMemName = "test-cluster-edges-inmem";
+		const std::string overrideName = "test-cluster-edges-override";
+		manager.registerScene<InspectableScene<Scene>>(sceneName);
+		manager.registerScene<InspectableScene<Scene>>(inMemName);
+		manager.registerScene<InspectableScene<Scene>>(overrideName);
+
+		const std::filesystem::path clusterV1 =
+			std::filesystem::temp_directory_path() / "weird_test_order_v1.weirdcluster";
+		const std::filesystem::path clusterV2 =
+			std::filesystem::temp_directory_path() / "weird_test_order_v2.weirdcluster";
+		const std::filesystem::path subFile = std::filesystem::temp_directory_path() / "weird_test_subfile.weirdscene";
+		struct TempCleanup
+		{
+			std::vector<std::filesystem::path> paths;
+			~TempCleanup()
+			{
+				std::error_code ec;
+				for (const auto& p : paths)
+					std::filesystem::remove(p, ec);
+			}
+		} cleanup{{clusterV1, clusterV2, subFile}};
+
+		// v1 cluster: 1 dot (id 10) + 1 Box bound to dot (id 20, layer 0, order 0)
+		auto writeClusterFile = [](const std::filesystem::path& path, bool includeSecondShape)
+		{
+			nlohmann::json entities = {
+				{{"id", 10},
+				 {"dot", {{"isStatic", false}, {"materialId", 1}}},
+				 {"rigidBody2D",
+				  {{"bodyType", 2},
+				   {"enableCollision", true},
+				   {"enableShapeCollision", true},
+				   {"mass", 1.0f},
+				   {"physicsPosition", {0.0f, 0.0f}},
+				   {"simulationId", 0},
+				   {"velocity", {0.0f, 0.0f}}}},
+				 {"transform",
+				  {{"position", {0.0f, 0.0f, 0.0f}}, {"rotation", {0.0f, 0.0f, 0.0f}}, {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				{{"id", 20},
+				 {"shape",
+				  {{"combination", 0},
+				   {"hasCollisions", false},
+				   {"layer", 0},
+				   {"material", 2},
+				   {"order", 0},
+				   {"parameters", {1.0f, 2.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f}},
+				   {"smoothFactor", 0.0f},
+				   {"type", "Box"}}},
+				 {"shapeParamBindings",
+				  {{{"param", 0}, {"source", "PosX"}, {"entityA", 10}, {"offset", 0.0f}, {"scale", 1.0f}},
+				   {{"param", 1}, {"source", "PosY"}, {"entityA", 10}, {"offset", 0.0f}, {"scale", 1.0f}}}}}};
+			nlohmann::json names = {{{"name", "dot"}, {"entityId", 10}}, {{"name", "box"}, {"entityId", 20}}};
+			if (includeSecondShape)
+			{
+				entities.push_back({{"id", 21},
+									{"shape",
+									 {{"combination", 0},
+									  {"hasCollisions", false},
+									  {"layer", 0},
+									  {"material", 3},
+									  {"order", 1},
+									  {"parameters", {0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}},
+									  {"smoothFactor", 0.0f},
+									  {"type", "Circle"}}}});
+				names.push_back({{"name", "extraCircle"}, {"entityId", 21}});
+			}
+			nlohmann::json cj = {
+				{"version", 2},
+				{"clusters", nlohmann::json::array()},
+				{"entities", std::move(entities)},
+				{"names", std::move(names)},
+				{"entityTags", nlohmann::json::array()},
+				{"physics", {{"distanceConstraints", nlohmann::json::array()}, {"springs", nlohmann::json::array()}}},
+				{"materials2D", nlohmann::json::array()}};
+			std::ofstream out(path);
+			out << cj.dump(2);
+		};
+		writeClusterFile(clusterV1, false);
+		writeClusterFile(clusterV2, true);
+
+		// Write a sub-file with Solid background to verify loadWeirdFile() does not overwrite scene background
+		{
+			nlohmann::json sj = {{"version", 2},
+								 {"entities", nlohmann::json::array()},
+								 {"names", nlohmann::json::array()},
+								 {"background", {{"type", static_cast<int>(BackgroundType::Solid)}}}};
+			std::ofstream out(subFile);
+			out << sj.dump(2);
+		}
+
+		manager.loadScene(sceneName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			auto& svc = *scene.services;
+
+			// 1. loadWeirdFile() must not overwrite scene background
+			svc.render().getBackground().type = BackgroundType::Sky;
+			svc.serialization().loadWeirdFile(subFile.string(), false, false);
+			require(svc.render().getBackground().type == BackgroundType::Sky,
+					"loadWeirdFile() (outNames != nullptr) must not overwrite active scene background.");
+
+			// 2. Shape::order preservation across reloadInstance() (both same-count and growing cluster)
+			const Entity bgShapeEnt = reg.createEntity();
+			auto& bgShape = reg.addComponent<Shape>(bgShapeEnt);
+			bgShape.distanceFieldId = DefaultShapes::Circle;
+			bgShape.layer = 0;
+			bgShape.order = 0;
+
+			ClusterInstance& c1 = svc.clusters().instantiate(clusterV1.string(), vec2(10.0f, 5.0f), 0.0f, "rig");
+			const uint32_t c1Id = c1.id;
+			const Entity c1Box = c1.getEntity("box");
+			require(reg.getComponent<Shape>(c1Box).order == 1, "Cluster shape must start at order 1 above bgShape.");
+
+			const Entity fgCutoutEnt = reg.createEntity();
+			auto& fgCutout = reg.addComponent<Shape>(fgCutoutEnt);
+			fgCutout.distanceFieldId = DefaultShapes::Circle;
+			fgCutout.combination = CombinationType::Subtraction;
+			fgCutout.layer = 0;
+			fgCutout.order = 2;
+
+			// Reload v1: order must remain bg=0, c1Box=1, fgCutout=2
+			require(svc.clusters().reloadInstance(c1Id, clusterV1.string()), "v1 reload must succeed.");
+			require(reg.getComponent<Shape>(bgShapeEnt).order == 0 &&
+						reg.getComponent<Shape>(svc.clusters().getById(c1Id)->getEntity("box")).order == 1 &&
+						reg.getComponent<Shape>(fgCutoutEnt).order == 2,
+					"reloadInstance() must keep cluster shapes in their original order slot below fgCutout.");
+
+			// 3. Removing ShapeParamBindings via scene override must transform newly-unbound shape to world space on
+			// reload
+			const Entity boxBeforeUnbind = svc.clusters().getById(c1Id)->getEntity("box");
+			reg.getComponentManager<ShapeParamBindings>()->removeData(boxBeforeUnbind);
+			reg.freeRemovedComponents();
+			svc.clusters().markEntityOverride(boxBeforeUnbind, ClusterOverrideFlag::ShapeParamBindings);
+
+			// Reload v2 (adds a 2nd shape on layer 0): fgCutout must shift to 3 while c1 shapes stay [1, 2],
+			// and newly-unbound box must be translated from asset (1, 2) by reloadOffset (10, 5) -> (11, 7)
+			require(svc.clusters().reloadInstance(c1Id, clusterV2.string()), "v2 reload must succeed.");
+			ClusterInstance* r2 = svc.clusters().getById(c1Id);
+			const Entity r2Box = r2->getEntity("box");
+			const Entity r2Extra = r2->getEntity("extraCircle");
+			require(reg.getComponent<Shape>(bgShapeEnt).order == 0 && reg.getComponent<Shape>(r2Box).order == 1 &&
+						reg.getComponent<Shape>(r2Extra).order == 2 && reg.getComponent<Shape>(fgCutoutEnt).order == 3,
+					"Growing cluster reload must keep all cluster shapes below later scene shapes (fgCutout).");
+			require(!reg.hasComponent<ShapeParamBindings>(r2Box),
+					"Overridden ShapeParamBindings removal must persist after reload.");
+			const auto& r2BoxShape = reg.getComponent<Shape>(r2Box);
+			require(std::abs(r2BoxShape.parameters[0] - 11.0f) < 1e-3f &&
+						std::abs(r2BoxShape.parameters[1] - 7.0f) < 1e-3f,
+					"Shape unbound via ClusterOverrideFlag::ShapeParamBindings must be transformed to cluster world "
+					"space on reload.");
+
+			// 4. destroyCluster() must clear external ShapeParamBindings before IDs can be recycled
+			const Entity r2Dot = r2->getEntity("dot");
+			const Entity extShapeEnt = reg.createEntity();
+			auto& extShape = reg.addComponent<Shape>(extShapeEnt);
+			extShape.distanceFieldId = DefaultShapes::Circle;
+			extShape.hasCollisions = false;
+			extShape.parameters[0] = 0.0f;
+			auto& extBind = reg.addComponent<ShapeParamBindings>(extShapeEnt);
+			extBind.slots[0] = {r2Dot, INVALID_ENTITY, ShapeParamBindingSource::PosX, 0, 0, 0.0f, 0.0f, 1.0f};
+			ShapeBindingSystem::update(reg);
+			require(std::abs(extShape.parameters[0] - 10.0f) < 1e-3f,
+					"External shape must track cluster dot before destroyCluster().");
+
+			svc.clusters().destroyCluster(c1Id);
+			require(!reg.getComponent<ShapeParamBindings>(extShapeEnt).isSlotBound(0),
+					"destroyCluster() must clear external ShapeParamBindings referencing destroyed cluster members.");
+
+			// Recycle freed Entity IDs and verify external shape is NOT hijacked
+			for (int k = 0; k < 4; ++k)
+			{
+				Entity recycled = reg.createEntity();
+				reg.addComponent<Transform>(recycled).position = vec3(999.0f, 0.0f, 0.0f);
+			}
+			ShapeBindingSystem::update(reg);
+			require(std::abs(reg.getComponent<Shape>(extShapeEnt).parameters[0] - 10.0f) < 1e-3f,
+					"Recycled entity IDs after destroyCluster() must not hijack cleared external bindings.");
+		}
+
+		// 5. In-memory loadFromJson() with C++ signed int literals for entityA/entityB + immediate binding sync
+		manager.loadScene(inMemName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			const int signedDotId = 10;
+			const int signedShapeId = 20;
+			nlohmann::json inMemJson = {
+				{"version", 2},
+				{"entities",
+				 {{{"id", signedDotId},
+				   {"transform",
+					{{"position", {7.5f, -3.5f, 0.0f}},
+					 {"rotation", {0.0f, 0.0f, 0.0f}},
+					 {"scale", {1.0f, 1.0f, 1.0f}}}}},
+				  {{"id", signedShapeId},
+				   {"shape",
+					{{"combination", 0},
+					 {"hasCollisions", false},
+					 {"layer", 0},
+					 {"material", 0},
+					 {"order", 0},
+					 {"parameters", {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}},
+					 {"smoothFactor", 0.0f},
+					 {"type", "Circle"}}},
+				   {"shapeParamBindings",
+					{{{"param", 0}, {"source", "PosX"}, {"entityA", signedDotId}, {"offset", 0.0f}, {"scale", 1.0f}},
+					 {{"param", 1},
+					  {"source", "PosY"},
+					  {"entityA", signedDotId},
+					  {"offset", 0.0f},
+					  {"scale", 1.0f}}}}}}}};
+
+			SceneSerializer::loadFromJson(scene, inMemJson, "");
+			auto shapeArr = reg.getComponentArray<Shape>();
+			require(shapeArr && shapeArr->getSize() == 1, "In-memory loadFromJson must restore shape entity.");
+			const Entity loadedShapeEnt = shapeArr->getEntityAtIdx(0);
+			require(reg.hasComponent<ShapeParamBindings>(loadedShapeEnt) &&
+						reg.getComponent<ShapeParamBindings>(loadedShapeEnt).isSlotBound(0),
+					"In-memory loadFromJson must accept signed-integer JSON entityA/entityB values.");
+			const auto& loadedShape = reg.getComponent<Shape>(loadedShapeEnt);
+			require(std::abs(loadedShape.parameters[0] - 7.5f) < 1e-4f &&
+						std::abs(loadedShape.parameters[1] - (-3.5f)) < 1e-4f,
+					"Root loadFromJson must immediately evaluate standalone ShapeParamBindings.");
+		}
+
+		// 6. Partial entityIdOverrides must not emit duplicate serialized entity IDs on collision
+		manager.loadScene(overrideName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			const Entity e1 = reg.createEntity();
+			reg.addComponent<Transform>(e1).position = vec3(1.0f, 0.0f, 0.0f);
+			const Entity e2 = reg.createEntity();
+			reg.addComponent<Transform>(e2).position = vec3(2.0f, 0.0f, 0.0f);
+
+			// Override e1 to e2's raw ID while leaving e2 unmapped
+			std::unordered_map<Entity, Entity> partialOverrides = {{e1, e2}};
+			const nlohmann::json j = SceneSerializer::serializeToJson(scene, "", &partialOverrides);
+			require(j["entities"].size() == 2, "Both entities must serialize.");
+			const uint32_t id0 = j["entities"][0]["id"].get<uint32_t>();
+			const uint32_t id1 = j["entities"][1]["id"].get<uint32_t>();
+			require(id0 != id1, "Partial entityIdOverrides must never emit duplicate serialized entity IDs.");
+		}
+	}
 } // namespace
 
 int main(int argc, char** argv)
@@ -1556,5 +2076,8 @@ int main(int argc, char** argv)
 			{"SceneSerializerBackgroundRoundTrip", testSceneSerializerBackgroundRoundTrip},
 			{"ShapeToShapeParamBindingsLifecycle", testShapeToShapeParamBindingsLifecycle},
 			{"ClusterStableIdsAndReloadBindingEdgeCases", testClusterStableIdsAndReloadBindingEdgeCases},
+			{"ClusterMoveToAndShapeOnlyLifecycle-single", []() { testClusterMoveToAndShapeOnlyLifecycle(false); }},
+			{"ClusterMoveToAndShapeOnlyLifecycle-threaded", []() { testClusterMoveToAndShapeOnlyLifecycle(true); }},
+			{"ClusterDestroyOrderAndSerializerEdgeCases", testClusterDestroyOrderAndSerializerEdgeCases},
 		});
 }

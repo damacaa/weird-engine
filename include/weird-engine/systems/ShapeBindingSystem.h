@@ -24,6 +24,10 @@ namespace WeirdEngine::ShapeBindingSystem
 		registry.forEach<Shape, ShapeParamBindings>(
 			[&](Entity entity, Shape& shape, const ShapeParamBindings& bindings)
 			{
+				if (!registry.isEntityAlive(entity))
+				{
+					return;
+				}
 				bool changed = false;
 
 				for (size_t i = 0; i < ShapeParamBindings::MAX_SLOTS; ++i)
@@ -165,8 +169,9 @@ namespace WeirdEngine::ShapeBindingSystem
 
 		// Pass 2: Evaluate ShapeParam bindings with a bounded fixed-point loop so chained bindings
 		// (Transform -> Shape A -> Shape B -> Shape C) settle in the same frame regardless of entity order,
-		// while cycles terminate cleanly.
+		// while cycles are detected and skipped cleanly without drift or dirty-flooding.
 		constexpr int MAX_SHAPE_PARAM_PASSES = 8;
+		constexpr int MAX_CYCLE_HOPS = 16;
 		for (int pass = 0; pass < MAX_SHAPE_PARAM_PASSES; ++pass)
 		{
 			bool anyPassChanged = false;
@@ -174,6 +179,10 @@ namespace WeirdEngine::ShapeBindingSystem
 			registry.forEach<Shape, ShapeParamBindings>(
 				[&](Entity entity, Shape& shape, const ShapeParamBindings& bindings)
 				{
+					if (!registry.isEntityAlive(entity))
+					{
+						return;
+					}
 					bool changed = false;
 
 					for (size_t i = 0; i < ShapeParamBindings::MAX_SLOTS; ++i)
@@ -185,12 +194,38 @@ namespace WeirdEngine::ShapeBindingSystem
 						}
 
 						const Entity entA = (b.entityA == INVALID_ENTITY) ? entity : b.entityA;
-						if (entA == entity && b.sourceParam == i)
+						if (!registry.isEntityAlive(entA) || !registry.hasComponent<Shape>(entA))
 						{
-							// Ignore self-referential same-slot binding to avoid feedback drift.
 							continue;
 						}
-						if (!registry.isEntityAlive(entA) || !registry.hasComponent<Shape>(entA))
+
+						// Walk the single-parent ShapeParam chain to reject 1-slot, multi-slot, and multi-entity
+						// cycles without heap allocation.
+						Entity curEnt = entA;
+						uint8_t curSlot = b.sourceParam;
+						bool inCycle = false;
+						for (int hop = 0; hop < MAX_CYCLE_HOPS; ++hop)
+						{
+							if (curEnt == entity && curSlot == i)
+							{
+								inCycle = true;
+								break;
+							}
+							if (!registry.isEntityAlive(curEnt) || !registry.hasComponent<ShapeParamBindings>(curEnt))
+							{
+								break;
+							}
+							const auto& curBind = registry.getComponent<ShapeParamBindings>(curEnt);
+							const auto& next = curBind.slots[curSlot];
+							if (!bindingUsesShapeParam(next.source) ||
+								next.sourceParam >= ShapeParamBindings::MAX_SLOTS)
+							{
+								break;
+							}
+							curEnt = (next.entityA == INVALID_ENTITY) ? curEnt : next.entityA;
+							curSlot = next.sourceParam;
+						}
+						if (inCycle)
 						{
 							continue;
 						}
@@ -237,7 +272,10 @@ namespace WeirdEngine::ShapeBindingSystem
 		for (size_t i = 0; i < bindingArray->getSize(); ++i)
 		{
 			auto& bindings = bindingArray->getDataAtIdx(i);
-			bindings.clearReferencesTo(target);
+			if (bindings.clearReferencesTo(target))
+			{
+				bindingArray->setDirty(i, true);
+			}
 		}
 	}
 } // namespace WeirdEngine::ShapeBindingSystem

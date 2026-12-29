@@ -303,7 +303,6 @@ namespace WeirdEngine
 		}
 		else
 		{
-			ShapeBindingSystem::update(m_registry);
 			PhysicsSystem2D::update(m_registry, m_simulation2D);
 		}
 	}

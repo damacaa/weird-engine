@@ -1,4 +1,5 @@
 #include "cluster-editor/ClusterEditor.h"
+#include <fstream>
 
 namespace WeirdEngine::Tools
 {
@@ -465,6 +466,112 @@ namespace WeirdEngine::Tools
 #endif
 	}
 
+	std::string ClusterEditor::importCustomShapeToAssets(const std::string& sourcePath)
+	{
+		if (sourcePath.empty())
+		{
+			return {};
+		}
+
+		std::error_code ec;
+		std::filesystem::path sourceAbs = std::filesystem::weakly_canonical(sourcePath, ec);
+		if (ec)
+		{
+			ec.clear();
+			sourceAbs = std::filesystem::path(sourcePath).lexically_normal();
+		}
+
+		std::string projectRoot = ToolsSession::getInstance().getActiveProjectRoot();
+		if (projectRoot.empty() && !m_currentFilePath.empty())
+		{
+			projectRoot = ToolsSession::detectProjectRootFromAssetPath(m_currentFilePath);
+		}
+		if (projectRoot.empty())
+		{
+			Logger::warning("[ClusterEditor] No active project root; cannot copy external shape into assets: " +
+							sourceAbs.string());
+			return sourceAbs.string();
+		}
+
+		const std::filesystem::path assetsDir = std::filesystem::path(projectRoot) / "assets";
+		std::filesystem::path assetsCanon = std::filesystem::weakly_canonical(assetsDir, ec);
+		if (ec)
+		{
+			ec.clear();
+			assetsCanon = assetsDir.lexically_normal();
+		}
+
+		const std::filesystem::path rel = sourceAbs.lexically_relative(assetsCanon);
+		if (!rel.empty() && rel.native() != std::filesystem::path(".").native() && *rel.begin() != "..")
+		{
+			return sourceAbs.string();
+		}
+
+		if (!std::filesystem::exists(assetsCanon, ec))
+		{
+			ec.clear();
+			if (!std::filesystem::create_directories(assetsCanon, ec) && ec)
+			{
+				Logger::error("[ClusterEditor] Failed to create project assets folder '" + assetsCanon.string() +
+							  "': " + ec.message());
+				return {};
+			}
+		}
+
+		auto filesHaveSameContent = [](const std::filesystem::path& a, const std::filesystem::path& b) -> bool
+		{
+			std::error_code sizeEc;
+			const auto sizeA = std::filesystem::file_size(a, sizeEc);
+			if (sizeEc)
+			{
+				return false;
+			}
+			const auto sizeB = std::filesystem::file_size(b, sizeEc);
+			if (sizeEc || sizeA != sizeB)
+			{
+				return false;
+			}
+			std::ifstream inA(a, std::ios::binary);
+			std::ifstream inB(b, std::ios::binary);
+			if (!inA.is_open() || !inB.is_open())
+			{
+				return false;
+			}
+			return std::equal(std::istreambuf_iterator<char>(inA), std::istreambuf_iterator<char>(),
+							  std::istreambuf_iterator<char>(inB));
+		};
+
+		const std::string stem = sourceAbs.stem().string();
+		const std::string ext = sourceAbs.extension().string();
+		std::filesystem::path destPath = assetsCanon / sourceAbs.filename();
+		int counter = 1;
+		while (std::filesystem::exists(destPath, ec))
+		{
+			ec.clear();
+			if (filesHaveSameContent(sourceAbs, destPath))
+			{
+				syncResourceBasePath();
+				refreshCustomShapeEntries();
+				return destPath.string();
+			}
+			destPath = assetsCanon / (stem + "_" + std::to_string(counter++) + ext);
+		}
+		ec.clear();
+
+		std::filesystem::copy_file(sourceAbs, destPath, std::filesystem::copy_options::none, ec);
+		if (ec)
+		{
+			Logger::error("[ClusterEditor] Failed to copy shape '" + sourceAbs.string() + "' to '" + destPath.string() +
+						  "': " + ec.message());
+			return {};
+		}
+
+		syncResourceBasePath();
+		refreshCustomShapeEntries();
+		Logger::log("[ClusterEditor] Imported custom shape into project assets: " + destPath.string());
+		return destPath.string();
+	}
+
 	void ClusterEditor::pollFileActions()
 	{
 		for (auto& res : m_fileDialogs.drain())
@@ -484,15 +591,37 @@ namespace WeirdEngine::Tools
 					}
 					break;
 				case FileDialogTag::OpenCustomShape:
-					if (!res.cancelled && !res.path.empty())
+					if (m_pickCustomShapeForAddTool)
 					{
-						const Entity created =
-							addCustomShape(res.path, m_hasPendingCustomShapePos ? &m_pendingCustomShapePos : nullptr);
+						m_pickCustomShapeForAddTool = false;
 						m_hasPendingCustomShapePos = false;
-						if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector &&
-							m_activeSideTab != SideTab::Shapes)
+						if (!res.cancelled && !res.path.empty())
 						{
-							requestSideTab(SideTab::Inspector);
+							const std::string importedPath = importCustomShapeToAssets(res.path);
+							if (!importedPath.empty())
+							{
+								m_addShapeIsCustom = true;
+								m_selectedAddCustomShapePath = importedPath;
+							}
+						}
+					}
+					else
+					{
+						const bool hadPendingPos = m_hasPendingCustomShapePos;
+						m_hasPendingCustomShapePos = false;
+						if (!res.cancelled && !res.path.empty())
+						{
+							const std::string importedPath = importCustomShapeToAssets(res.path);
+							if (!importedPath.empty())
+							{
+								const Entity created =
+									addCustomShape(importedPath, hadPendingPos ? &m_pendingCustomShapePos : nullptr);
+								if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector &&
+									m_activeSideTab != SideTab::Shapes)
+								{
+									requestSideTab(SideTab::Inspector);
+								}
+							}
 						}
 					}
 					break;

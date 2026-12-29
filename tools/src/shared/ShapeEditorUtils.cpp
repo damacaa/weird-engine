@@ -518,16 +518,21 @@ namespace WeirdEngine::Tools::Shared
 		return entries;
 	}
 
+	const std::vector<std::pair<const char*, ShapeId>>& getBuiltin2DPrimitives()
+	{
+		static const std::vector<std::pair<const char*, ShapeId>> kPrimitives = {
+			{"Circle", DefaultShapes::Circle}, {"Box", DefaultShapes::Box},	  {"Triangle", DefaultShapes::Triangle},
+			{"Line", DefaultShapes::Line},	   {"Ramp", DefaultShapes::Ramp}, {"SineWave", DefaultShapes::SineWave},
+			{"Star", DefaultShapes::Star},
+		};
+		return kPrimitives;
+	}
+
 	void renderPrimitivesSubmenu(const std::function<void(ShapeId)>& onSpawnPrimitive)
 	{
 		if (ImGui::BeginMenu("Primitives"))
 		{
-			static const std::pair<const char*, ShapeId> kPrimitives[] = {
-				{"Circle", DefaultShapes::Circle}, {"Box", DefaultShapes::Box},	  {"Triangle", DefaultShapes::Triangle},
-				{"Line", DefaultShapes::Line},	   {"Ramp", DefaultShapes::Ramp}, {"SineWave", DefaultShapes::SineWave},
-				{"Star", DefaultShapes::Star},
-			};
-			for (const auto& [name, id] : kPrimitives)
+			for (const auto& [name, id] : getBuiltin2DPrimitives())
 			{
 				if (ImGui::MenuItem(name) && onSpawnPrimitive)
 				{
@@ -601,6 +606,80 @@ namespace WeirdEngine::Tools::Shared
 			for (const auto& [leafName, fullPath] : node.files)
 			{
 				if (ImGui::MenuItem(leafName.c_str()) && onSelect)
+				{
+					onSelect(fullPath);
+				}
+			}
+		};
+
+		renderNode(root);
+	}
+
+	void renderHierarchicalAssetTreeItems(const std::vector<CustomShapeMenuEntry>& entries,
+										  const std::string& selectedPath,
+										  const std::function<void(const std::string&)>& onSelect,
+										  const char* emptyLabel)
+	{
+		if (entries.empty())
+		{
+			ImGui::TextDisabled("%s", emptyLabel ? emptyLabel : "No items");
+			return;
+		}
+
+		struct TreeFolderNode
+		{
+			std::map<std::string, TreeFolderNode> subfolders;
+			std::vector<std::pair<std::string, std::string>> files; // (leafName, fullPath)
+		};
+
+		TreeFolderNode root;
+		for (const auto& entry : entries)
+		{
+			std::string clean = entry.label;
+			std::replace(clean.begin(), clean.end(), '\\', '/');
+
+			TreeFolderNode* current = &root;
+			size_t start = 0;
+			while (true)
+			{
+				const size_t slash = clean.find('/', start);
+				if (slash == std::string::npos)
+				{
+					std::string leaf = clean.substr(start);
+					if (leaf.empty())
+					{
+						leaf = entry.label;
+					}
+					current->files.emplace_back(std::move(leaf), entry.fullPath);
+					break;
+				}
+				const std::string segment = clean.substr(start, slash - start);
+				if (!segment.empty())
+				{
+					current = &current->subfolders[segment];
+				}
+				start = slash + 1;
+			}
+		}
+
+		std::function<void(TreeFolderNode&)> renderNode = [&](TreeFolderNode& node)
+		{
+			for (auto& [folderName, child] : node.subfolders)
+			{
+				if (ImGui::TreeNode(folderName.c_str()))
+				{
+					renderNode(child);
+					ImGui::TreePop();
+				}
+			}
+
+			std::sort(node.files.begin(), node.files.end(),
+					  [](const auto& a, const auto& b) { return toLowerAscii(a.first) < toLowerAscii(b.first); });
+
+			for (const auto& [leafName, fullPath] : node.files)
+			{
+				const bool isSelected = (!selectedPath.empty() && fullPath == selectedPath);
+				if (ImGui::Selectable(leafName.c_str(), isSelected) && onSelect)
 				{
 					onSelect(fullPath);
 				}

@@ -8,8 +8,9 @@ namespace WeirdEngine::Tools
 		ImGui::TextDisabled("Nothing selected");
 		ImGui::Separator();
 		ImGui::TextWrapped(
-			"Use Select [1] to click dots, links, or shapes. Drag empty space to box-select dots, and press "
-			"Delete / Backspace / X to remove the selection.");
+			"Active edit mode: %s (press Tab to switch between Dots, Shapes, and Constraints). Use Select [1] to click "
+			"elements in the active mode, and press Delete / Backspace / X to remove the selection.",
+			editTargetName(m_editTarget));
 		ImGui::Spacing();
 		ImGui::TextDisabled("Dots: %zu   Links: %zu   Shapes: %zu", m_balls.size(), m_links.size(), m_shapes.size());
 		ImGui::Spacing();

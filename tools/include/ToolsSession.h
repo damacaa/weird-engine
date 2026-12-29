@@ -4,6 +4,7 @@
 #include "weird-engine/services/ServiceProvider.h"
 #include "weird-engine/vec.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -84,6 +85,8 @@ namespace WeirdEngine::Tools
 		std::string fileNameBuf = "cluster";
 		vec3 cameraPosition{0.0f, 0.0f, 35.0f};
 		int toolMode = 0;
+		int editTarget = 0;
+		std::array<int, 3> lastToolPerTarget = {0, 0, 0};
 		int gridMode = 0;
 		int selectedMaterial = 1;
 		bool gravityEnabled = true;

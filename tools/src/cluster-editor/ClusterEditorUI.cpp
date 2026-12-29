@@ -246,38 +246,34 @@ namespace WeirdEngine::Tools
 
 		if (ImGui::Begin("##ClusterModeToolbar", nullptr, flags))
 		{
-			struct ToolDef
+			ImGui::TextDisabled("Edit [Tab]");
+			struct EditTargetDef
 			{
 				const char* label;
-				ToolMode mode;
+				EditTarget target;
 				ImVec4 activeColor;
 				const char* tooltip;
 			};
-			static constexpr ToolDef tools[5] = {
-				{"Select [1]", ToolMode::Select, ImVec4(0.18f, 0.52f, 0.72f, 1.0f),
-				 "Select & move dots, links, or shapes. Drag empty space to box-select. Shift+click for "
-				 "multi-select."},
-				{"Add Dot [2]", ToolMode::Add, ImVec4(0.20f, 0.58f, 0.36f, 1.0f),
-				 "Click to spawn a dot with the active material."},
-				{"Spring [3]", ToolMode::Spring, ImVec4(0.72f, 0.45f, 0.14f, 1.0f),
-				 "Click A then B, or hold & drag across dots to chain spring links."},
-				{"Distance [4]", ToolMode::Distance, ImVec4(0.16f, 0.50f, 0.68f, 1.0f),
-				 "Click A then B, or hold & drag across dots to chain rigid distance constraints."},
-				{"Paint [5]", ToolMode::Paint, ImVec4(0.56f, 0.30f, 0.68f, 1.0f),
-				 "Click or drag across dots to paint them with the active material."},
+			static constexpr EditTargetDef editTargets[3] = {
+				{"Dots", EditTarget::Dots, ImVec4(0.18f, 0.52f, 0.72f, 1.0f),
+				 "Edit dots only: click, drag, or box-select dots. (Tab / Shift+Tab)"},
+				{"Shapes", EditTarget::Shapes, ImVec4(0.50f, 0.34f, 0.72f, 1.0f),
+				 "Edit shapes only: click or drag shapes. (Tab / Shift+Tab)"},
+				{"Constraints", EditTarget::Constraints, ImVec4(0.72f, 0.45f, 0.14f, 1.0f),
+				 "Edit constraints only: click or drag links to adjust rest distance. (Tab / Shift+Tab)"},
 			};
 
-			for (int i = 0; i < 5; ++i)
+			for (int i = 0; i < 3; ++i)
 			{
-				const bool selected = (m_toolMode == tools[i].mode);
+				const bool selected = (m_editTarget == editTargets[i].target);
 				if (selected)
 				{
-					ImGui::PushStyleColor(ImGuiCol_Button, tools[i].activeColor);
-					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, tools[i].activeColor);
+					ImGui::PushStyleColor(ImGuiCol_Button, editTargets[i].activeColor);
+					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, editTargets[i].activeColor);
 				}
-				if (ImGui::Button(tools[i].label, ImVec2(-1.0f, 28.0f)))
+				if (ImGui::Button(editTargets[i].label, ImVec2(-1.0f, 24.0f)))
 				{
-					setToolMode(tools[i].mode);
+					setEditTarget(editTargets[i].target);
 				}
 				if (selected)
 				{
@@ -285,7 +281,7 @@ namespace WeirdEngine::Tools
 				}
 				if (ImGui::IsItemHovered())
 				{
-					ImGui::SetTooltip("%s", tools[i].tooltip);
+					ImGui::SetTooltip("%s", editTargets[i].tooltip);
 				}
 			}
 
@@ -293,46 +289,119 @@ namespace WeirdEngine::Tools
 			ImGui::Separator();
 			ImGui::Spacing();
 
-			ImGui::TextDisabled("Material (%d)", m_selectedMaterial);
-			const float swSpacing = 4.0f;
-			const float sw =
-				(std::max)(16.0f, std::floor((ImGui::GetContentRegionAvail().x - swSpacing * 3.0f) / 4.0f));
-			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(swSpacing, swSpacing));
-			for (int i = 0; i < 16; ++i)
+			struct ToolDef
 			{
-				if (i % 4 != 0)
+				const char* label;
+				ToolMode mode;
+				ImVec4 activeColor;
+				const char* tooltip;
+			};
+			static constexpr ToolDef dotTools[3] = {
+				{"Select [1]", ToolMode::Select, ImVec4(0.18f, 0.52f, 0.72f, 1.0f),
+				 "Select & move dots. Drag empty space to box-select. Shift+click for multi-select."},
+				{"Add Dot [2]", ToolMode::Add, ImVec4(0.20f, 0.58f, 0.36f, 1.0f),
+				 "Click to spawn a dot with the active material."},
+				{"Paint [3]", ToolMode::Paint, ImVec4(0.56f, 0.30f, 0.68f, 1.0f),
+				 "Click or drag across dots to paint them with the active material."},
+			};
+			static constexpr ToolDef shapeTools[2] = {
+				{"Select [1]", ToolMode::Select, ImVec4(0.50f, 0.34f, 0.72f, 1.0f), "Select & drag unbound shapes."},
+				{"Add Shape [2]", ToolMode::AddShape, ImVec4(0.20f, 0.58f, 0.36f, 1.0f),
+				 "Pick a primitive or custom shape from the palette. Click to place, or drag to position until "
+				 "released."},
+			};
+			static constexpr ToolDef constraintTools[3] = {
+				{"Select [1]", ToolMode::Select, ImVec4(0.72f, 0.45f, 0.14f, 1.0f),
+				 "Select constraints. Drag sideways to adjust rest distance (Shift = fine)."},
+				{"Spring [2]", ToolMode::Spring, ImVec4(0.72f, 0.45f, 0.14f, 1.0f),
+				 "Click A then B, or hold & drag across dots to chain spring links."},
+				{"Distance [3]", ToolMode::Distance, ImVec4(0.16f, 0.50f, 0.68f, 1.0f),
+				 "Click A then B, or hold & drag across dots to chain rigid distance constraints."},
+			};
+
+			const ToolDef* activeTools = dotTools;
+			int activeToolCount = 3;
+			if (m_editTarget == EditTarget::Shapes)
+			{
+				activeTools = shapeTools;
+				activeToolCount = 2;
+			}
+			else if (m_editTarget == EditTarget::Constraints)
+			{
+				activeTools = constraintTools;
+				activeToolCount = 3;
+			}
+
+			for (int i = 0; i < activeToolCount; ++i)
+			{
+				const bool selected = (m_toolMode == activeTools[i].mode);
+				if (selected)
 				{
-					ImGui::SameLine(0.0f, swSpacing);
+					ImGui::PushStyleColor(ImGuiCol_Button, activeTools[i].activeColor);
+					ImGui::PushStyleColor(ImGuiCol_ButtonHovered, activeTools[i].activeColor);
 				}
-				ImGui::PushID(i);
-				const bool sel = (m_selectedMaterial == i);
-				const vec4 c = m_tempSvc->materials2D().get(static_cast<uint16_t>(i)).color;
-				if (sel)
+				if (ImGui::Button(activeTools[i].label, ImVec2(-1.0f, 28.0f)))
 				{
-					ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.5f);
-					ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+					setToolMode(activeTools[i].mode);
 				}
-				if (ImGui::ColorButton("##ToolbarMatSw", ImVec4(c.x, c.y, c.z, 1.0f),
-									   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(sw, sw)))
+				if (selected)
 				{
-					m_selectedMaterial = i;
-				}
-				if (sel)
-				{
-					ImGui::PopStyleColor();
-					ImGui::PopStyleVar();
+					ImGui::PopStyleColor(2);
 				}
 				if (ImGui::IsItemHovered())
 				{
-					ImGui::SetTooltip("Material %d", i);
+					ImGui::SetTooltip("%s", activeTools[i].tooltip);
 				}
-				ImGui::PopID();
 			}
-			ImGui::PopStyleVar();
 
 			ImGui::Spacing();
 			ImGui::Separator();
 			ImGui::Spacing();
+
+			if (m_editTarget == EditTarget::Dots || m_editTarget == EditTarget::Shapes)
+			{
+				ImGui::TextDisabled("Material (%d)", m_selectedMaterial);
+				const float swSpacing = 4.0f;
+				const float sw =
+					(std::max)(16.0f, std::floor((ImGui::GetContentRegionAvail().x - swSpacing * 3.0f) / 4.0f));
+				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(swSpacing, swSpacing));
+				for (int i = 0; i < 16; ++i)
+				{
+					if (i % 4 != 0)
+					{
+						ImGui::SameLine(0.0f, swSpacing);
+					}
+					ImGui::PushID(i);
+					const bool sel = (m_selectedMaterial == i);
+					const vec4 c = m_tempSvc->materials2D().get(static_cast<uint16_t>(i)).color;
+					if (sel)
+					{
+						ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.5f);
+						ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+					}
+					if (ImGui::ColorButton("##ToolbarMatSw", ImVec4(c.x, c.y, c.z, 1.0f),
+										   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
+										   ImVec2(sw, sw)))
+					{
+						m_selectedMaterial = i;
+					}
+					if (sel)
+					{
+						ImGui::PopStyleColor();
+						ImGui::PopStyleVar();
+					}
+					if (ImGui::IsItemHovered())
+					{
+						ImGui::SetTooltip("Material %d", i);
+					}
+					ImGui::PopID();
+				}
+				ImGui::PopStyleVar();
+
+				ImGui::Spacing();
+				ImGui::Separator();
+				ImGui::Spacing();
+			}
 
 			ImGui::TextDisabled("Grid");
 			ImGui::SetNextItemWidth(-1.0f);
@@ -406,14 +475,34 @@ namespace WeirdEngine::Tools
 				}
 				else
 				{
-					std::snprintf(hintBuf, sizeof(hintBuf),
-								  "LMB select/drag/box  |  RMB click menu  |  RMB/MMB drag pan  |  Wheel zoom");
+					switch (m_editTarget)
+					{
+						case EditTarget::Dots:
+							std::snprintf(hintBuf, sizeof(hintBuf),
+										  "[Dots] LMB select/drag/box  |  Tab mode  |  RMB/MMB pan  |  Wheel zoom");
+							break;
+						case EditTarget::Shapes:
+							std::snprintf(hintBuf, sizeof(hintBuf),
+										  "[Shapes] LMB select/drag shape  |  Tab mode  |  RMB/MMB pan  |  Wheel zoom");
+							break;
+						case EditTarget::Constraints:
+							std::snprintf(
+								hintBuf, sizeof(hintBuf),
+								"[Constraints] LMB select/drag rest dist  |  Tab mode  |  RMB/MMB pan  |  Wheel zoom");
+							break;
+					}
 				}
 			}
 			else if (m_toolMode == ToolMode::Add)
 			{
 				std::snprintf(hintBuf, sizeof(hintBuf), "LMB spawn dot (mat %d)  |  RMB/MMB pan  |  Wheel zoom",
 							  m_selectedMaterial);
+			}
+			else if (m_toolMode == ToolMode::AddShape)
+			{
+				std::snprintf(hintBuf, sizeof(hintBuf),
+							  "LMB click or drag to place shape (%s)  |  Tab mode  |  RMB/MMB pan",
+							  selectedAddShapeLabel().c_str());
 			}
 			else if (m_toolMode == ToolMode::Spring || m_toolMode == ToolMode::Distance)
 			{
@@ -901,95 +990,86 @@ namespace WeirdEngine::Tools
 												IM_COL32(60, 60, 66, 255));
 	}
 
-	void ClusterEditor::renderViewportContextMenu()
+	void ClusterEditor::refreshCustomShapeEntries()
 	{
-		if (m_openViewportContextMenu)
+		m_cachedCustomShapeEntries =
+			Shared::collectProjectCustomShapes(ToolsSession::getInstance().getActiveProjectRoot());
+	}
+
+	std::string ClusterEditor::selectedAddShapeLabel() const
+	{
+		if (m_addShapeIsCustom && !m_selectedAddCustomShapePath.empty())
 		{
-			m_cachedCustomShapeEntries =
-				Shared::collectProjectCustomShapes(ToolsSession::getInstance().getActiveProjectRoot());
-			ImGui::OpenPopup("ClusterViewportContextMenu");
-			m_openViewportContextMenu = false;
+			return std::filesystem::path(m_selectedAddCustomShapePath).filename().string();
 		}
+		for (const auto& [name, id] : Shared::getBuiltin2DPrimitives())
+		{
+			if (id == m_selectedAddShapeId)
+			{
+				return name;
+			}
+		}
+		return "Circle";
+	}
+
+	void ClusterEditor::renderAddShapeWindow()
+	{
+		if (m_editTarget != EditTarget::Shapes || m_toolMode != ToolMode::AddShape)
+		{
+			return;
+		}
+
+		ImGui::SetNextWindowPos(ImVec2(viewportLeft() + 10.0f, viewportTop() + 10.0f), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSizeConstraints(
+			ImVec2(190.0f, 120.0f), ImVec2(300.0f, (std::max)(220.0f, viewportBottom() - viewportTop() - 24.0f)));
+
+		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+									   ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_AlwaysAutoResize;
 
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
 		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 4.0f));
-		if (ImGui::BeginPopup("ClusterViewportContextMenu"))
+		if (ImGui::Begin("Add Shape##ClusterAddShapePalette", nullptr, flags))
 		{
-			vec2 spawnPos = m_contextMenuWorldPos;
-			if (gridEnabled())
+			ImGui::TextDisabled("Selected: %s", selectedAddShapeLabel().c_str());
+			ImGui::Separator();
+
+			if (ImGui::CollapsingHeader("Primitives", ImGuiTreeNodeFlags_DefaultOpen))
 			{
-				spawnPos = (m_grid == GridMode::Hex) ? nearestHexCellCenter(spawnPos)
-													 : vec2(std::round(spawnPos.x / GRID_CELL) * GRID_CELL,
-															std::round(spawnPos.y / GRID_CELL) * GRID_CELL);
+				for (const auto& [name, id] : Shared::getBuiltin2DPrimitives())
+				{
+					const bool selected = (!m_addShapeIsCustom && m_selectedAddShapeId == id);
+					if (ImGui::Selectable(name, selected))
+					{
+						m_addShapeIsCustom = false;
+						m_selectedAddShapeId = id;
+					}
+				}
 			}
 
-			if (hasAnySelection())
+			if (ImGui::CollapsingHeader("Custom Shapes", ImGuiTreeNodeFlags_DefaultOpen))
 			{
-				if (!m_selectedBalls.empty())
-				{
-					if (ImGui::MenuItem("Toggle Pin Selected", "P"))
+				Shared::renderHierarchicalAssetTreeItems(
+					m_cachedCustomShapeEntries, m_addShapeIsCustom ? m_selectedAddCustomShapePath : std::string{},
+					[&](const std::string& fullPath)
 					{
-						togglePinSelectedOrHovered();
-					}
-					if (m_selectedBalls.size() == 2 && !linkExists(m_selectedBalls[0], m_selectedBalls[1]))
-					{
-						if (ImGui::MenuItem("Connect with Spring"))
-						{
-							addConstraintLink(m_selectedBalls[0], m_selectedBalls[1], LinkType::Spring);
-						}
-						if (ImGui::MenuItem("Connect with Distance"))
-						{
-							addConstraintLink(m_selectedBalls[0], m_selectedBalls[1], LinkType::Distance);
-						}
-					}
-				}
-				if (ImGui::MenuItem("Delete Selected", "Del / X"))
-				{
-					handleDeleteKey();
-				}
-				if (ImGui::MenuItem("Deselect", "Esc"))
-				{
-					clearAllSelection();
-				}
-				ImGui::Separator();
-			}
+						m_addShapeIsCustom = true;
+						m_selectedAddCustomShapePath = fullPath;
+					},
+					"No custom shape assets in project");
 
-			Shared::renderShapeCreationMenuItems(
-				spawnPos, m_cachedCustomShapeEntries,
-				[&](ShapeId shapeId)
+				if (!m_cachedCustomShapeEntries.empty())
 				{
-					const Entity created = addBuiltinShape(shapeId, &spawnPos);
-					if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector &&
-						m_activeSideTab != SideTab::Shapes)
-					{
-						requestSideTab(SideTab::Inspector);
-					}
-				},
-				[&](const std::string& fullPath)
+					ImGui::Separator();
+				}
+				if (ImGui::Selectable("Browse..."))
 				{
-					const Entity created = addCustomShape(fullPath, &spawnPos);
-					if (isValidEntityId(created) && m_activeSideTab != SideTab::Inspector &&
-						m_activeSideTab != SideTab::Shapes)
-					{
-						requestSideTab(SideTab::Inspector);
-					}
-				},
-				[&]()
-				{
-					m_hasPendingCustomShapePos = true;
-					m_pendingCustomShapePos = spawnPos;
+					m_hasPendingCustomShapePos = false;
+					m_pickCustomShapeForAddTool = true;
 					openCustomShapeDialog();
-				},
-				[&]()
-				{
-					if (ImGui::MenuItem("Dot"))
-					{
-						spawnBallAt(spawnPos);
-					}
-				});
-
-			ImGui::EndPopup();
+				}
+			}
 		}
+		ImGui::End();
 		ImGui::PopStyleVar(2);
 	}
 
@@ -1004,25 +1084,28 @@ namespace WeirdEngine::Tools
 		ImGui::SetNextWindowPos(ImVec2(viewportLeft() + 24.0f, viewportTop() + 24.0f), ImGuiCond_FirstUseEver);
 		if (ImGui::Begin("Cluster Editor - Controls", &m_showControls))
 		{
-			ImGui::TextWrapped("Left toolbar switches tools (1-5):");
-			ImGui::BulletText("1 Select: click dot, link, or shape; drag to move; drag empty space to box-select "
-							  "(Shift = multi-select)");
-			ImGui::BulletText("  - Dragging a link sideways adjusts its rest distance (Shift = fine)");
+			ImGui::TextWrapped("Edit mode toggle (Tab / Shift+Tab): Dots, Shapes, or Constraints");
+			ImGui::BulletText("Select [1] only clicks, hovers, and drags elements matching the active edit mode");
+			ImGui::BulletText("  - Dots: click/drag dots or drag empty space to box-select (Shift = multi-select)");
+			ImGui::BulletText("  - Shapes: click/drag shapes only");
+			ImGui::BulletText("  - Constraints: shown only in this mode; drag sideways to adjust rest distance "
+							  "(Shift = fine)");
+			ImGui::Separator();
+			ImGui::TextWrapped("Left toolbar shows tools for the active mode (1-3, remembered per mode):");
+			ImGui::BulletText("Dots: 1 Select, 2 Add Dot, 3 Paint");
 			ImGui::BulletText("  - Hold Ctrl while dragging dots (or enable Grid Snap) to resize attached links");
-			ImGui::BulletText("2 Add Dot: click to spawn a dot with the active material");
-			ImGui::BulletText("3 Spring / 4 Distance: click A then B, or drag A -> B (Esc / RMB cancels)");
-			ImGui::BulletText("5 Paint: click or drag across dots to repaint them");
+			ImGui::BulletText("Shapes: 1 Select, 2 Add Shape (click to place, drag to move until released)");
+			ImGui::BulletText("Constraints: 1 Select, 2 Spring, 3 Distance (click A->B or drag across dots)");
 			ImGui::Separator();
 			ImGui::BulletText("Delete / Backspace / X: delete selected dot(s), link(s), or shape");
-			ImGui::BulletText("P: pin / unpin selected dot(s) (or hovered dot; works during drag)");
-			ImGui::BulletText("Ctrl+A: select all dots");
+			ImGui::BulletText("P: pin / unpin selected dot(s) (or hovered dot in Dots mode; works during drag)");
+			ImGui::BulletText("Ctrl+A: select all dots (Dots mode) or all constraints (Constraints mode)");
 			ImGui::BulletText("F: frame cluster in viewport");
 			ImGui::BulletText("G: cycle grid snap (Off / Square / Hex)");
 			ImGui::BulletText("Esc: cancel pick/link/box-select, clear selection, or return to Select");
 			ImGui::Separator();
 			ImGui::TextWrapped("Right-click drag or middle-click drag pans the camera; mouse wheel zooms. "
-							   "A quick right-click cancels a pending link or binding pick, or opens the "
-							   "create/edit context menu.");
+							   "A quick right-click cancels a pending link or binding pick.");
 			ImGui::Separator();
 			ImGui::BulletText("Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y): undo / redo");
 			ImGui::BulletText("Ctrl+N / Ctrl+O / Ctrl+S: new / open / save .weirdcluster");
@@ -1157,7 +1240,7 @@ namespace WeirdEngine::Tools
 		if (m_links.empty())
 		{
 			ImGui::Spacing();
-			ImGui::TextDisabled("No links yet. Use Spring [3] or Distance [4] to connect dots.");
+			ImGui::TextDisabled("No links yet. In Constraints mode, use Spring [2] or Distance [3] to connect dots.");
 			return;
 		}
 

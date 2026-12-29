@@ -67,7 +67,15 @@ namespace WeirdEngine::Tools
 			Add = 1,
 			Spring = 2,
 			Distance = 3,
-			Paint = 4
+			Paint = 4,
+			AddShape = 5
+		};
+
+		enum class EditTarget : int
+		{
+			Dots = 0,
+			Shapes = 1,
+			Constraints = 2
 		};
 
 		enum class SideTab : int
@@ -212,6 +220,7 @@ namespace WeirdEngine::Tools
 			bool hasMoved = false;
 			vec2 startMouseWorld{0.0f};
 			bool boundHint = false;
+			bool createdOnPress = false;
 			ClusterUndoState pendingUndo;
 			bool hasPendingUndo = false;
 
@@ -220,6 +229,7 @@ namespace WeirdEngine::Tools
 				shape = INVALID_ENTITY;
 				hasMoved = false;
 				boundHint = false;
+				createdOnPress = false;
 				hasPendingUndo = false;
 			}
 		};
@@ -310,11 +320,13 @@ namespace WeirdEngine::Tools
 		BoxSelectState m_boxSelect;
 		PaintStrokeState m_paint;
 		RightPanState m_rightPan;
-		bool m_openViewportContextMenu = false;
-		vec2 m_contextMenuWorldPos{0.0f};
 		std::vector<Shared::CustomShapeMenuEntry> m_cachedCustomShapeEntries;
 		bool m_hasPendingCustomShapePos = false;
 		vec2 m_pendingCustomShapePos{0.0f};
+		bool m_pickCustomShapeForAddTool = false;
+		bool m_addShapeIsCustom = false;
+		ShapeId m_selectedAddShapeId = DefaultShapes::Circle;
+		std::string m_selectedAddCustomShapePath;
 		bool m_middleWasDown = false;
 		bool m_gravityEnabled = true;
 		bool m_isSimulating = false;
@@ -334,6 +346,8 @@ namespace WeirdEngine::Tools
 		int m_selectedMaterial = 1;
 
 		ToolMode m_toolMode = ToolMode::Select;
+		EditTarget m_editTarget = EditTarget::Dots;
+		std::array<ToolMode, 3> m_lastToolPerTarget = {ToolMode::Select, ToolMode::Select, ToolMode::Select};
 		SideTab m_activeSideTab = SideTab::Inspector;
 		int m_requestedSideTab = -1;
 
@@ -455,7 +469,11 @@ namespace WeirdEngine::Tools
 
 		void renderSidePanel();
 
-		void renderViewportContextMenu();
+		void renderAddShapeWindow();
+
+		std::string selectedAddShapeLabel() const;
+
+		void refreshCustomShapeEntries();
 
 		void renderControlsWindow();
 
@@ -722,6 +740,8 @@ namespace WeirdEngine::Tools
 
 		void openCustomShapeDialog();
 
+		std::string importCustomShapeToAssets(const std::string& sourcePath);
+
 		void pollFileActions();
 
 		std::string currentFileName() const;
@@ -776,6 +796,7 @@ namespace WeirdEngine::Tools
 
 		void handleLeftMouseInput();
 		void handlePaintToolInput(bool freshClick, bool leftHeld);
+		void handleAddShapePress(vec2 mouseWorld);
 		void handleSelectModePress(vec2 mouseWorld);
 		void handleBallDragInput(bool leftHeld, vec2 mouseWorld);
 		void handleLinkDragInput(bool leftHeld);
@@ -819,14 +840,19 @@ namespace WeirdEngine::Tools
 		// -----------------------------------------------------------------------
 
 		void setToolMode(ToolMode mode);
+		void setEditTarget(EditTarget target, bool restoreTool = true);
+		void cycleEditTarget(int step = 1);
+		static bool isToolAllowedForTarget(ToolMode mode, EditTarget target);
+		static EditTarget defaultTargetForTool(ToolMode mode);
+		static const char* editTargetName(EditTarget target);
 
 		void paintBallAtMouseNoUndo();
 
 		vec2 computeBallCentroid() const;
 
-		Entity addBuiltinShape(ShapeId shapeType, const vec2* spawnPos = nullptr);
+		Entity addBuiltinShape(ShapeId shapeType, const vec2* spawnPos = nullptr, bool recordUndo = true);
 
-		Entity addCustomShape(const std::string& path, const vec2* spawnPos = nullptr);
+		Entity addCustomShape(const std::string& path, const vec2* spawnPos = nullptr, bool recordUndo = true);
 
 		void removeShapeEntity(Entity e);
 		void setBallDotRenderer(Entity e, bool enabled, bool recordUndo = true);

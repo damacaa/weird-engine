@@ -69,13 +69,41 @@ namespace WeirdEngine::Tools
 				const auto& saved = ToolsSession::getInstance().clusterState();
 				if (saved.hasState)
 				{
-					if (saved.toolMode >= 0 && saved.toolMode <= static_cast<int>(ToolMode::Paint))
+					if (saved.editTarget >= 0 && saved.editTarget <= static_cast<int>(EditTarget::Constraints))
+					{
+						m_editTarget = static_cast<EditTarget>(saved.editTarget);
+					}
+					else
+					{
+						m_editTarget = EditTarget::Dots;
+					}
+					for (size_t i = 0; i < m_lastToolPerTarget.size(); ++i)
+					{
+						const auto target = static_cast<EditTarget>(i);
+						const int savedTool = saved.lastToolPerTarget[i];
+						if (savedTool >= 0 && savedTool <= static_cast<int>(ToolMode::AddShape) &&
+							isToolAllowedForTarget(static_cast<ToolMode>(savedTool), target))
+						{
+							m_lastToolPerTarget[i] = static_cast<ToolMode>(savedTool);
+						}
+						else
+						{
+							m_lastToolPerTarget[i] = ToolMode::Select;
+						}
+					}
+					if (saved.toolMode >= 0 && saved.toolMode <= static_cast<int>(ToolMode::AddShape) &&
+						isToolAllowedForTarget(static_cast<ToolMode>(saved.toolMode), m_editTarget))
 					{
 						m_toolMode = static_cast<ToolMode>(saved.toolMode);
 					}
 					else
 					{
-						m_toolMode = ToolMode::Select;
+						m_toolMode = m_lastToolPerTarget[static_cast<size_t>(m_editTarget)];
+					}
+					m_lastToolPerTarget[static_cast<size_t>(m_editTarget)] = m_toolMode;
+					if (m_editTarget == EditTarget::Shapes && m_toolMode == ToolMode::AddShape)
+					{
+						refreshCustomShapeEntries();
 					}
 					m_grid = static_cast<GridMode>(saved.gridMode);
 					m_selectedMaterial = saved.selectedMaterial;
@@ -133,6 +161,11 @@ namespace WeirdEngine::Tools
 		state.fileNameBuf = m_fileNameBuf;
 		state.cameraPosition = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity()).position;
 		state.toolMode = static_cast<int>(m_toolMode);
+		state.editTarget = static_cast<int>(m_editTarget);
+		for (size_t i = 0; i < m_lastToolPerTarget.size(); ++i)
+		{
+			state.lastToolPerTarget[i] = static_cast<int>(m_lastToolPerTarget[i]);
+		}
 		state.gridMode = static_cast<int>(m_grid);
 		state.selectedMaterial = m_selectedMaterial;
 		state.gravityEnabled = m_gravityEnabled;
@@ -198,15 +231,46 @@ namespace WeirdEngine::Tools
 
 		if (!wantText && !ImGui::IsAnyItemActive() && !ctrlHeld)
 		{
-			const Input::KeyCode toolKeys[5] = {Input::Num1, Input::Num2, Input::Num3, Input::Num4, Input::Num5};
-			const ToolMode keyModes[5] = {ToolMode::Select, ToolMode::Add, ToolMode::Spring, ToolMode::Distance,
-										  ToolMode::Paint};
-			for (int i = 0; i < 5; ++i)
+			if (m_editTarget == EditTarget::Dots)
 			{
-				if (m_tempSvc->input().getKeyDown(toolKeys[i]))
+				const Input::KeyCode toolKeys[3] = {Input::Num1, Input::Num2, Input::Num3};
+				const ToolMode keyModes[3] = {ToolMode::Select, ToolMode::Add, ToolMode::Paint};
+				for (int i = 0; i < 3; ++i)
 				{
-					setToolMode(keyModes[i]);
+					if (m_tempSvc->input().getKeyDown(toolKeys[i]))
+					{
+						setToolMode(keyModes[i]);
+					}
 				}
+			}
+			else if (m_editTarget == EditTarget::Shapes)
+			{
+				const Input::KeyCode toolKeys[2] = {Input::Num1, Input::Num2};
+				const ToolMode keyModes[2] = {ToolMode::Select, ToolMode::AddShape};
+				for (int i = 0; i < 2; ++i)
+				{
+					if (m_tempSvc->input().getKeyDown(toolKeys[i]))
+					{
+						setToolMode(keyModes[i]);
+					}
+				}
+			}
+			else if (m_editTarget == EditTarget::Constraints)
+			{
+				const Input::KeyCode toolKeys[3] = {Input::Num1, Input::Num2, Input::Num3};
+				const ToolMode keyModes[3] = {ToolMode::Select, ToolMode::Spring, ToolMode::Distance};
+				for (int i = 0; i < 3; ++i)
+				{
+					if (m_tempSvc->input().getKeyDown(toolKeys[i]))
+					{
+						setToolMode(keyModes[i]);
+					}
+				}
+			}
+
+			if (m_tempSvc->input().getKeyDown(Input::Tab) && !ImGui::GetIO().KeyAlt && !m_bindingPick.active)
+			{
+				cycleEditTarget(isShiftHeld() ? -1 : 1);
 			}
 
 			if (m_tempSvc->input().getKeyDown(Input::Esc))
@@ -290,7 +354,7 @@ namespace WeirdEngine::Tools
 		renderModeToolbar();
 		renderBottomBar();
 		renderSidePanel();
-		renderViewportContextMenu();
+		renderAddShapeWindow();
 		renderControlsWindow();
 		renderSceneOverlay();
 		renderUnsavedChangesModal();
@@ -432,6 +496,10 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::selectSingleBall(Entity e)
 	{
+		if (isValidEntityId(e) && hasTransform(e))
+		{
+			setEditTarget(EditTarget::Dots, false);
+		}
 		clearLinkSelection();
 		clearShapeSelection();
 		clearBallSelection();
@@ -447,6 +515,7 @@ namespace WeirdEngine::Tools
 		{
 			return;
 		}
+		setEditTarget(EditTarget::Dots, false);
 		clearLinkSelection();
 		clearShapeSelection();
 		auto it = std::find(m_selectedBalls.begin(), m_selectedBalls.end(), e);
@@ -466,6 +535,7 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::selectAllBalls()
 	{
+		setEditTarget(EditTarget::Dots);
 		clearLinkSelection();
 		clearShapeSelection();
 		clearBallSelection();
@@ -481,6 +551,10 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::selectShape(Entity shapeEnt)
 	{
+		if (isValidEntityId(shapeEnt))
+		{
+			setEditTarget(EditTarget::Shapes);
+		}
 		clearBallSelection();
 		clearLinkSelection();
 		m_selectedShape = shapeEnt;
@@ -489,6 +563,10 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::selectSingleLink(Entity constraintEntity)
 	{
+		if (isValidEntityId(constraintEntity) && findLinkByConstraint(constraintEntity) != nullptr)
+		{
+			setEditTarget(EditTarget::Constraints);
+		}
 		clearBallSelection();
 		clearShapeSelection();
 		clearLinkSelection();
@@ -503,6 +581,10 @@ namespace WeirdEngine::Tools
 		if (!isValidEntityId(constraintEntity))
 		{
 			return;
+		}
+		if (findLinkByConstraint(constraintEntity) != nullptr)
+		{
+			setEditTarget(EditTarget::Constraints);
 		}
 		clearBallSelection();
 		clearShapeSelection();
@@ -572,6 +654,7 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::selectLinksByFilter(ClusterEditor::LinkFilterMode filter)
 	{
+		setEditTarget(EditTarget::Constraints);
 		clearLinkSelection();
 		for (const DistanceLink& link : m_links)
 		{
@@ -585,6 +668,7 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::selectSpringsBySimilarStiffness(float referenceK)
 	{
+		setEditTarget(EditTarget::Constraints);
 		clearLinkSelection();
 		const float tol = (std::max)(0.0005f, referenceK * 0.12f);
 		for (const DistanceLink& link : m_links)
@@ -786,8 +870,8 @@ namespace WeirdEngine::Tools
 		m_linkModify.hasPendingUndo = false;
 		m_hasUiDragUndo = false;
 		m_paint.changedAny = false;
-		m_openViewportContextMenu = false;
 		m_hasPendingCustomShapePos = false;
+		m_pickCustomShapeForAddTool = false;
 		resetRotateDragState();
 		pruneSelections();
 	}
@@ -836,8 +920,8 @@ namespace WeirdEngine::Tools
 			m_linkModify.dragActive = false;
 			m_linkModify.pressedLink = static_cast<Entity>(-1);
 			m_bindingPick = {};
-			m_openViewportContextMenu = false;
 			m_hasPendingCustomShapePos = false;
+			m_pickCustomShapeForAddTool = false;
 			m_ballDrag.hasPendingUndo = false;
 			m_ballDrag.resizedLinks = false;
 			m_shapeDrag.hasPendingUndo = false;
@@ -1151,6 +1235,19 @@ namespace WeirdEngine::Tools
 		{
 			m_selectedShape = m_shapes[static_cast<size_t>(state.selectedShapeIndex)];
 			m_shapeNameEntity = INVALID_ENTITY;
+		}
+
+		if (!m_selectedBalls.empty())
+		{
+			setEditTarget(EditTarget::Dots);
+		}
+		else if (!m_selectedLinkConstraints.empty())
+		{
+			setEditTarget(EditTarget::Constraints);
+		}
+		else if (isValidEntityId(m_selectedShape))
+		{
+			setEditTarget(EditTarget::Shapes);
 		}
 	}
 
@@ -1541,34 +1638,152 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::setToolMode(ClusterEditor::ToolMode mode)
 	{
+		if (!isToolAllowedForTarget(mode, m_editTarget))
+		{
+			setEditTarget(defaultTargetForTool(mode), false);
+		}
+
+		m_lastToolPerTarget[static_cast<size_t>(m_editTarget)] = mode;
 		if (m_toolMode == mode)
 		{
 			return;
 		}
 		m_toolMode = mode;
+		if (m_editTarget == EditTarget::Shapes && m_toolMode == ToolMode::AddShape)
+		{
+			refreshCustomShapeEntries();
+		}
 		m_leftAction = LeftAction::None;
-		m_ballDrag.balls.clear();
-		m_shapeDrag.shape = INVALID_ENTITY;
-		m_shapeDrag.boundHint = false;
-		m_boxSelect.baseBalls.clear();
-		m_ballDrag.hasPendingUndo = false;
-		m_shapeDrag.hasPendingUndo = false;
-		m_paint.changedAny = false;
+		m_ballDrag.reset();
+		m_shapeDrag.reset();
+		m_boxSelect.reset();
+		m_paint.reset();
 		m_constraintStartBall = static_cast<Entity>(-1);
-		m_linkModify.pressPending = false;
-		m_linkModify.dragActive = false;
-		m_linkModify.pressedLink = static_cast<Entity>(-1);
-		m_linkModify.draggedConstraint = static_cast<Entity>(-1);
-		m_linkModify.hasPendingUndo = false;
+		m_constraintDragActive = false;
+		m_constraintDragChained = false;
+		m_linkModify.reset();
 	}
 
-	Entity ClusterEditor::addBuiltinShape(ShapeId shapeType, const vec2* spawnPos)
+	void ClusterEditor::setEditTarget(ClusterEditor::EditTarget target, bool restoreTool)
+	{
+		if (m_editTarget != target)
+		{
+			if (isToolAllowedForTarget(m_toolMode, m_editTarget))
+			{
+				m_lastToolPerTarget[static_cast<size_t>(m_editTarget)] = m_toolMode;
+			}
+
+			m_editTarget = target;
+			m_leftAction = LeftAction::None;
+			m_ballDrag.reset();
+			m_shapeDrag.reset();
+			m_boxSelect.reset();
+			m_paint.reset();
+			m_constraintStartBall = static_cast<Entity>(-1);
+			m_constraintDragActive = false;
+			m_constraintDragChained = false;
+			m_linkModify.reset();
+
+			switch (target)
+			{
+				case EditTarget::Dots:
+					clearLinkSelection();
+					clearShapeSelection();
+					break;
+				case EditTarget::Shapes:
+					clearBallSelection();
+					clearLinkSelection();
+					break;
+				case EditTarget::Constraints:
+					clearBallSelection();
+					clearShapeSelection();
+					break;
+			}
+		}
+
+		if (restoreTool)
+		{
+			ToolMode savedTool = m_lastToolPerTarget[static_cast<size_t>(target)];
+			if (!isToolAllowedForTarget(savedTool, target))
+			{
+				savedTool = ToolMode::Select;
+				m_lastToolPerTarget[static_cast<size_t>(target)] = savedTool;
+			}
+			m_toolMode = savedTool;
+		}
+		else if (!isToolAllowedForTarget(m_toolMode, target))
+		{
+			m_toolMode = ToolMode::Select;
+		}
+		if (m_editTarget == EditTarget::Shapes && m_toolMode == ToolMode::AddShape)
+		{
+			refreshCustomShapeEntries();
+		}
+	}
+
+	bool ClusterEditor::isToolAllowedForTarget(ClusterEditor::ToolMode mode, ClusterEditor::EditTarget target)
+	{
+		switch (target)
+		{
+			case EditTarget::Dots:
+				return mode == ToolMode::Select || mode == ToolMode::Add || mode == ToolMode::Paint;
+			case EditTarget::Shapes:
+				return mode == ToolMode::Select || mode == ToolMode::AddShape;
+			case EditTarget::Constraints:
+				return mode == ToolMode::Select || mode == ToolMode::Spring || mode == ToolMode::Distance;
+		}
+		return mode == ToolMode::Select;
+	}
+
+	ClusterEditor::EditTarget ClusterEditor::defaultTargetForTool(ClusterEditor::ToolMode mode)
+	{
+		switch (mode)
+		{
+			case ToolMode::Spring:
+			case ToolMode::Distance:
+				return EditTarget::Constraints;
+			case ToolMode::AddShape:
+				return EditTarget::Shapes;
+			case ToolMode::Add:
+			case ToolMode::Paint:
+			case ToolMode::Select:
+				return EditTarget::Dots;
+		}
+		return EditTarget::Dots;
+	}
+
+	void ClusterEditor::cycleEditTarget(int step)
+	{
+		constexpr int kCount = 3;
+		const int current = static_cast<int>(m_editTarget);
+		const int next = ((current + step) % kCount + kCount) % kCount;
+		setEditTarget(static_cast<EditTarget>(next));
+	}
+
+	const char* ClusterEditor::editTargetName(ClusterEditor::EditTarget target)
+	{
+		switch (target)
+		{
+			case EditTarget::Dots:
+				return "Dots";
+			case EditTarget::Shapes:
+				return "Shapes";
+			case EditTarget::Constraints:
+				return "Constraints";
+		}
+		return "Dots";
+	}
+
+	Entity ClusterEditor::addBuiltinShape(ShapeId shapeType, const vec2* spawnPos, bool recordUndo)
 	{
 		if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
 		{
 			return INVALID_ENTITY;
 		}
-		pushUndoState();
+		if (recordUndo)
+		{
+			pushUndoState();
+		}
 
 		const vec2 center = (spawnPos != nullptr) ? *spawnPos : computeBallCentroid();
 		Entity e = m_tempRegistry->createEntity();
@@ -1613,7 +1828,7 @@ namespace WeirdEngine::Tools
 		return maxOrder + 1;
 	}
 
-	Entity ClusterEditor::addCustomShape(const std::string& path, const vec2* spawnPos)
+	Entity ClusterEditor::addCustomShape(const std::string& path, const vec2* spawnPos, bool recordUndo)
 	{
 		if (m_tempRegistry == nullptr || m_tempSvc == nullptr || path.empty())
 		{
@@ -1625,7 +1840,10 @@ namespace WeirdEngine::Tools
 			return INVALID_ENTITY;
 		}
 
-		pushUndoState();
+		if (recordUndo)
+		{
+			pushUndoState();
+		}
 
 		Entity e = m_tempRegistry->createEntity();
 		if (e == INVALID_ENTITY)

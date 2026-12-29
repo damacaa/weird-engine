@@ -142,8 +142,8 @@ namespace WeirdEngine::Tools
 
 		// Hovered shape outline (UI list hover or viewport hover in Select mode)
 		Entity hoverShape = m_uiHoveredShape;
-		if (!isValidEntityId(hoverShape) && m_toolMode == ToolMode::Select && m_leftAction == LeftAction::None &&
-			!m_bindingPick.active && isMouseInViewport())
+		if (!isValidEntityId(hoverShape) && m_toolMode == ToolMode::Select && m_editTarget == EditTarget::Shapes &&
+			m_leftAction == LeftAction::None && !m_bindingPick.active && isMouseInViewport())
 		{
 			Entity hb = INVALID_ENTITY;
 			int hl = -1;
@@ -502,7 +502,8 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::renderLinksOverlay(ImDrawList* drawList)
 	{
-		if (m_tempRegistry == nullptr || m_tempSvc == nullptr || m_links.empty())
+		if (m_tempRegistry == nullptr || m_tempSvc == nullptr || m_links.empty() ||
+			m_editTarget != EditTarget::Constraints)
 		{
 			return;
 		}
@@ -513,8 +514,8 @@ namespace WeirdEngine::Tools
 		{
 			hoverConstraint = m_linkModify.draggedConstraint;
 		}
-		else if (m_toolMode == ToolMode::Select && m_leftAction == LeftAction::None && !m_bindingPick.active &&
-				 isMouseInViewport())
+		else if (m_toolMode == ToolMode::Select && m_editTarget == EditTarget::Constraints &&
+				 m_leftAction == LeftAction::None && !m_bindingPick.active && isMouseInViewport())
 		{
 			Entity hb = INVALID_ENTITY;
 			int hl = -1;
@@ -528,7 +529,7 @@ namespace WeirdEngine::Tools
 
 		const auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
 		const float worldPerPx = worldPerPixel();
-		const bool isSelectMode = (m_toolMode == ToolMode::Select);
+		const bool isSelectMode = (m_toolMode == ToolMode::Select && m_editTarget == EditTarget::Constraints);
 		const bool hasSelection = !m_selectedLinkConstraints.empty();
 
 		std::vector<size_t> selectedIndices;
@@ -569,7 +570,7 @@ namespace WeirdEngine::Tools
 
 	void ClusterEditor::renderStiffnessLegendOverlay(ImDrawList* drawList) const
 	{
-		if (m_links.empty())
+		if (m_links.empty() || m_editTarget != EditTarget::Constraints)
 		{
 			return;
 		}
@@ -738,6 +739,41 @@ namespace WeirdEngine::Tools
 				drawList->AddCircleFilled(p, ballPx, materialToImColor(static_cast<uint16_t>(m_selectedMaterial), 75));
 				drawList->AddCircle(p, ballPx, materialToImColor(static_cast<uint16_t>(m_selectedMaterial), 220), 0,
 									2.0f);
+				break;
+			}
+			case ToolMode::AddShape:
+			{
+				vec2 spawnPos = getMouseWorldPosition();
+				if (gridEnabled())
+				{
+					spawnPos = (m_grid == GridMode::Hex) ? nearestHexCellCenter(spawnPos)
+														 : vec2(std::round(spawnPos.x / GRID_CELL) * GRID_CELL,
+																std::round(spawnPos.y / GRID_CELL) * GRID_CELL);
+				}
+				const ImU32 previewCol = IM_COL32(190, 140, 255, 195);
+				if (!m_addShapeIsCustom)
+				{
+					Shape preview{};
+					preview.distanceFieldId = m_selectedAddShapeId;
+					Shared::initDefaultShapeParameters(preview, m_selectedAddShapeId, spawnPos);
+					const float winH = static_cast<float>((std::max)(1, Display::height));
+					const float timeNow = m_tempSvc->time().time();
+					if (!Shared::drawShape2DOutline(drawList, preview, cam, winH, viewportLeft(), viewportRight(),
+													timeNow, previewCol, 1.8f, true, true))
+					{
+						const ImVec2 cp = worldToImGuiScreen(cam, spawnPos);
+						Shared::drawDottedCircle(drawList, cp, 12.0f, previewCol, 1.8f);
+					}
+				}
+				else
+				{
+					const ImVec2 cp = worldToImGuiScreen(cam, spawnPos);
+					Shared::drawDottedCircle(drawList, cp, 12.0f, previewCol, 1.8f);
+					const ImVec2 hLine[2] = {ImVec2(cp.x - 16.0f, cp.y), ImVec2(cp.x + 16.0f, cp.y)};
+					const ImVec2 vLine[2] = {ImVec2(cp.x, cp.y - 16.0f), ImVec2(cp.x, cp.y + 16.0f)};
+					Shared::drawDottedPolyline(drawList, hLine, 2, false, previewCol, 1.6f);
+					Shared::drawDottedPolyline(drawList, vLine, 2, false, previewCol, 1.6f);
+				}
 				break;
 			}
 			case ToolMode::Spring:

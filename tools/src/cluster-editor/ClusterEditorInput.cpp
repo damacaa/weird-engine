@@ -49,8 +49,16 @@ namespace WeirdEngine::Tools
 		}
 		else if (!io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_A, false) && !ImGui::IsAnyItemActive())
 		{
-			selectAllBalls();
-			requestSideTab(SideTab::Inspector);
+			if (m_editTarget == EditTarget::Dots)
+			{
+				selectAllBalls();
+				requestSideTab(SideTab::Inspector);
+			}
+			else if (m_editTarget == EditTarget::Constraints)
+			{
+				selectLinksByFilter(LinkFilterMode::All);
+				requestSideTab(SideTab::Inspector);
+			}
 		}
 	}
 
@@ -419,7 +427,8 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		Entity target = isMouseInViewport() ? pickBallAtMouse() : static_cast<Entity>(-1);
+		Entity target =
+			(m_editTarget == EditTarget::Dots && isMouseInViewport()) ? pickBallAtMouse() : static_cast<Entity>(-1);
 		if (!isValidEntityId(target) || !m_tempRegistry->hasComponent<RigidBody2D>(target))
 		{
 			return;
@@ -530,11 +539,6 @@ namespace WeirdEngine::Tools
 				{
 					m_constraintStartBall = static_cast<Entity>(-1);
 				}
-				else
-				{
-					m_contextMenuWorldPos = m_rightPan.pressWorldPos;
-					m_openViewportContextMenu = true;
-				}
 			}
 			m_rightPan.wasDown = false;
 			m_rightPan.didDrag = false;
@@ -560,6 +564,19 @@ namespace WeirdEngine::Tools
 			if (freshClick)
 			{
 				spawnBallAtMouse();
+			}
+			return;
+		}
+
+		if (m_toolMode == ToolMode::AddShape)
+		{
+			if (freshClick)
+			{
+				handleAddShapePress(mouseWorld);
+			}
+			else if (m_leftAction == LeftAction::DragShape)
+			{
+				handleShapeDragInput(leftHeld, mouseWorld);
 			}
 			return;
 		}
@@ -663,6 +680,55 @@ namespace WeirdEngine::Tools
 		}
 	}
 
+	void ClusterEditor::handleAddShapePress(vec2 mouseWorld)
+	{
+		if (m_tempRegistry == nullptr || m_tempSvc == nullptr)
+		{
+			return;
+		}
+
+		vec2 spawnPos = mouseWorld;
+		if (gridEnabled())
+		{
+			spawnPos = (m_grid == GridMode::Hex) ? nearestHexCellCenter(spawnPos)
+												 : vec2(std::round(spawnPos.x / GRID_CELL) * GRID_CELL,
+														std::round(spawnPos.y / GRID_CELL) * GRID_CELL);
+		}
+
+		const ClusterUndoState undoBefore = captureUndoState();
+		Entity created = INVALID_ENTITY;
+		if (m_addShapeIsCustom && !m_selectedAddCustomShapePath.empty())
+		{
+			created = addCustomShape(m_selectedAddCustomShapePath, &spawnPos, false);
+		}
+		else
+		{
+			created = addBuiltinShape(m_selectedAddShapeId, &spawnPos, false);
+		}
+
+		if (!isValidEntityId(created) || !m_tempRegistry->hasComponent<Shape>(created))
+		{
+			m_shapeDrag.reset();
+			return;
+		}
+
+		if (m_activeSideTab != SideTab::Inspector && m_activeSideTab != SideTab::Shapes)
+		{
+			requestSideTab(SideTab::Inspector);
+		}
+
+		m_leftAction = LeftAction::DragShape;
+		m_shapeDrag.shape = created;
+		m_shapeDrag.startMouseWorld = mouseWorld;
+		m_shapeDrag.hasMoved = false;
+		m_shapeDrag.boundHint = false;
+		m_shapeDrag.createdOnPress = true;
+		m_shapeDrag.pendingUndo = undoBefore;
+		m_shapeDrag.hasPendingUndo = true;
+		const auto& s = m_tempRegistry->getComponent<Shape>(created);
+		std::copy(std::begin(s.parameters), std::end(s.parameters), std::begin(m_shapeDrag.startParams));
+	}
+
 	void ClusterEditor::handleSelectModePress(vec2 mouseWorld)
 	{
 		Entity hitBall = INVALID_ENTITY;
@@ -748,7 +814,7 @@ namespace WeirdEngine::Tools
 				m_shapeDrag.hasPendingUndo = true;
 			}
 		}
-		else
+		else if (m_editTarget == EditTarget::Dots)
 		{
 			m_leftAction = LeftAction::BoxSelect;
 			m_boxSelect.startWorld = mouseWorld;
@@ -762,6 +828,10 @@ namespace WeirdEngine::Tools
 				m_boxSelect.baseBalls.clear();
 				clearAllSelection();
 			}
+		}
+		else if (!isShiftHeld())
+		{
+			clearAllSelection();
 		}
 	}
 
@@ -995,7 +1065,8 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		if (m_shapeDrag.hasPendingUndo && m_shapeDrag.hasMoved && !m_shapeDrag.boundHint)
+		if (m_shapeDrag.hasPendingUndo &&
+			(m_shapeDrag.createdOnPress || (m_shapeDrag.hasMoved && !m_shapeDrag.boundHint)))
 		{
 			commitUndoState(m_shapeDrag.pendingUndo);
 		}
@@ -1161,34 +1232,18 @@ namespace WeirdEngine::Tools
 			return;
 		}
 
-		float ballDist = 0.0f;
-		const Entity hitBall = pickBallAtMouse(&ballDist);
-
-		float linkDist = 0.0f;
-		bool linkInsideSpan = false;
-		const int hitLink = pickLinkAtMouse(&linkDist, &linkInsideSpan);
-
-		if (isValidEntityId(hitBall) && ballDist <= BALL_WORLD_RADIUS * 0.85f)
+		switch (m_editTarget)
 		{
-			outBall = hitBall;
-			return;
+			case EditTarget::Dots:
+				outBall = pickBallAtMouse();
+				break;
+			case EditTarget::Shapes:
+				outShape = pickShapeAtMouse();
+				break;
+			case EditTarget::Constraints:
+				outLinkIdx = pickLinkAtMouse();
+				break;
 		}
-		if (hitLink >= 0 && linkInsideSpan)
-		{
-			outLinkIdx = hitLink;
-			return;
-		}
-		if (isValidEntityId(hitBall))
-		{
-			outBall = hitBall;
-			return;
-		}
-		if (hitLink >= 0)
-		{
-			outLinkIdx = hitLink;
-			return;
-		}
-		outShape = pickShapeAtMouse();
 	}
 
 	int ClusterEditor::pickLinkAtMouse(float* outDistance, bool* outInsideSpan)

@@ -81,9 +81,16 @@ namespace WeirdEngine::Tools::Shared
 
 	std::vector<CustomShapeMenuEntry> collectProjectCustomShapes(const std::string& projectRoot);
 
+	const std::vector<std::pair<const char*, ShapeId>>& getBuiltin2DPrimitives();
+
 	void renderPrimitivesSubmenu(const std::function<void(ShapeId)>& onSpawnPrimitive);
 
 	void renderHierarchicalAssetMenuItems(const std::vector<CustomShapeMenuEntry>& entries,
+										  const std::function<void(const std::string&)>& onSelect,
+										  const char* emptyLabel);
+
+	void renderHierarchicalAssetTreeItems(const std::vector<CustomShapeMenuEntry>& entries,
+										  const std::string& selectedPath,
 										  const std::function<void(const std::string&)>& onSelect,
 										  const char* emptyLabel);
 

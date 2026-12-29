@@ -20,6 +20,7 @@ namespace WeirdEngine::Tools::SceneEd
 		void renderViewportOverlays(EditorContext& ctx, SceneOperations& sceneOps);
 
 		void renderBottomToolbar(EditorContext& ctx, SceneOperations& sceneOps);
+		void renderViewportDropTarget(EditorContext& ctx, SceneOperations& sceneOps);
 		void renderViewportContextMenu(EditorContext& ctx, SceneOperations& sceneOps);
 		void renderProjectModal(EditorContext& ctx, SceneOperations& sceneOps);
 	};

@@ -17,4 +17,10 @@ namespace GlobalSystems
 			services.sceneControl().goToNextScene("menu");
 		}
 	}
+
+	inline void enableDebugOptionsSystem(WeirdEngine::Registry& registry, WeirdEngine::ServiceProvider& services)
+	{
+		services.debug().setDebugInput(true);
+		services.debug().setDebugFly(true);
+	}
 } // namespace GlobalSystems

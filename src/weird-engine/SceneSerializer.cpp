@@ -1,8 +1,11 @@
 #include "weird-engine/SceneSerializer.h"
+#include "weird-engine/CompactJson.h"
 #include "weird-engine/Scene.h"
 
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/systems/Shape2DPacking.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-physics/components/DistanceConstraint.h"
 
 #include "weird-physics/components/RigidBody.h"
@@ -10,18 +13,71 @@
 #include "weird-renderer/components/SDFRenderer.h"
 #include "weird-renderer/components/Shape.h"
 #include "weird-renderer/components/TextRenderer.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <json/json.h>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace WeirdEngine
 {
-	nlohmann::json SceneSerializer::serializeToJson(Scene& scene, const std::string& referencePath)
+	nlohmann::json SceneSerializer::serializeToJson(Scene& scene, const std::string& referencePath,
+													const std::unordered_map<Entity, Entity>* entityIdOverrides)
 	{
 		using json = nlohmann::json;
+
+		std::unordered_set<Entity> reservedOverrideIds;
+		std::unordered_map<Entity, Entity> fallbackIdOverrides;
+		uint32_t nextFallbackId = scene.m_registry.getEntityCount().id;
+		if (entityIdOverrides)
+		{
+			reservedOverrideIds.reserve(entityIdOverrides->size());
+			for (const auto& [rtEnt, mappedId] : *entityIdOverrides)
+			{
+				if (mappedId != INVALID_ENTITY)
+				{
+					reservedOverrideIds.insert(mappedId);
+					if (mappedId.id >= nextFallbackId)
+					{
+						nextFallbackId = mappedId.id + 1;
+					}
+				}
+			}
+		}
+
+		auto mapId = [&](Entity e) -> Entity
+		{
+			if (entityIdOverrides && e != INVALID_ENTITY)
+			{
+				if (auto it = entityIdOverrides->find(e); it != entityIdOverrides->end())
+				{
+					return it->second;
+				}
+				if (reservedOverrideIds.count(e) > 0)
+				{
+					auto fbIt = fallbackIdOverrides.find(e);
+					if (fbIt == fallbackIdOverrides.end())
+					{
+						while (nextFallbackId == INVALID_ENTITY.id ||
+							   reservedOverrideIds.count(Entity{nextFallbackId}) > 0)
+						{
+							++nextFallbackId;
+						}
+						Entity assigned{nextFallbackId++};
+						reservedOverrideIds.insert(assigned);
+						fbIt = fallbackIdOverrides.emplace(e, assigned).first;
+						Logger::warning("[SceneSerializer] Unmapped runtime entity " + std::to_string(e.id) +
+										" collided with entityIdOverrides; remapping to " +
+										std::to_string(assigned.id));
+					}
+					return fbIt->second;
+				}
+			}
+			return e;
+		};
 
 		json j;
 		j["version"] = 2;
@@ -44,6 +100,7 @@ namespace WeirdEngine
 			auto transformArray = scene.m_registry.getComponentArray<Transform>();
 			auto shapeArray = scene.m_registry.getComponentArray<Shape>();
 			auto uiShapeArray = scene.m_registry.getComponentArray<UIShape>();
+			auto bindingArray = scene.m_registry.getComponentArray<ShapeParamBindings>();
 			auto dotArray = scene.m_registry.getComponentArray<Dot>();
 			auto rigidBodyArray = scene.m_registry.getComponentArray<RigidBody2D>();
 			auto textArray = scene.m_registry.getComponentArray<TextRenderer>();
@@ -55,7 +112,7 @@ namespace WeirdEngine
 				if (entityMap.find(e) == entityMap.end())
 				{
 					entityMap[e] = json::object();
-					entityMap[e]["id"] = e;
+					entityMap[e]["id"] = mapId(e);
 				}
 				return entityMap[e];
 			};
@@ -100,6 +157,58 @@ namespace WeirdEngine
 					shapeJson["type"] = builtinName;
 				}
 				ej["shape"] = std::move(shapeJson);
+			}
+
+			// ShapeParamBindings
+			if (bindingArray)
+			{
+				for (size_t i = 0; i < bindingArray->getSize(); i++)
+				{
+					Entity e = bindingArray->getEntityAtIdx(i);
+					if (isBlacklisted(e))
+						continue;
+					auto& b = bindingArray->getDataAtIdx(i);
+					if (!b.hasAnyBinding())
+						continue;
+
+					json bindingsJson = json::array();
+					for (size_t slot = 0; slot < ShapeParamBindings::MAX_SLOTS; ++slot)
+					{
+						const auto& s = b.slots[slot];
+						if (s.source == ShapeParamBindingSource::None)
+							continue;
+
+						json sj = {
+							{"param", slot},
+							{"source", shapeParamBindingSourceToString(s.source)},
+							{"offset", s.offset},
+							{"scale", s.scale},
+						};
+						if (s.entityA != INVALID_ENTITY)
+						{
+							sj["entityA"] = mapId(s.entityA);
+						}
+						if (bindingUsesEntityB(s.source) && s.entityB != INVALID_ENTITY)
+						{
+							sj["entityB"] = mapId(s.entityB);
+						}
+						if (bindingUsesShapeParam(s.source))
+						{
+							sj["sourceParam"] = static_cast<int>(s.sourceParam);
+						}
+						if (s.source == ShapeParamBindingSource::LocalPosX ||
+							s.source == ShapeParamBindingSource::LocalPosY || s.offsetY != 0.0f)
+						{
+							sj["offsetY"] = s.offsetY;
+						}
+						bindingsJson.push_back(std::move(sj));
+					}
+					if (!bindingsJson.empty())
+					{
+						auto& ej = collectEntity(e);
+						ej["shapeParamBindings"] = std::move(bindingsJson);
+					}
+				}
 			}
 
 			// UIShape
@@ -170,18 +279,19 @@ namespace WeirdEngine
 					{"text", tr.text}, {"material", tr.material}, {"width", tr.width}, {"height", tr.height}};
 			}
 
-			// Save entities in deterministic ID order (SDF evaluation order is persisted explicitly via Shape::layer
-			// and Shape::order).
-			for (Entity e = 0; e < scene.m_registry.getEntityCount(); ++e)
+			// Save entities in deterministic serialized-ID order (SDF evaluation order is persisted explicitly via
+			// Shape::layer and Shape::order).
+			std::vector<std::pair<Entity, Entity>> orderedEntities;
+			orderedEntities.reserve(entityMap.size());
+			for (const auto& [runtimeEnt, _] : entityMap)
 			{
-				if (isBlacklisted(e))
-					continue;
-
-				auto it = entityMap.find(e);
-				if (it == entityMap.end())
-					continue;
-
-				entitiesJson.push_back(it->second);
+				orderedEntities.emplace_back(mapId(runtimeEnt), runtimeEnt);
+			}
+			std::sort(orderedEntities.begin(), orderedEntities.end(), [](const auto& a, const auto& b)
+					  { return (a.first.id != b.first.id) ? (a.first.id < b.first.id) : (a.second.id < b.second.id); });
+			for (const auto& [serializedId, runtimeEnt] : orderedEntities)
+			{
+				entitiesJson.push_back(entityMap[runtimeEnt]);
 			}
 		}
 
@@ -194,7 +304,7 @@ namespace WeirdEngine
 			{
 				if (isBlacklisted(entity))
 					continue;
-				namesJson.push_back({{"name", name}, {"entityId", entity}});
+				namesJson.push_back({{"name", name}, {"entityId", mapId(entity)}});
 			}
 			j["names"] = namesJson;
 		}
@@ -206,7 +316,7 @@ namespace WeirdEngine
 			{
 				if (isBlacklisted(entity) || tags.empty())
 					continue;
-				tagsJson.push_back({{"entityId", entity}, {"tags", tags}});
+				tagsJson.push_back({{"entityId", mapId(entity)}, {"tags", tags}});
 			}
 			j["entityTags"] = tagsJson;
 		}
@@ -228,7 +338,7 @@ namespace WeirdEngine
 				for (Entity e : cluster.entities)
 				{
 					if (!isBlacklisted(e))
-						entitiesJson.push_back(e);
+						entitiesJson.push_back(mapId(e));
 				}
 				cj["entities"] = entitiesJson;
 
@@ -236,7 +346,7 @@ namespace WeirdEngine
 				for (const auto& [localName, e] : cluster.localNames)
 				{
 					if (!isBlacklisted(e))
-						namesJson[localName] = e;
+						namesJson[localName] = mapId(e);
 				}
 				cj["names"] = namesJson;
 
@@ -254,7 +364,7 @@ namespace WeirdEngine
 					{
 						if (!isBlacklisted(e) && srcId != INVALID_ENTITY)
 						{
-							sourceIdsJson[std::to_string(e.id)] = srcId.id;
+							sourceIdsJson[std::to_string(mapId(e).id)] = srcId.id;
 						}
 					}
 					cj["sourceEntityIds"] = sourceIdsJson;
@@ -267,7 +377,7 @@ namespace WeirdEngine
 					{
 						if (!isBlacklisted(e) && mask != ClusterOverrideFlag::None)
 						{
-							overridesJson[std::to_string(e.id)] = mask;
+							overridesJson[std::to_string(mapId(e).id)] = mask;
 						}
 					}
 					cj["overrides"] = overridesJson;
@@ -290,8 +400,10 @@ namespace WeirdEngine
 					if (isBlacklisted(e))
 						continue;
 					auto& dc = distConstraintArray->getDataAtIdx(i);
-					distanceConstraintsJson.push_back(
-						{{"entity", e}, {"entityA", dc.entityA}, {"entityB", dc.entityB}, {"distance", dc.distance}});
+					distanceConstraintsJson.push_back({{"entity", mapId(e)},
+													   {"entityA", mapId(dc.entityA)},
+													   {"entityB", mapId(dc.entityB)},
+													   {"distance", dc.distance}});
 				}
 			}
 
@@ -305,9 +417,9 @@ namespace WeirdEngine
 					if (isBlacklisted(e))
 						continue;
 					auto& sp = springArray->getDataAtIdx(i);
-					springsJson.push_back({{"entity", e},
-										   {"entityA", sp.entityA},
-										   {"entityB", sp.entityB},
+					springsJson.push_back({{"entity", mapId(e)},
+										   {"entityA", mapId(sp.entityA)},
+										   {"entityB", mapId(sp.entityB)},
 										   {"distance", sp.restDistance},
 										   {"k", sp.stiffness}});
 				}
@@ -342,12 +454,31 @@ namespace WeirdEngine
 			j["materials2D"] = materialsJson;
 		}
 
+		// Save background parameters
+		{
+			const auto& bg = scene.m_background;
+			json bgJson;
+			bgJson["type"] = static_cast<int>(bg.type);
+			bgJson["primaryColor"] = {bg.primaryColor.r, bg.primaryColor.g, bg.primaryColor.b, bg.primaryColor.a};
+			bgJson["secondaryColor"] = {bg.secondaryColor.r, bg.secondaryColor.g, bg.secondaryColor.b,
+										bg.secondaryColor.a};
+			bgJson["scale"] = bg.scale;
+			bgJson["intensity"] = bg.intensity;
+			bgJson["parallax"] = bg.parallax;
+			if (!bg.customShaderCode.empty())
+			{
+				bgJson["customShaderCode"] = bg.customShaderCode;
+			}
+			j["background"] = std::move(bgJson);
+		}
+
 		return j;
 	}
 
-	void SceneSerializer::save(Scene& scene, const std::string& filename)
+	void SceneSerializer::save(Scene& scene, const std::string& filename,
+							   const std::unordered_map<Entity, Entity>* entityIdOverrides)
 	{
-		const nlohmann::json j = serializeToJson(scene, filename);
+		const nlohmann::json j = serializeToJson(scene, filename, entityIdOverrides);
 		std::filesystem::path filePath(filename);
 		if (filePath.has_parent_path())
 		{
@@ -360,13 +491,13 @@ namespace WeirdEngine
 			WeirdEngine::Logger::error("[SceneSerializer] Failed to open file for writing: " + filename);
 			return;
 		}
-		outFile << j.dump(2);
+		outFile << dumpCompactJson(j, 2);
 		WeirdEngine::Logger::log("[SceneSerializer] Scene saved to " + filename);
 	}
 
 	void SceneSerializer::load(Scene& scene, const std::string& path, SceneSerializer::NameMap* outNames,
 							   bool restoreCamera, std::vector<Entity>* outEntities,
-							   std::unordered_map<Entity, Entity>* outSourceEntityIds)
+							   std::unordered_map<Entity, Entity>* outSourceEntityIds, bool refreshClustersFromAssets)
 	{
 		using json = nlohmann::json;
 
@@ -391,14 +522,16 @@ namespace WeirdEngine
 			return;
 		}
 
-		loadFromJson(scene, j, path, outNames, restoreCamera, outEntities, outSourceEntityIds);
+		loadFromJson(scene, j, path, outNames, restoreCamera, outEntities, outSourceEntityIds,
+					 refreshClustersFromAssets);
 		WeirdEngine::Logger::log("[SceneSerializer] Scene loaded from " + path);
 	}
 
 	void SceneSerializer::loadFromJson(Scene& scene, const nlohmann::json& j, const std::string& referencePath,
 									   SceneSerializer::NameMap* outNames, bool restoreCamera,
 									   std::vector<Entity>* outEntities,
-									   std::unordered_map<Entity, Entity>* outSourceEntityIds)
+									   std::unordered_map<Entity, Entity>* outSourceEntityIds,
+									   bool refreshClustersFromAssets)
 	{
 		using json = nlohmann::json;
 
@@ -424,6 +557,14 @@ namespace WeirdEngine
 		std::unordered_map<Entity, Entity> entityIdMap;
 		// Map from saved simulation id → newly created Entity
 		std::unordered_map<SimulationID, Entity> simIdToEntityMap;
+
+		struct LoadedShapeOrder
+		{
+			Entity entity = INVALID_ENTITY;
+			uint16_t layer = 0;
+			int32_t savedOrder = 0;
+		};
+		std::vector<LoadedShapeOrder> loadedShapes;
 
 		// Restore entities
 		if (j.contains("entities") && j["entities"].is_array())
@@ -513,6 +654,10 @@ namespace WeirdEngine
 					}
 					scene.m_registry.getComponentArray<Shape>()->setEntityDirty(entity, true);
 					scene.m_2DWorldRenderContext.shapesNeedUpdate = true;
+					if (outEntities != nullptr)
+					{
+						loadedShapes.push_back({entity, s.layer, s.order});
+					}
 				}
 
 				if (ej.contains("uiShape"))
@@ -637,52 +782,225 @@ namespace WeirdEngine
 			}
 		}
 
-		// Restore entity names (with backwards-compatible "tags" fallback)
-		const char* namesKey = j.contains("names") ? "names" : (j.contains("tags") ? "tags" : nullptr);
-		if (namesKey && j[namesKey].is_array())
+		// Rebase Shape::order for sub-loads (clusters/prefabs) so newly spawned shapes sit above existing
+		// shapes on each layer while preserving their internal relative CSG evaluation order.
+		if (outEntities != nullptr && !loadedShapes.empty())
 		{
-			for (const auto& nameJ : j[namesKey])
+			std::unordered_set<Entity> loadedShapeSet;
+			loadedShapeSet.reserve(loadedShapes.size());
+			std::vector<uint16_t> layers;
+			layers.reserve(loadedShapes.size());
+			for (const auto& entry : loadedShapes)
 			{
-				if (!nameJ.contains("name") || !nameJ.contains("entityId"))
-					continue;
-				std::string name = nameJ["name"].get<std::string>();
-				Entity savedId = nameJ["entityId"].get<Entity>();
-				if (name.empty())
-					continue;
-				auto it = entityIdMap.find(savedId);
-				if (it != entityIdMap.end())
+				loadedShapeSet.insert(entry.entity);
+				layers.push_back(entry.layer);
+			}
+			std::sort(layers.begin(), layers.end());
+			layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
+
+			auto shapeArray = scene.m_registry.getComponentArray<Shape>();
+			if (shapeArray)
+			{
+				for (uint16_t layer : layers)
 				{
-					Entity newEntity = it->second;
-					if (outNames)
+					int32_t maxExistingOrder = -1;
+					for (size_t i = 0; i < shapeArray->getSize(); ++i)
 					{
-						// Store in the caller-provided map instead of the scene
-						(*outNames)[name] = newEntity;
+						Entity existingEnt = shapeArray->getEntityAtIdx(i);
+						if (loadedShapeSet.count(existingEnt) > 0)
+							continue;
+						const auto& existingShape = shapeArray->getDataAtIdx(i);
+						if (existingShape.layer == layer)
+						{
+							maxExistingOrder = (std::max)(maxExistingOrder, existingShape.order);
+						}
 					}
-					else
+
+					std::vector<LoadedShapeOrder> layerEntries;
+					for (const auto& entry : loadedShapes)
 					{
-						// Use service provider to keep both maps in sync
-						scene.m_services.names().setName(newEntity, name);
+						if (entry.layer == layer)
+							layerEntries.push_back(entry);
+					}
+					std::stable_sort(layerEntries.begin(), layerEntries.end(),
+									 [](const LoadedShapeOrder& a, const LoadedShapeOrder& b)
+									 { return a.savedOrder < b.savedOrder; });
+
+					for (size_t i = 0; i < layerEntries.size(); ++i)
+					{
+						auto& s = scene.m_registry.getComponent<Shape>(layerEntries[i].entity);
+						const int32_t rebasedOrder = maxExistingOrder + 1 + static_cast<int32_t>(i);
+						if (s.order != rebasedOrder)
+						{
+							s.order = rebasedOrder;
+							shapeArray->setEntityDirty(layerEntries[i].entity, true);
+						}
 					}
 				}
 			}
 		}
 
-		// Restore entity tags
-		if (j.contains("entityTags") && j["entityTags"].is_array())
+		auto tryReadUint32 = [](const json& val, uint32_t& out) -> bool
 		{
-			for (const auto& item : j["entityTags"])
+			if (val.is_number_unsigned())
 			{
-				if (!item.contains("entityId") || !item.contains("tags"))
-					continue;
-				Entity savedId = item["entityId"].get<Entity>();
-				auto it = entityIdMap.find(savedId);
-				if (it != entityIdMap.end())
+				const uint64_t raw = val.get<uint64_t>();
+				if (raw <= std::numeric_limits<uint32_t>::max())
 				{
-					Entity newEntity = it->second;
-					for (const auto& tagJ : item["tags"])
+					out = static_cast<uint32_t>(raw);
+					return true;
+				}
+				return false;
+			}
+			if (val.is_number_integer())
+			{
+				const int64_t raw = val.get<int64_t>();
+				if (raw >= 0 && raw <= static_cast<int64_t>(std::numeric_limits<uint32_t>::max()))
+				{
+					out = static_cast<uint32_t>(raw);
+					return true;
+				}
+			}
+			return false;
+		};
+
+		auto tryReadEntityId = [&](const json& val, Entity& out) -> bool
+		{
+			uint32_t raw = 0;
+			if (!tryReadUint32(val, raw))
+			{
+				return false;
+			}
+			out = Entity{raw};
+			return true;
+		};
+
+		// Second pass: restore ShapeParamBindings now that all entities exist and entityIdMap is complete.
+		if (j.contains("entities") && j["entities"].is_array())
+		{
+			for (const auto& ej : j["entities"])
+			{
+				if (!ej.contains("shapeParamBindings") || !ej["shapeParamBindings"].is_array() || !ej.contains("id"))
+					continue;
+
+				Entity savedOwnerId = INVALID_ENTITY;
+				if (!tryReadEntityId(ej["id"], savedOwnerId))
+					continue;
+				auto ownerIt = entityIdMap.find(savedOwnerId);
+				if (ownerIt == entityIdMap.end())
+					continue;
+				Entity owner = ownerIt->second;
+
+				ShapeParamBindings comp{};
+				for (const auto& bj : ej["shapeParamBindings"])
+				{
+					if (!bj.is_object() || !bj.contains("param") || !bj.contains("source"))
+						continue;
+					if (!bj["param"].is_number_integer() || !bj["source"].is_string())
+						continue;
+
+					const int paramIdx = bj["param"].get<int>();
+					if (paramIdx < 0 || paramIdx >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+						continue;
+
+					ShapeParamBindingSource source = ShapeParamBindingSource::None;
+					if (!shapeParamBindingSourceFromString(bj["source"].get<std::string>(), source) ||
+						source == ShapeParamBindingSource::None)
+						continue;
+
+					ShapeParamBinding binding{};
+					binding.source = source;
+
+					bool refBroken = false;
+					if (bj.contains("entityA") && !bj["entityA"].is_null())
 					{
-						scene.m_services.tags().addTag(newEntity, tagJ.get<std::string>());
+						Entity savedA = INVALID_ENTITY;
+						if (tryReadEntityId(bj["entityA"], savedA))
+						{
+							if (savedA != INVALID_ENTITY)
+							{
+								auto itA = entityIdMap.find(savedA);
+								if (itA != entityIdMap.end())
+								{
+									binding.entityA = itA->second;
+								}
+								else
+								{
+									Logger::error("[SceneSerializer] Skipping ShapeParamBinding slot " +
+												  std::to_string(paramIdx) + ": missing entityA ID " +
+												  std::to_string(savedA.id));
+									refBroken = true;
+								}
+							}
+						}
+						else
+						{
+							Logger::error("[SceneSerializer] Skipping ShapeParamBinding slot " +
+										  std::to_string(paramIdx) + ": invalid entityA value.");
+							refBroken = true;
+						}
 					}
+
+					if (!refBroken && bindingUsesEntityB(source) && bj.contains("entityB") && !bj["entityB"].is_null())
+					{
+						Entity savedB = INVALID_ENTITY;
+						if (tryReadEntityId(bj["entityB"], savedB))
+						{
+							if (savedB != INVALID_ENTITY)
+							{
+								auto itB = entityIdMap.find(savedB);
+								if (itB != entityIdMap.end())
+								{
+									binding.entityB = itB->second;
+								}
+								else
+								{
+									Logger::error("[SceneSerializer] Skipping ShapeParamBinding slot " +
+												  std::to_string(paramIdx) + ": missing entityB ID " +
+												  std::to_string(savedB.id));
+									refBroken = true;
+								}
+							}
+						}
+						else
+						{
+							Logger::error("[SceneSerializer] Skipping ShapeParamBinding slot " +
+										  std::to_string(paramIdx) + ": invalid entityB value.");
+							refBroken = true;
+						}
+					}
+
+					if (refBroken)
+						continue;
+
+					if (bindingUsesShapeParam(source))
+					{
+						if (!bj.contains("sourceParam") || !bj["sourceParam"].is_number_integer())
+							continue;
+						const int srcParam = bj["sourceParam"].get<int>();
+						if (srcParam < 0 || srcParam >= static_cast<int>(ShapeParamBindings::MAX_SLOTS))
+							continue;
+						binding.sourceParam = static_cast<uint8_t>(srcParam);
+					}
+
+					const float defaultScale =
+						(source == ShapeParamBindingSource::MidPosX || source == ShapeParamBindingSource::MidPosY)
+							? 0.5f
+							: 1.0f;
+					binding.offset = bj.value("offset", 0.0f);
+					binding.offsetY = bj.value("offsetY", 0.0f);
+					binding.scale = bj.value("scale", defaultScale);
+
+					comp.slots[static_cast<size_t>(paramIdx)] = binding;
+				}
+
+				if (comp.hasAnyBinding())
+				{
+					auto& added = scene.m_registry.hasComponent<ShapeParamBindings>(owner)
+									  ? scene.m_registry.getComponent<ShapeParamBindings>(owner)
+									  : scene.m_registry.addComponent<ShapeParamBindings>(owner);
+					added = comp;
+					scene.m_registry.getComponentArray<ShapeParamBindings>()->setEntityDirty(owner, true);
 				}
 			}
 		}
@@ -728,11 +1046,25 @@ namespace WeirdEngine
 						if (k >= 1.0f)
 						{
 							Entity constraintEnt = scene.m_registry.createEntity();
+							if (constraintEnt == INVALID_ENTITY)
+							{
+								Logger::error("[SceneSerializer] Maximum entity capacity reached while restoring "
+											  "distance constraints.");
+								break;
+							}
 							if (dcj.contains("entity"))
 							{
-								entityIdMap[dcj.value("entity", INVALID_ENTITY)] = constraintEnt;
+								Entity savedConstraintId = dcj.value("entity", INVALID_ENTITY);
+								if (savedConstraintId != INVALID_ENTITY)
+								{
+									entityIdMap[savedConstraintId] = constraintEnt;
+									if (outSourceEntityIds)
+									{
+										(*outSourceEntityIds)[constraintEnt] = savedConstraintId;
+									}
+								}
 							}
-							if (outEntities && constraintEnt != INVALID_ENTITY)
+							if (outEntities)
 								outEntities->push_back(constraintEnt);
 							auto& constraint =
 								scene.m_registry.addComponent<WeirdEngine::DistanceConstraint>(constraintEnt);
@@ -743,11 +1075,25 @@ namespace WeirdEngine
 						else
 						{
 							Entity springEnt = scene.m_registry.createEntity();
+							if (springEnt == INVALID_ENTITY)
+							{
+								Logger::error("[SceneSerializer] Maximum entity capacity reached while restoring "
+											  "legacy springs.");
+								break;
+							}
 							if (dcj.contains("entity"))
 							{
-								entityIdMap[dcj.value("entity", INVALID_ENTITY)] = springEnt;
+								Entity savedSpringId = dcj.value("entity", INVALID_ENTITY);
+								if (savedSpringId != INVALID_ENTITY)
+								{
+									entityIdMap[savedSpringId] = springEnt;
+									if (outSourceEntityIds)
+									{
+										(*outSourceEntityIds)[springEnt] = savedSpringId;
+									}
+								}
 							}
-							if (outEntities && springEnt != INVALID_ENTITY)
+							if (outEntities)
 								outEntities->push_back(springEnt);
 							auto& spring = scene.m_registry.addComponent<WeirdEngine::Spring>(springEnt);
 							spring.entityA = entityA;
@@ -769,11 +1115,24 @@ namespace WeirdEngine
 					if (entityIdMap.find(savedA) != entityIdMap.end() && entityIdMap.find(savedB) != entityIdMap.end())
 					{
 						Entity springEnt = scene.m_registry.createEntity();
+						if (springEnt == INVALID_ENTITY)
+						{
+							Logger::error("[SceneSerializer] Maximum entity capacity reached while restoring springs.");
+							break;
+						}
 						if (spj.contains("entity"))
 						{
-							entityIdMap[spj.value("entity", INVALID_ENTITY)] = springEnt;
+							Entity savedSpringId = spj.value("entity", INVALID_ENTITY);
+							if (savedSpringId != INVALID_ENTITY)
+							{
+								entityIdMap[savedSpringId] = springEnt;
+								if (outSourceEntityIds)
+								{
+									(*outSourceEntityIds)[springEnt] = savedSpringId;
+								}
+							}
 						}
-						if (outEntities && springEnt != INVALID_ENTITY)
+						if (outEntities)
 							outEntities->push_back(springEnt);
 						auto& spring = scene.m_registry.addComponent<WeirdEngine::Spring>(springEnt);
 						spring.entityA = entityIdMap[savedA];
@@ -823,7 +1182,59 @@ namespace WeirdEngine
 			}
 		}
 
+		// Restore entity names after physics constraints so constraint entities are in entityIdMap
+		// (with backwards-compatible "tags" fallback)
+		const char* namesKey = j.contains("names") ? "names" : (j.contains("tags") ? "tags" : nullptr);
+		if (namesKey && j[namesKey].is_array())
+		{
+			for (const auto& nameJ : j[namesKey])
+			{
+				if (!nameJ.contains("name") || !nameJ.contains("entityId"))
+					continue;
+				std::string name = nameJ["name"].get<std::string>();
+				Entity savedId = nameJ["entityId"].get<Entity>();
+				if (name.empty())
+					continue;
+				auto it = entityIdMap.find(savedId);
+				if (it != entityIdMap.end())
+				{
+					Entity newEntity = it->second;
+					if (outNames)
+					{
+						// Store in the caller-provided map instead of the scene
+						(*outNames)[name] = newEntity;
+					}
+					else
+					{
+						// Use service provider to keep both maps in sync
+						scene.m_services.names().setName(newEntity, name);
+					}
+				}
+			}
+		}
+
+		// Restore entity tags after physics constraints so constraint entities are in entityIdMap
+		if (j.contains("entityTags") && j["entityTags"].is_array())
+		{
+			for (const auto& item : j["entityTags"])
+			{
+				if (!item.contains("entityId") || !item.contains("tags"))
+					continue;
+				Entity savedId = item["entityId"].get<Entity>();
+				auto it = entityIdMap.find(savedId);
+				if (it != entityIdMap.end())
+				{
+					Entity newEntity = it->second;
+					for (const auto& tagJ : item["tags"])
+					{
+						scene.m_services.tags().addTag(newEntity, tagJ.get<std::string>());
+					}
+				}
+			}
+		}
+
 		// Restore clusters (only when loading the root scene, not when loading a sub-cluster asset)
+		std::vector<uint32_t> loadedClusterIds;
 		if (!outNames && j.contains("clusters") && j["clusters"].is_array())
 		{
 			std::unordered_set<uint32_t> usedClusterIds;
@@ -889,7 +1300,8 @@ namespace WeirdEngine
 				{
 					for (auto it = cj["sourceEntityIds"].begin(); it != cj["sourceEntityIds"].end(); ++it)
 					{
-						if (!it.value().is_number_unsigned())
+						Entity srcEntId = INVALID_ENTITY;
+						if (!tryReadEntityId(it.value(), srcEntId))
 							continue;
 						try
 						{
@@ -897,7 +1309,7 @@ namespace WeirdEngine
 							auto mapIt = entityIdMap.find(savedEnt);
 							if (mapIt != entityIdMap.end())
 							{
-								cluster.sourceEntityIds[mapIt->second] = Entity{it.value().get<uint32_t>()};
+								cluster.sourceEntityIds[mapIt->second] = srcEntId;
 							}
 						}
 						catch (...)
@@ -910,7 +1322,8 @@ namespace WeirdEngine
 				{
 					for (auto it = cj["overrides"].begin(); it != cj["overrides"].end(); ++it)
 					{
-						if (!it.value().is_number_unsigned())
+						uint32_t mask = ClusterOverrideFlag::None;
+						if (!tryReadUint32(it.value(), mask))
 							continue;
 						try
 						{
@@ -918,7 +1331,6 @@ namespace WeirdEngine
 							auto mapIt = entityIdMap.find(savedEnt);
 							if (mapIt != entityIdMap.end())
 							{
-								uint32_t mask = it.value().get<uint32_t>();
 								if (mask != ClusterOverrideFlag::None)
 								{
 									cluster.entityOverrides[mapIt->second] = mask;
@@ -931,6 +1343,7 @@ namespace WeirdEngine
 					}
 				}
 
+				loadedClusterIds.push_back(cluster.id);
 				scene.m_clusters.push_back(std::move(cluster));
 			}
 
@@ -1014,6 +1427,114 @@ namespace WeirdEngine
 					}
 				}
 			}
+		}
+
+		// Restore background parameters (only when loading a root scene, not a sub-file or asset cluster)
+		if (!outNames && outEntities == nullptr && j.contains("background") && j["background"].is_object())
+		{
+			const auto& bgj = j["background"];
+			auto& bg = scene.m_background;
+
+			const int rawType = bgj.value("type", static_cast<int>(BackgroundType::Grid));
+			const int clampedType = std::clamp(rawType, 0, static_cast<int>(BackgroundType::Custom));
+			bg.type = static_cast<BackgroundType>(clampedType);
+
+			if (bgj.contains("primaryColor") && bgj["primaryColor"].is_array() && bgj["primaryColor"].size() >= 4)
+			{
+				bg.primaryColor = vec4(bgj["primaryColor"][0].get<float>(), bgj["primaryColor"][1].get<float>(),
+									   bgj["primaryColor"][2].get<float>(), bgj["primaryColor"][3].get<float>());
+			}
+			if (bgj.contains("secondaryColor") && bgj["secondaryColor"].is_array() && bgj["secondaryColor"].size() >= 4)
+			{
+				bg.secondaryColor = vec4(bgj["secondaryColor"][0].get<float>(), bgj["secondaryColor"][1].get<float>(),
+										 bgj["secondaryColor"][2].get<float>(), bgj["secondaryColor"][3].get<float>());
+			}
+			bg.scale = bgj.value("scale", bg.scale);
+			bg.intensity = bgj.value("intensity", bg.intensity);
+			bg.parallax = bgj.value("parallax", bg.parallax);
+			bg.customShaderCode = bgj.value("customShaderCode", std::string{});
+		}
+
+		// Automatically refresh loaded cluster instances from their referenced .weirdcluster assets on disk
+		// (only for root scene loads). Missing assets keep the baked scene entities as a safe fallback.
+		if (refreshClustersFromAssets && !outNames && outEntities == nullptr && !loadedClusterIds.empty())
+		{
+			for (uint32_t clusterId : loadedClusterIds)
+			{
+				ClusterInstance* cluster = scene.m_services.clusters().getById(clusterId);
+				if (!cluster || cluster->assetPath.empty())
+				{
+					continue;
+				}
+
+				const std::string originalAssetPath = cluster->assetPath;
+				const std::string resolvedPath =
+					scene.m_services.resources().resolveAssetPath(originalAssetPath, referencePath);
+				std::error_code ec;
+				if (resolvedPath.empty() || !std::filesystem::is_regular_file(resolvedPath, ec) || ec)
+				{
+					WeirdEngine::Logger::warning("[SceneSerializer] Cluster '" + cluster->name +
+												 "' asset not found at '" + originalAssetPath +
+												 "'; keeping baked scene entities.");
+					continue;
+				}
+
+				std::vector<Entity> oldClusterEntities;
+				if (outSourceEntityIds != nullptr)
+				{
+					oldClusterEntities = cluster->entities;
+				}
+
+				std::unordered_map<Entity, Entity> oldToNew;
+				if (scene.m_services.clusters().reloadInstance(clusterId, resolvedPath, &oldToNew))
+				{
+					if (ClusterInstance* reloaded = scene.m_services.clusters().getById(clusterId))
+					{
+						reloaded->assetPath = originalAssetPath;
+					}
+
+					if (outSourceEntityIds != nullptr)
+					{
+						std::unordered_map<Entity, Entity> oldSavedIds;
+						for (Entity oldEnt : oldClusterEntities)
+						{
+							auto it = outSourceEntityIds->find(oldEnt);
+							if (it != outSourceEntityIds->end())
+							{
+								oldSavedIds[oldEnt] = it->second;
+								outSourceEntityIds->erase(it);
+							}
+						}
+						// Also purge any external constraints destroyed during reload before later clusters can
+						// recycle their entity IDs.
+						for (auto it = outSourceEntityIds->begin(); it != outSourceEntityIds->end();)
+						{
+							if (!scene.m_registry.isEntityAlive(it->first))
+							{
+								it = outSourceEntityIds->erase(it);
+							}
+							else
+							{
+								++it;
+							}
+						}
+						for (const auto& [oldEnt, newEnt] : oldToNew)
+						{
+							auto it = oldSavedIds.find(oldEnt);
+							if (it != oldSavedIds.end())
+							{
+								(*outSourceEntityIds)[newEnt] = it->second;
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Ensure standalone and non-refreshed ShapeParamBindings are immediately evaluated on root scene loads.
+		if (!outNames && outEntities == nullptr)
+		{
+			ShapeBindingSystem::update(scene.m_registry);
 		}
 	}
 

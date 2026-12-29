@@ -38,7 +38,6 @@ int main(int argc, char* argv[])
 	DisplaySettings displaySettings;
 	displaySettings.width = 1280;
 	displaySettings.height = 800;
-	displaySettings.worldSmoothFactor = 4.0f;
 	displaySettings.windowTitle = "Weird Engine - Shape Editor";
 
 	SceneManager& sceneManager = SceneManager::getInstance();

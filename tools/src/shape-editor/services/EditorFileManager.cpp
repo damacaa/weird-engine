@@ -6,6 +6,7 @@
 #include <unordered_set>
 
 #include "shape-editor/model/NodeGraphSerializer.h"
+#include <weird-engine/CompactJson.h>
 #include <weird-engine/Logger.h>
 
 #ifndef WEIRD_TOOLS_SHAPE_EDITOR_ONLY
@@ -18,39 +19,17 @@
 
 namespace WeirdEngine::Tools::ShapeEd
 {
+#ifdef __EMSCRIPTEN__
 	namespace
 	{
-		std::mutex& liveManagersMutex()
-		{
-			static std::mutex m;
-			return m;
-		}
-
-		std::unordered_set<EditorFileManager*>& liveManagers()
-		{
-			static std::unordered_set<EditorFileManager*> s;
-			return s;
-		}
-
-#ifdef __EMSCRIPTEN__
 		constexpr const char* WEB_UPLOAD_PATH = "/sdf_editor_uploaded_graph.weirdshape";
 		constexpr const char* WEB_DOWNLOAD_FILE = "shape.weirdshape";
-#endif
 	} // namespace
+#endif
 
 	EditorFileManager::EditorFileManager()
 	{
-		{
-			std::lock_guard<std::mutex> lock(liveManagersMutex());
-			liveManagers().insert(this);
-		}
 		loadRecentFiles();
-	}
-
-	EditorFileManager::~EditorFileManager()
-	{
-		std::lock_guard<std::mutex> lock(liveManagersMutex());
-		liveManagers().erase(this);
 	}
 
 	bool EditorFileManager::saveGraph(const NodeGraph& graph)
@@ -88,7 +67,6 @@ namespace WeirdEngine::Tools::ShapeEd
 #ifdef __EMSCRIPTEN__
 		m_webSaveRequested = true;
 #else
-		SDL_DialogFileFilter filters[1] = {{"Weird Shape (*.weirdshape)", "weirdshape"}};
 		std::string defaultName = m_currentFilePath;
 		if (defaultName.empty())
 		{
@@ -104,7 +82,7 @@ namespace WeirdEngine::Tools::ShapeEd
 				defaultName = "shape.weirdshape";
 			}
 		}
-		SDL_ShowSaveFileDialog(onSaveFileCallback, this, nullptr, filters, 1, defaultName.c_str());
+		m_fileDialogs.saveFile(FileDialogTag::SaveShape, {{"Weird Shape (*.weirdshape)", "weirdshape"}}, defaultName);
 #endif
 	}
 
@@ -113,7 +91,6 @@ namespace WeirdEngine::Tools::ShapeEd
 #ifdef __EMSCRIPTEN__
 		m_webLoadRequested = true;
 #else
-		SDL_DialogFileFilter filters[1] = {{"Weird Shape (*.weirdshape)", "weirdshape"}};
 		std::string defaultDir;
 		if (!m_currentFilePath.empty())
 		{
@@ -129,48 +106,8 @@ namespace WeirdEngine::Tools::ShapeEd
 			}
 		}
 #endif
-		SDL_ShowOpenFileDialog(onOpenFileCallback, this, nullptr, filters, 1,
-							   defaultDir.empty() ? nullptr : defaultDir.c_str(), false);
+		m_fileDialogs.openFile(FileDialogTag::OpenShape, {{"Weird Shape (*.weirdshape)", "weirdshape"}}, defaultDir);
 #endif
-	}
-
-	void SDLCALL EditorFileManager::onOpenFileCallback(void* userdata, const char* const* filelist, int filter)
-	{
-		auto* self = static_cast<EditorFileManager*>(userdata);
-		if (!filelist)
-		{
-			Logger::error(std::string("Open file dialog failed: ") + SDL_GetError());
-			return;
-		}
-		std::lock_guard<std::mutex> liveLock(liveManagersMutex());
-		if (self && *filelist && liveManagers().count(self) > 0)
-		{
-			std::lock_guard<std::mutex> lock(self->m_fileActionMutex);
-			self->m_pendingLoadPath = *filelist;
-		}
-	}
-
-	void SDLCALL EditorFileManager::onSaveFileCallback(void* userdata, const char* const* filelist, int filter)
-	{
-		(void)filter;
-		auto* self = static_cast<EditorFileManager*>(userdata);
-		std::lock_guard<std::mutex> liveLock(liveManagersMutex());
-		if (!self || liveManagers().count(self) == 0)
-		{
-			return;
-		}
-		std::lock_guard<std::mutex> lock(self->m_fileActionMutex);
-		if (!filelist || !*filelist)
-		{
-			if (!filelist)
-			{
-				Logger::error(std::string("Save file dialog failed: ") + SDL_GetError());
-			}
-			self->m_pendingSaveCancelled = true;
-			return;
-		}
-		self->m_pendingSavePath = *filelist;
-		self->m_pendingSaveCancelled = false;
 	}
 
 	bool EditorFileManager::saveGraphToFile(const NodeGraph& graph, const std::string& path)
@@ -186,7 +123,7 @@ namespace WeirdEngine::Tools::ShapeEd
 			Logger::error("Failed to open file for writing: " + finalPath);
 			return false;
 		}
-		f << NodeGraphSerializer::serialize(graph).dump(2);
+		f << WeirdEngine::dumpCompactJson(NodeGraphSerializer::serialize(graph), 2);
 		const bool sameSuppressedFile = (m_suppressRecentForCurrentFile && finalPath == m_currentFilePath);
 		m_currentFilePath = finalPath;
 		if (!sameSuppressedFile)
@@ -276,7 +213,7 @@ namespace WeirdEngine::Tools::ShapeEd
 
 	void EditorFileManager::saveGraphToWeb(const NodeGraph& graph)
 	{
-		std::string jsonText = NodeGraphSerializer::serialize(graph).dump(2);
+		std::string jsonText = WeirdEngine::dumpCompactJson(NodeGraphSerializer::serialize(graph), 2);
 		EM_ASM(
 			{
 				var blob = new Blob([UTF8ToString($0)],
@@ -337,22 +274,35 @@ namespace WeirdEngine::Tools::ShapeEd
 			loadPath = WEB_UPLOAD_PATH;
 		}
 #endif
+		for (auto& res : m_fileDialogs.drain())
 		{
-			std::lock_guard<std::mutex> lock(m_fileActionMutex);
-			if (!m_pendingLoadPath.empty())
+			if (res.tag == FileDialogTag::OpenShape)
 			{
-				loadPath = m_pendingLoadPath;
-				m_pendingLoadPath.clear();
+				if (res.error)
+				{
+					Logger::error("Open file dialog failed: " + res.errorMessage);
+				}
+				else if (!res.cancelled && !res.path.empty())
+				{
+					loadPath = std::move(res.path);
+				}
 			}
-			if (!m_pendingSavePath.empty())
+			else if (res.tag == FileDialogTag::SaveShape)
 			{
-				savePath = m_pendingSavePath;
-				m_pendingSavePath.clear();
-			}
-			if (m_pendingSaveCancelled)
-			{
-				saveCancelled = true;
-				m_pendingSaveCancelled = false;
+				if (res.error)
+				{
+					Logger::error("Save file dialog failed: " + res.errorMessage);
+					saveCancelled = true;
+				}
+				else if (res.cancelled || res.path.empty())
+				{
+					saveCancelled = true;
+				}
+				else
+				{
+					savePath = std::move(res.path);
+					saveCancelled = false;
+				}
 			}
 		}
 		if (!loadPath.empty())

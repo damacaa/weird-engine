@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Keep asset files as mergeable text, but suppress verbose line diffs
+*.weirdscene -diff
+*.weirdcluster -diff
+*.weirdshape -diff

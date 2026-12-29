@@ -270,27 +270,27 @@ namespace WeirdEngine
 
 		void setGravity(float gravity)
 		{
-			m_gravity = gravity;
+			m_gravity.store(gravity, std::memory_order_relaxed);
 		}
 		float getGravity() const
 		{
-			return m_gravity;
+			return m_gravity.load(std::memory_order_relaxed);
 		}
 		void setDamping(float damping)
 		{
-			m_damping = damping;
+			m_damping.store(damping, std::memory_order_relaxed);
 		}
 		float getDamping() const
 		{
-			return m_damping;
+			return m_damping.load(std::memory_order_relaxed);
 		}
 		void setFriction(float friction)
 		{
-			m_contactFriction = friction;
+			m_contactFriction.store(friction, std::memory_order_relaxed);
 		}
 		float getFriction() const
 		{
-			return m_contactFriction;
+			return m_contactFriction.load(std::memory_order_relaxed);
 		}
 
 		// Per-body user data, keyed by SimulationID (entity-free: the ECS maps
@@ -537,10 +537,10 @@ namespace WeirdEngine
 		const float m_radious;
 
 		float m_push;
-		float m_damping;
+		std::atomic<float> m_damping;
 
-		float m_gravity;
-		float m_contactFriction;
+		std::atomic<float> m_gravity;
+		std::atomic<float> m_contactFriction;
 
 		// Shapes
 		std::unordered_map<Entity, uint16_t> m_entityToObjectsIdx;

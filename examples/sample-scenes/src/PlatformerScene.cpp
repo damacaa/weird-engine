@@ -43,68 +43,43 @@ namespace PlatformerSceneNamespace
 	{
 		State& state = getState(registry);
 
-		const auto& playerMat = services.materials2D().getHandle("player");
-		state.playerMaterial = playerMat;
-
-		constexpr bool PLAYER_SHAPE = false;
-
+		ClusterInstance* playerCluster = services.clusters().getByName("player");
+		if (playerCluster == nullptr)
 		{
-			Entity player = registry.createEntity();
-			auto& t = registry.addComponent<Transform>(player);
-			t.position = vec3(0.0f, 4.0f, 0.0f);
-
-			if (!PLAYER_SHAPE)
-			{
-				auto& dot = registry.addComponent<Dot>(player);
-				dot.materialId = state.playerMaterial.id;
-			}
-
-			auto& rb = registry.addComponent<RigidBody2D>(player);
-			rb.mass = 1.0f;
-			rb.type = BodyType::Kinematic;
-			rb.enableCollision = true;
-
-			state.player = player;
+			Logger::error("[PlatformerScene] Missing cluster named 'player' in scene");
+			return;
 		}
 
+		const Entity body = playerCluster->getEntity("body");
+		const Entity head = playerCluster->getEntity("head");
+		const Entity face = playerCluster->getEntity("face");
+		if (!registry.isEntityValid(body) || !registry.isEntityValid(head) || !registry.isEntityValid(face))
 		{
-			Entity player = registry.createEntity();
-			auto& t = registry.addComponent<Transform>(player);
-			t.position = vec3(0.0f, 5.0f, 0.0f);
+			Logger::error("[PlatformerScene] Cluster 'player' must contain entities named 'body', 'head' and 'face'");
+			return;
+		}
 
-			if (!PLAYER_SHAPE)
-			{
-				auto& dot = registry.addComponent<Dot>(player);
-				dot.materialId = state.playerMaterial.id;
-			}
+		state.player = body;
+		state.playerHead = head;
+		state.playerFace = face;
 
-			auto& rb = registry.addComponent<RigidBody2D>(player);
-			rb.mass = 1.0f;
-			rb.type = BodyType::Dynamic;
+		if (registry.hasComponent<Transform>(body))
+		{
+			state.playerSpawnPos = registry.getComponent<Transform>(body).position;
+		}
+		if (registry.hasComponent<Transform>(head))
+		{
+			state.playerHeadSpawnPos = registry.getComponent<Transform>(head).position;
+		}
+
+		// Movement controller drives body velocity directly as a kinematic rigidbody
+		if (registry.hasComponent<RigidBody2D>(body))
+		{
+			auto& rb = registry.getComponent<RigidBody2D>(body);
+			rb.type = BodyType::Kinematic;
+			rb.isFixed = false;
 			rb.enableCollision = true;
-
-			state.playerHead = player;
-
-			Entity neck = registry.createEntity();
-			auto& distanceConstraint = registry.addComponent<DistanceConstraint>(neck);
-			distanceConstraint.distance = 1.05f;
-			distanceConstraint.entityA = state.player;
-			distanceConstraint.entityB = state.playerHead;
-
-			if (PLAYER_SHAPE)
-			{
-				state.playerShape = services.shapes().addShape({.shapeId = DefaultShapes::Star,
-																.variables = {{DefaultShapes::Box::PosX, -1000.0f},
-																			  {DefaultShapes::Box::PosY, -1000.0f},
-																			  {DefaultShapes::Box::SizeX, 0.9f},
-																			  {DefaultShapes::Box::SizeY, 0.1f},
-																			  {4, 12.0f},
-																			  {5, 0.0f}},
-																.material = state.playerMaterial,
-																.combination = WeirdEngine::CombinationType::Addition,
-																.hasCollision = false,
-																.layer = 2});
-			}
+			registry.setComponentDirty(rb);
 		}
 	}
 
@@ -280,7 +255,7 @@ namespace PlatformerSceneNamespace
 		// Respawn if fallen into the void
 		if (transform.position.y < -20.0f)
 		{
-			transform.position = vec3(0.0f, 4.0f, 0.0f);
+			transform.position = state.playerSpawnPos;
 			rb.velocity = vec2(0.0f, 0.0f);
 			registry.setComponentDirty(transform);
 			registry.setComponentDirty(rb);
@@ -288,7 +263,7 @@ namespace PlatformerSceneNamespace
 			if (registry.isEntityValid(state.playerHead) && registry.hasComponent<Transform>(state.playerHead))
 			{
 				auto& headT = registry.getComponent<Transform>(state.playerHead);
-				headT.position = vec3(0.0f, 5.0f, 0.0f);
+				headT.position = state.playerHeadSpawnPos;
 				registry.setComponentDirty(headT);
 				if (registry.hasComponent<RigidBody2D>(state.playerHead))
 				{
@@ -327,6 +302,20 @@ namespace PlatformerSceneNamespace
 
 		inputX = std::clamp(inputX, -1.0f, 1.0f);
 
+		// Face
+		if (registry.isEntityValid(state.playerFace) && registry.hasComponent<Shape>(state.playerFace))
+		{
+
+			auto& faceShape = registry.getComponent<Shape>(state.playerFace);
+
+			float inputDirection = (inputX < 0.0f) ? -1.0f : 1.0f;
+			float previousFaceDirection = faceShape.parameters[2];
+
+			float faceDirection = std::abs(inputX) > 0.35f ? inputDirection : previousFaceDirection;
+
+			faceShape.parameters[2] = faceDirection;
+		}
+
 		// Keep head up
 		if (registry.isEntityValid(state.playerHead) && registry.hasComponent<Transform>(state.playerHead) &&
 			registry.hasComponent<RigidBody2D>(state.playerHead))
@@ -341,16 +330,6 @@ namespace PlatformerSceneNamespace
 			float forceY = std::abs(inputX) * 800.0f;
 
 			headRb.pendingContinuousForce = 0.25f * vec2(forceX, gravityCompensation + forceY);
-
-			if (registry.isEntityValid(state.playerShape) && registry.hasComponent<Shape>(state.playerShape))
-			{
-				auto& playerShape = registry.getComponent<Shape>(state.playerShape);
-				playerShape.parameters[DefaultShapes::Box::PosX] =
-					(footTransform.position.x + headTransform.position.x) * 0.5f;
-				playerShape.parameters[DefaultShapes::Box::PosY] =
-					(footTransform.position.y + headTransform.position.y) * 0.5f;
-				playerShape.parameters[5] = -inputX * 100.0f;
-			}
 		}
 
 		// Apply wall jump lockout: prevent immediately canceling outward jump velocity

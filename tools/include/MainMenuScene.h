@@ -1,7 +1,6 @@
 #pragma once
 
-#include <mutex>
-#include <SDL3/SDL_dialog.h>
+#include "shared/AsyncFileDialog.h"
 #include <string>
 #include <weird-engine.h>
 
@@ -11,7 +10,7 @@ namespace WeirdEngine::Tools
 	{
 	public:
 		MainMenuScene() = default;
-		~MainMenuScene() override;
+		~MainMenuScene() override = default;
 
 	protected:
 		void onStart(Registry& registry, ServiceProvider& services) override;
@@ -29,14 +28,6 @@ namespace WeirdEngine::Tools
 			ShapeFile
 		};
 
-		struct DialogRequestData
-		{
-			MainMenuScene* scene = nullptr;
-			PendingDialogKind kind = PendingDialogKind::None;
-		};
-
-		static void SDLCALL onDialogCallback(void* userdata, const char* const* filelist, int filter);
-
 		void openProjectDialog();
 		void browseNewProjectParentDialog();
 		void openClusterFileDialog();
@@ -50,9 +41,7 @@ namespace WeirdEngine::Tools
 		void renderToolsColumn(ServiceProvider& services, float colWidth);
 		void renderRecentColumn(ServiceProvider& services, float colWidth);
 
-		std::mutex m_dialogMutex;
-		PendingDialogKind m_pendingKind = PendingDialogKind::None;
-		std::string m_pendingPath;
+		Shared::AsyncFileDialogQueue<PendingDialogKind> m_dialogs;
 
 		bool m_openInitProjectModal = false;
 		std::string m_pendingNewProjectFolder;

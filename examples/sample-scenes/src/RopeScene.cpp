@@ -191,11 +191,13 @@ namespace RopeSceneNamespace
 		auto groundMat = services.materials2D().createMaterial("ground");
 
 		// Add base shapes (walls, ground, custom)
+		constexpr int floorLayer = 1;
 		services.shapes().addShape({.shapeId = DefaultShapes::SineWave,
 									.variables = {{DefaultShapes::SineWave::Amplitude, 1.0f},
 												  {DefaultShapes::SineWave::Period, 0.5f},
 												  {DefaultShapes::SineWave::Speed, 1.0f}},
-									.material = groundMat});
+									.material = groundMat,
+									.layer = floorLayer});
 
 		state.star = services.shapes().addShape({.shapeId = DefaultShapes::Star,
 												 .variables = {25.0f, 10.0f, 5.0f, 0.5f, 13.0f, 5.0f},
@@ -207,7 +209,21 @@ namespace RopeSceneNamespace
 												  {DefaultShapes::Box::SizeX, 15.0f},
 												  {DefaultShapes::Box::SizeY, 100.0f}},
 									.material = groundMat,
-									.combination = CombinationType::Addition});
+									.combination = CombinationType::Addition,
+									.layer = floorLayer});
+
+		// Clip the floor layer (including the infinite sine wave) to the platform bounds so balls fall off the edges
+		Entity floorClip = services.shapes().addShape({.shapeId = DefaultShapes::Box,
+													   .variables = {{DefaultShapes::Box::PosX, 15.0f},
+																	 {DefaultShapes::Box::PosY, -98.0f},
+																	 {DefaultShapes::Box::SizeX, 30.0f},
+																	 {DefaultShapes::Box::SizeY, 100.0f}},
+													   .material = groundMat,
+													   .combination = CombinationType::Intersection,
+													   .layer = floorLayer});
+		auto& floorClipShape = registry.getComponent<Shape>(floorClip);
+		floorClipShape.order = 1;
+		registry.setComponentDirty(floorClipShape);
 	}
 
 	void starAnimationSystem(Registry& registry, ServiceProvider& services)

@@ -1,0 +1,46 @@
+{
+  "camera": {"position":[19.879016876220703,5.321582794189453,68.12255859375],"rotation":[0.0,0.0,-1.0],"scale":[1.0,1.0,1.0]},
+  "clusters": [],
+  "editorGroups": [],
+  "entities": [
+    {"id":1,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":3,"order":0,"parameters":[-9.77115249633789,7.538949012756348,15.0,1.0,0.0,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Circle"}},
+    {"id":2,"shape":{"combination":0,"hasCollisions":true,"layer":2,"material":11,"order":1,"parameters":[1.0,1.0,0.0,-30.459152221679688,0.0,0.0,0.0,0.0],"smoothFactor":1.0,"type":"SineWave"}},
+    {"id":3,"shape":{"combination":0,"hasCollisions":true,"layer":1,"material":4,"order":2,"parameters":[-1.9096622467041016,35.678401947021484,16.649999618530273,8.850000381469727,0.44999998807907104,0.3499999940395355,0.0,0.0],"smoothFactor":1.0,"type":"Triangle"}},
+    {"id":4,"shape":{"combination":0,"hasCollisions":true,"layer":2,"material":9,"order":0,"parameters":[2.7789306640625,10.374716758728027,8.350000381469727,6.300000190734863,0.0,0.8500000238418579,0.0,0.0],"smoothFactor":1.0,"type":"Box"}},
+    {"id":5,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":5,"order":1,"parameters":[2.2727365493774414,32.01826477050781,0.9938344955444336,18.196380615234375,0.949999988079071,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":6,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":15,"order":5,"parameters":[7.395477294921875,12.403968811035156,2.0,5.449999809265137,0.30000001192092896,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Box"}},
+    {"id":7,"shape":{"combination":0,"hasCollisions":true,"layer":1,"material":10,"order":0,"parameters":[-12.882789611816406,-3.8980016708374023,16.549999237060547,49.849998474121094,0.5,-5.25,0.0,0.0],"smoothFactor":1.0,"type":"Triangle"}},
+    {"id":8,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":6,"order":2,"parameters":[-0.23779296875,32.92621994018555,-9.209098815917969,22.790782928466797,0.949999988079071,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":9,"shape":{"combination":3,"hasCollisions":true,"layer":0,"material":7,"order":4,"parameters":[23.004486083984375,-4.032670974731445,9.300000190734863,8.0,-3.549999952316284,0.6000000238418579,0.0,0.0],"smoothFactor":2.1649999618530273,"type":"Ramp"}},
+    {"id":10,"shape":{"combination":0,"hasCollisions":true,"layer":1,"material":14,"order":1,"parameters":[-8.454362869262695,-41.95012283325195,23.149999618530273,1.0,12.0,-10.0,0.0,0.0],"smoothFactor":1.0,"type":"Star"}},
+    {"id":11,"shape":{"combination":3,"hasCollisions":true,"layer":0,"material":8,"order":3,"parameters":[17.9129638671875,-9.733779907226563,4.900000095367432,0.0,0.0,0.0,0.0,0.0],"smoothFactor":2.996999979019165,"type":"Circle"}},
+    {"id":12,"shape":{"combination":2,"hasCollisions":true,"layer":65535,"material":1,"order":1,"parameters":[0.0,0.0,82.0,0.0,0.0,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Circle"}},
+    {"id":13,"shape":{"combination":1,"hasCollisions":true,"layer":65535,"material":1,"order":0,"parameters":[32.62911605834961,-21.827924728393555,6.800000190734863,14.050000190734863,0.0,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Box"}}
+  ],
+  "entityTags": [],
+  "materials2D": [
+    {"color":[0.02500000037252903,0.02500000037252903,0.05000000074505806,1.0],"id":0,"name":"default","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[1.0,1.0,1.0,1.0],"id":1,"name":"mat_1","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[0.48399999737739563,0.48399999737739563,0.5839999914169312,1.0],"id":2,"name":"mat_2","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[0.7519999742507935,0.7620000243186951,0.7799999713897705,1.0],"id":3,"name":"mat_3","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[0.800000011920929,0.20000000298023224,0.20000000298023224,1.0],"id":4,"name":"mat_4","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[0.10000000149011612,0.949999988079071,0.10000000149011612,1.0],"id":5,"name":"mat_5","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[0.15000000596046448,0.25,0.8500000238418579,1.0],"id":6,"name":"mat_6","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[1.0,0.8999999761581421,0.20000000298023224,1.0],"id":7,"name":"mat_7","pattern":1,"patternScale":0.25,"secondaryColor":[0.983669638633728,1.0,0.40883976221084595,1.0]},
+    {"color":[0.949999988079071,0.4000000059604645,0.10000000149011612,1.0],"id":8,"name":"mat_8","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[0.5,0.0,1.0,1.0],"id":9,"name":"mat_9","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[0.0,0.8999999761581421,0.8999999761581421,1.0],"id":10,"name":"mat_10","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[1.0,0.30000001192092896,0.6000000238418579,1.0],"id":11,"name":"mat_11","pattern":0,"patternScale":1.0,"secondaryColor":[0.7900552749633789,0.39721012115478516,0.6316149234771729,1.0]},
+    {"color":[0.5,1.0,0.5,1.0],"id":12,"name":"mat_12","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[1.0,0.5,0.5,1.0],"id":13,"name":"mat_13","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]},
+    {"color":[0.5,0.5,1.0,1.0],"id":14,"name":"mat_14","pattern":2,"patternScale":1.0,"secondaryColor":[0.8397790193557739,0.5845975279808044,0.829910159111023,1.0]},
+    {"color":[0.4000000059604645,0.25,0.10000000149011612,1.0],"id":15,"name":"mat_15","pattern":0,"patternScale":1.0,"secondaryColor":[0.0,0.0,0.0,1.0]}
+  ],
+  "names": [
+    {"entityId":11,"name":"Smooth"},
+    {"entityId":12,"name":"intersect"},
+    {"entityId":2,"name":"waves"}
+  ],
+  "physics": {"distanceConstraints":[],"springs":[]},
+  "version": 2
+}

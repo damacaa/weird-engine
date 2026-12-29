@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.12)
 
 # ==============================================================================
 # Project Configuration
@@ -71,13 +71,13 @@ endif()
 # -------------------------------------------------------------------------
 # SOURCES & TARGET SELECTION
 # -------------------------------------------------------------------------
-file(GLOB_RECURSE WEIRD_TOOLS_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.*")
+file(GLOB_RECURSE WEIRD_TOOLS_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.*")
 
 if(WEIRD_TOOLS_SHAPE_EDITOR_ONLY)
     set(WEIRD_TOOLS_TARGET WeirdShapeEditor)
     set(WEIRD_WEB_TITLE "WeirdShapeEditor")
 
-    file(GLOB_RECURSE WEIRD_TOOLS_SOURCES
+    file(GLOB_RECURSE WEIRD_TOOLS_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shape-editor/*.cpp"
     )
     list(APPEND WEIRD_TOOLS_SOURCES
@@ -85,24 +85,27 @@ if(WEIRD_TOOLS_SHAPE_EDITOR_ONLY)
         "${CMAKE_CURRENT_SOURCE_DIR}/imnodes/imnodes.cpp"
     )
 
-    file(GLOB_RECURSE WEIRD_TOOLS_HEADERS
+    file(GLOB_RECURSE WEIRD_TOOLS_HEADERS CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/include/shape-editor/*.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/shape-editor/*.hpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/imnodes/*.h"
+    )
+    list(APPEND WEIRD_TOOLS_HEADERS
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/shared/AsyncFileDialog.h"
     )
     message(STATUS "WeirdEditor: Configuring Shape Editor ONLY mode (target: ${WEIRD_TOOLS_TARGET})")
 else()
     set(WEIRD_TOOLS_TARGET WeirdEditor)
     set(WEIRD_WEB_TITLE "WeirdEditor")
 
-    file(GLOB_RECURSE WEIRD_TOOLS_SOURCES
+    file(GLOB_RECURSE WEIRD_TOOLS_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
     )
     list(APPEND WEIRD_TOOLS_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/imnodes/imnodes.cpp"
     )
 
-    file(GLOB_RECURSE WEIRD_TOOLS_HEADERS
+    file(GLOB_RECURSE WEIRD_TOOLS_HEADERS CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/imnodes/*.h"

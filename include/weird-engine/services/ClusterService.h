@@ -38,6 +38,7 @@ namespace WeirdEngine
 		constexpr uint32_t TextContent = 1u << 18;
 		constexpr uint32_t TextSize = 1u << 19;
 		constexpr uint32_t ShapeOrder = 1u << 20;
+		constexpr uint32_t ShapeParamBindings = 1u << 21;
 	} // namespace ClusterOverrideFlag
 
 	struct ClusterInstance
@@ -158,6 +159,10 @@ namespace WeirdEngine
 		void destroyAll();
 		void clear();
 		void syncNextClusterId();
+
+		// Geometry / Transform helpers
+		vec2 computeCentroid(const ClusterInstance& cluster) const;
+		void moveTo(ClusterInstance& cluster, vec2 targetPosition, bool resetVelocities = false);
 
 		// Reloading / Updating
 		bool reloadInstance(uint32_t id, const std::string& overrideAssetPath = "",

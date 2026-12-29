@@ -2,13 +2,20 @@
 #include "scene-editor/services/ExternalToolsManager.h"
 #include "scene-editor/services/SceneOperations.h"
 #include "scene-editor/ui/MaterialEditorView.h"
+#include "shared/ShapeBindingInspectorWidget.h"
+#include "shared/ShapeEditorUtils.h"
+#include "shared/ShapeInspectorWidget.h"
 
+#include "ToolsSession.h"
+#include "weird-audio/SdfSong.h"
 #include "weird-engine.h"
 #include "weird-engine/components/FlyMovement.h"
 #include "weird-engine/components/FlyMovement2D.h"
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/math/Default2DSDFs.h"
 #include "weird-engine/math/Default3DSDFs.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-physics/components/DistanceConstraint.h"
 #include "weird-physics/components/RigidBody.h"
 #include "weird-physics/components/Spring.h"
@@ -32,31 +39,6 @@
 
 namespace WeirdEngine::Tools::SceneEd
 {
-	namespace
-	{
-		const char* getDefaultShapeParamLabel(ShapeId shapeId, int paramIdx)
-		{
-			if (paramIdx < 0 || paramIdx >= 8)
-			{
-				return nullptr;
-			}
-			static const std::unordered_map<ShapeId, std::array<const char*, 8>> s_labels = {
-				{DefaultShapes::Circle, {"Pos X", "Pos Y", "Radius", "Outline Thickness"}},
-				{DefaultShapes::Box,
-				 {"Pos X", "Pos Y", "Size X", "Size Y", "Radius", "Angle (rad)", "Outline Thickness"}},
-				{DefaultShapes::Triangle,
-				 {"Pos X", "Pos Y", "Width", "Height", "Radius", "Angle (rad)", "Outline Thickness"}},
-				{DefaultShapes::Line, {"Start X", "Start Y", "End X", "End Y", "Width", "Outline Thickness"}},
-				{DefaultShapes::Ramp,
-				 {"Pos X", "Pos Y", "Width", "Height", "Skew", "Angle (rad)", "Outline Thickness"}},
-				{DefaultShapes::SineWave, {"Amplitude", "Period", "Speed", "Offset", "Outline Thickness"}},
-				{DefaultShapes::Star, {"Pos X", "Pos Y", "Radius", "Displace", "Points", "Speed", "Outline Thickness"}},
-			};
-			auto it = s_labels.find(shapeId);
-			return (it != s_labels.end()) ? it->second[static_cast<size_t>(paramIdx)] : nullptr;
-		}
-	} // namespace
-
 	void InspectorView::renderInspector(EditorContext& ctx, SceneOperations& sceneOps, ExternalToolsManager& toolsMgr)
 	{
 		const float winW = ImGui::GetIO().DisplaySize.x;
@@ -95,16 +77,227 @@ namespace WeirdEngine::Tools::SceneEd
 			{
 				renderEntityInspector(ctx, sceneOps, toolsMgr);
 			}
+			else if (ctx.hasSelectedAsset())
+			{
+				renderAssetInspector(ctx, sceneOps, toolsMgr);
+			}
 			else
 			{
-				ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "No entity or cluster selected.");
+				ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "No entity, cluster, or asset selected.");
 				ImGui::Spacing();
-				ImGui::TextWrapped("Click in the viewport or hierarchy to select an object.");
+				ImGui::TextWrapped("Click an object in the viewport/hierarchy, or an asset in the Assets tab.");
 			}
 		}
 		ImGui::End();
 		ImGui::PopStyleVar(2);
 		ImGui::PopStyleColor();
+	}
+
+	void InspectorView::releaseResources()
+	{
+		m_assetPreview.release();
+	}
+
+	void InspectorView::renderAssetInspector(EditorContext& ctx, SceneOperations& sceneOps,
+											 ExternalToolsManager& toolsMgr)
+	{
+		std::error_code ec;
+		if (ctx.selectedAssetPath.empty() || !std::filesystem::is_regular_file(ctx.selectedAssetPath, ec) || ec)
+		{
+			ctx.clearSelectedAsset();
+			return;
+		}
+
+		const bool isCluster = (ctx.selectedAssetType == AssetInfo::Type::Cluster);
+		const std::string fullPathStr = ctx.selectedAssetPath.string();
+		const std::string stem = ctx.selectedAssetPath.stem().string();
+		const std::string relPath = ctx.project.isOpen() ? ctx.project.getRelativeAssetPath(fullPathStr)
+														 : ctx.selectedAssetPath.filename().string();
+
+		if (isCluster)
+		{
+			ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.32f, 1.0f), "Cluster Asset");
+		}
+		else
+		{
+			ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "Custom Shape Asset");
+		}
+		ImGui::TextUnformatted(stem.c_str());
+		ImGui::TextDisabled("%s", relPath.c_str());
+		ImGui::Separator();
+		ImGui::Spacing();
+
+		m_assetPreview.ensurePreview(ctx.selectedAssetPath, ctx.selectedAssetType, ctx);
+		const float displaySize = (std::min)(280.0f, (std::max)(120.0f, ImGui::GetContentRegionAvail().x));
+		if (m_assetPreview.hasValidPreview())
+		{
+			m_assetPreview.drawPreviewWidget(displaySize, m_showClusterPreviewOverlay);
+		}
+		else
+		{
+			ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), "Preview unavailable");
+			if (!m_assetPreview.getErrorMessage().empty())
+			{
+				ImGui::TextWrapped("%s", m_assetPreview.getErrorMessage().c_str());
+			}
+		}
+
+		if (isCluster)
+		{
+			ImGui::Checkbox("Show Links & Pins", &m_showClusterPreviewOverlay);
+		}
+
+		ImGui::Spacing();
+
+		// Huge primary Edit button
+		if (isCluster)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.76f, 0.46f, 0.14f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.56f, 0.20f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.64f, 0.38f, 0.10f, 1.0f));
+			if (ImGui::Button("Edit in Cluster Editor", ImVec2(-1.0f, 44.0f)))
+			{
+				toolsMgr.launchClusterEditor(fullPathStr);
+			}
+			ImGui::PopStyleColor(3);
+		}
+		else
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.38f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.68f, 0.45f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.48f, 0.31f, 1.0f));
+			if (ImGui::Button("Edit in Shape Editor", ImVec2(-1.0f, 44.0f)))
+			{
+				toolsMgr.launchShapeEditor(fullPathStr);
+			}
+			ImGui::PopStyleColor(3);
+		}
+
+		ImGui::Spacing();
+
+		const float spacing = ImGui::GetStyle().ItemSpacing.x;
+		const float halfW = (std::max)(60.0f, (ImGui::GetContentRegionAvail().x - spacing) * 0.5f);
+		if (isCluster)
+		{
+			if (ImGui::Button("Spawn in Scene", ImVec2(halfW, 26.0f)))
+			{
+				sceneOps.spawnCluster(fullPathStr, sceneOps.getCameraCenterWorld());
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Reload in Scene", ImVec2(halfW, 26.0f)))
+			{
+				sceneOps.reloadClustersFromAsset(fullPathStr);
+			}
+		}
+		else
+		{
+			if (ImGui::Button("Add to Scene", ImVec2(halfW, 26.0f)))
+			{
+				sceneOps.spawnCustomShape(fullPathStr, sceneOps.getCameraCenterWorld());
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Reload in Scene", ImVec2(halfW, 26.0f)))
+			{
+				sceneOps.reloadCustomShape(fullPathStr);
+			}
+
+			ImGui::Spacing();
+			const std::string assetNorm = ToolsSession::normalizePath(fullPathStr);
+			auto& music = ctx.services->audio().music();
+			const bool isThisSongPlaying =
+				(music.isPlaying() && music.getCurrentSong() != nullptr && m_activeSongAssetNorm == assetNorm);
+			if (isThisSongPlaying)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.24f, 0.24f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.84f, 0.30f, 0.30f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.60f, 0.18f, 0.18f, 1.0f));
+				if (ImGui::Button("Stop Song", ImVec2(-1.0f, 28.0f)))
+				{
+					music.setPlaying(false);
+				}
+				ImGui::PopStyleColor(3);
+			}
+			else
+			{
+				const bool hasSongExpr = (m_assetPreview.getCompiledShapeExpr().node != nullptr);
+				if (!hasSongExpr)
+				{
+					ImGui::BeginDisabled();
+				}
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.36f, 0.28f, 0.68f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.44f, 0.35f, 0.80f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.28f, 0.21f, 0.56f, 1.0f));
+				if (ImGui::Button("Play as Current Song", ImVec2(-1.0f, 28.0f)))
+				{
+					auto song =
+						WeirdAudio::SdfSong::create(stem, m_assetPreview.getCompiledShapeExpr(), glm::vec2(0.0f));
+					const auto& params = m_assetPreview.getDefaultParams();
+					for (size_t i = 0; i < 8; ++i)
+					{
+						song->setParameter(i, params[i]);
+					}
+					song->calculateMusicalPropertiesFromShape();
+					ctx.services->audio().setSong(song, false);
+					music.resetInstrumentRackToShape();
+					music.setPlaying(true);
+					m_activeSongAssetNorm = assetNorm;
+				}
+				ImGui::PopStyleColor(3);
+				if (!hasSongExpr)
+				{
+					ImGui::EndDisabled();
+				}
+			}
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			{
+				ImGui::SetTooltip("Set this custom shape as the engine's current SDF song and play it.");
+			}
+		}
+
+		ImGui::Spacing();
+		ImGui::Separator();
+		ImGui::TextDisabled("INFO");
+
+		if (m_assetPreview.hasBounds())
+		{
+			const glm::vec2 sz = m_assetPreview.getBoundsSize();
+			ImGui::Text("Bounds: %.2f x %.2f", sz.x, sz.y);
+		}
+
+		if (isCluster)
+		{
+			ImGui::Text("Dots: %zu (%zu fixed)", m_assetPreview.getDotCount(), m_assetPreview.getFixedDotCount());
+			ImGui::Text("Shapes: %zu", m_assetPreview.getShapeCount());
+			ImGui::Text("Links: %zu springs, %zu constraints", m_assetPreview.getSpringCount(),
+						m_assetPreview.getConstraintCount());
+		}
+		else
+		{
+			ImGui::Text("Graph Nodes: %zu", m_assetPreview.getNodeCount());
+			const auto& params = m_assetPreview.getDefaultParams();
+			const auto& names = m_assetPreview.getParamNames();
+			bool anyNamedOrNonZero = false;
+			for (int i = 0; i < 8; ++i)
+			{
+				if (!names[i].empty() || std::abs(params[i]) > 1e-4f)
+				{
+					anyNamedOrNonZero = true;
+					break;
+				}
+			}
+			if (anyNamedOrNonZero && ImGui::CollapsingHeader("Default Parameters", ImGuiTreeNodeFlags_DefaultOpen))
+			{
+				for (int i = 0; i < 8; ++i)
+				{
+					if (names[i].empty() && std::abs(params[i]) <= 1e-4f)
+					{
+						continue;
+					}
+					const std::string label = names[i].empty() ? ("var" + std::to_string(i)) : names[i];
+					ImGui::TextDisabled("%s: %.2f", label.c_str(), params[i]);
+				}
+			}
+		}
 	}
 
 	void InspectorView::renderGroupInspector(EditorContext& ctx, SceneOperations& sceneOps)
@@ -129,6 +322,31 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		ImGui::Spacing();
+		const bool canConvert = !ctx.isSimulating && sceneOps.canConvertGroupToCluster(g->id);
+		if (!canConvert)
+		{
+			ImGui::BeginDisabled();
+		}
+		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.50f, 0.62f, 1.0f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.58f, 0.72f, 1.0f));
+		if (ImGui::Button("Convert to Cluster...", ImVec2(-1.0f, 26.0f)))
+		{
+			sceneOps.requestConvertGroupToCluster(g->id);
+		}
+		ImGui::PopStyleColor(2);
+		if (!canConvert)
+		{
+			ImGui::EndDisabled();
+		}
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			ImGui::SetTooltip(
+				ctx.isSimulating
+					? "Stop simulation to convert this group into a cluster asset."
+					: (canConvert ? "Save this group as a reusable .weirdcluster asset and replace it in the scene."
+								  : "Group must contain at least one entity or cluster."));
+		}
+
 		if (ImGui::Button("Ungroup (Ctrl+Shift+G)", ImVec2(-1.0f, 26.0f)))
 		{
 			sceneOps.ungroupSelected();
@@ -372,26 +590,95 @@ namespace WeirdEngine::Tools::SceneEd
 		ImGui::TextDisabled("ID: %u | Type: %s", cluster->id, cluster->type.c_str());
 		if (!cluster->assetPath.empty())
 		{
-			ImGui::TextDisabled("Asset: %s", std::filesystem::path(cluster->assetPath).filename().string().c_str());
-			float avail = ImGui::GetContentRegionAvail().x;
-			if (ImGui::Button("Edit in Cluster Editor", ImVec2(avail * 0.58f - 4.0f, 22.0f)))
+			const bool assetMissing = sceneOps.isClusterAssetMissing(cluster->id);
+			if (assetMissing)
 			{
-				toolsMgr.launchClusterEditor(cluster->assetPath);
+				ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "Asset: %s (MISSING)",
+								   std::filesystem::path(cluster->assetPath).filename().string().c_str());
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("%s", cluster->assetPath.c_str());
+				}
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.42f, 0.08f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.52f, 0.14f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.34f, 0.06f, 1.0f));
+				if (ImGui::Button("Fix Missing Asset...", ImVec2(-1.0f, 24.0f)))
+				{
+					sceneOps.requestOpenMissingAssetsModal();
+				}
+				ImGui::PopStyleColor(3);
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Reload from File", ImVec2(-1.0f, 22.0f)))
+			else
 			{
-				sceneOps.reloadCluster(cluster->id);
+				ImGui::TextDisabled("Asset: %s", std::filesystem::path(cluster->assetPath).filename().string().c_str());
+				float avail = ImGui::GetContentRegionAvail().x;
+				if (ImGui::Button("Edit in Cluster Editor", ImVec2(avail * 0.58f - 4.0f, 22.0f)))
+				{
+					toolsMgr.launchClusterEditor(cluster->assetPath);
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Reload from File", ImVec2(-1.0f, 22.0f)))
+				{
+					sceneOps.reloadCluster(cluster->id);
+				}
 			}
 		}
 		ImGui::Separator();
 
-		// Cluster Name
-		std::snprintf(ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf), "%s", cluster->name.c_str());
-		if (ImGui::InputText("Name", ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf)))
+		// Cluster Name (must remain unique across all clusters)
+		if (ctx.clusterNameEditId != cluster->id)
 		{
-			cluster->name = ctx.clusterNameBuf;
-			ctx.isSceneDirty = true;
+			std::snprintf(ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf), "%s", cluster->name.c_str());
+			ctx.clusterNameEditId = cluster->id;
+			ctx.clusterNameConflict = false;
+		}
+
+		ImGui::InputText("Name", ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf));
+		const std::string draftName = ctx.clusterNameBuf;
+		const bool isDuplicate = !draftName.empty() && [&]()
+		{
+			for (const auto& c : ctx.services->clusters().getAll())
+			{
+				if (c.id != cluster->id && c.name == draftName)
+				{
+					return true;
+				}
+			}
+			return false;
+		}();
+
+		if (ImGui::IsItemEdited())
+		{
+			if (!draftName.empty() && !isDuplicate)
+			{
+				cluster->name = draftName;
+				ctx.clusterNameConflict = false;
+				ctx.isSceneDirty = true;
+			}
+			else
+			{
+				ctx.clusterNameConflict = true;
+			}
+		}
+		else if (!ImGui::IsItemActive())
+		{
+			if (ctx.clusterNameConflict || draftName != cluster->name)
+			{
+				std::snprintf(ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf), "%s", cluster->name.c_str());
+				ctx.clusterNameConflict = false;
+			}
+		}
+
+		if (ctx.clusterNameConflict)
+		{
+			if (draftName.empty())
+			{
+				ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Cluster name cannot be empty.");
+			}
+			else
+			{
+				ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Name '%s' is already in use.", draftName.c_str());
+			}
 		}
 
 		// Reset Cluster Button
@@ -447,21 +734,59 @@ namespace WeirdEngine::Tools::SceneEd
 		ImGui::Spacing();
 		if (ImGui::CollapsingHeader("Materials", ImGuiTreeNodeFlags_DefaultOpen))
 		{
-			// Collect unique materials used across member entities
-			std::map<uint16_t, int> usedMaterials;
-			for (Entity e : cluster->entities)
+			// Ensure source material defaults are captured BEFORE any Quick Assign mutation
+			const auto& restData = sceneOps.getOrCreateClusterRestData(*cluster);
+
+			struct ClusterMaterialGroup
 			{
-				if (ctx.registry->hasComponent<Shape>(e))
+				int count = 0;
+				bool hasCurrent = false;
+				bool isMixed = false;
+				uint16_t currentMaterial = 0;
+			};
+
+			// Group member entities by their original asset (or pre-edit fallback) material slot
+			std::map<uint16_t, ClusterMaterialGroup> materialGroups;
+			bool anyMaterialModified = false;
+			for (size_t idx = 0; idx < cluster->entities.size(); ++idx)
+			{
+				Entity e = cluster->entities[idx];
+				const auto srcDef =
+					MaterialEditorView::resolveClusterEntitySourceMaterials(*cluster, restData, e, idx, *ctx.registry);
+				auto record = [&](uint16_t srcMat, uint16_t curMat, uint32_t overrideFlag)
 				{
-					usedMaterials[ctx.registry->getComponent<Shape>(e).material]++;
+					auto& group = materialGroups[srcMat];
+					group.count++;
+					if (!group.hasCurrent)
+					{
+						group.hasCurrent = true;
+						group.currentMaterial = curMat;
+					}
+					else if (group.currentMaterial != curMat)
+					{
+						group.isMixed = true;
+					}
+					if (curMat != srcMat ||
+						(restData.hasAssetMaterialDefaults && (cluster->getOverrides(e) & overrideFlag) != 0))
+					{
+						anyMaterialModified = true;
+					}
+				};
+
+				if (srcDef.hasShape)
+				{
+					record(srcDef.shapeMaterial, ctx.registry->getComponent<Shape>(e).material,
+						   ClusterOverrideFlag::ShapeMaterial);
 				}
-				if (ctx.registry->hasComponent<Dot>(e))
+				if (srcDef.hasDot)
 				{
-					usedMaterials[static_cast<uint16_t>(ctx.registry->getComponent<Dot>(e).materialId)]++;
+					record(srcDef.dotMaterial, static_cast<uint16_t>(ctx.registry->getComponent<Dot>(e).materialId),
+						   ClusterOverrideFlag::DotMaterial);
 				}
-				if (ctx.registry->hasComponent<TextRenderer>(e))
+				if (srcDef.hasText)
 				{
-					usedMaterials[ctx.registry->getComponent<TextRenderer>(e).material]++;
+					record(srcDef.textMaterial, ctx.registry->getComponent<TextRenderer>(e).material,
+						   ClusterOverrideFlag::TextMaterial);
 				}
 			}
 
@@ -493,29 +818,45 @@ namespace WeirdEngine::Tools::SceneEd
 
 			ImGui::Spacing();
 
-			// 2. Used Materials in cluster & individual remapping
-			if (usedMaterials.empty())
+			// 2. Source Material Slots in cluster & individual remapping
+			if (materialGroups.empty())
 			{
 				ImGui::TextDisabled("No shapes with materials in cluster.");
 			}
 			else
 			{
-				ImGui::Text("Used Materials (%zu):", usedMaterials.size());
-				for (const auto& [matId, count] : usedMaterials)
+				ImGui::Text("Material Slots (%zu):", materialGroups.size());
+				for (const auto& [srcMatId, group] : materialGroups)
 				{
-					ImGui::PushID(static_cast<int>(matId));
-					const auto& srcMat = ctx.services->materials2D().get(matId);
+					ImGui::PushID(static_cast<int>(srcMatId));
+					const auto& srcMat = ctx.services->materials2D().get(srcMatId);
 					ImGui::ColorButton(
 						"##src_swatch", ImVec4(srcMat.color.r, srcMat.color.g, srcMat.color.b, srcMat.color.a),
 						ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(18.0f, 18.0f));
+					if (ImGui::IsItemHovered())
+					{
+						ImGui::SetTooltip("Original slot: [%d] %s", static_cast<int>(srcMatId),
+										  MaterialEditorView::getMaterialName(srcMatId, ctx).c_str());
+					}
 					ImGui::SameLine();
 					std::string srcLabel =
-						MaterialEditorView::getMaterialName(matId, ctx) + " (" + std::to_string(count) + ")";
+						MaterialEditorView::getMaterialName(srcMatId, ctx) + " (" + std::to_string(group.count) + ")";
 					ImGui::TextUnformatted(srcLabel.c_str());
 
 					ImGui::SameLine();
-					ImGui::SetNextItemWidth(120.0f);
-					std::string comboPreview = MaterialEditorView::getMaterialName(matId, ctx);
+					ImGui::TextDisabled("->");
+					ImGui::SameLine();
+					if (!group.isMixed)
+					{
+						const auto& curMat = ctx.services->materials2D().get(group.currentMaterial);
+						ImGui::ColorButton(
+							"##cur_swatch", ImVec4(curMat.color.r, curMat.color.g, curMat.color.b, curMat.color.a),
+							ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(14.0f, 14.0f));
+						ImGui::SameLine();
+					}
+					ImGui::SetNextItemWidth((std::max)(90.0f, ImGui::GetContentRegionAvail().x));
+					std::string comboPreview =
+						group.isMixed ? "Mixed" : MaterialEditorView::getMaterialName(group.currentMaterial, ctx);
 					if (ImGui::BeginCombo("##remap_combo", comboPreview.c_str()))
 					{
 						for (int t = 0; t < 16; ++t)
@@ -527,13 +868,15 @@ namespace WeirdEngine::Tools::SceneEd
 								ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(14.0f, 14.0f));
 							ImGui::SameLine();
 							std::string tName = MaterialEditorView::getMaterialName(static_cast<uint16_t>(t), ctx);
-							bool isSelected = (matId == static_cast<uint16_t>(t));
+							bool isSelected = !group.isMixed && (group.currentMaterial == static_cast<uint16_t>(t));
 							if (ImGui::Selectable(tName.c_str(), isSelected))
 							{
-								if (static_cast<uint16_t>(t) != matId)
+								const uint16_t targetMat = static_cast<uint16_t>(t);
+								if (group.isMixed || targetMat != group.currentMaterial ||
+									(restData.hasAssetMaterialDefaults && targetMat == srcMatId))
 								{
-									MaterialEditorView::reassignClusterMaterial(*cluster, matId,
-																				static_cast<uint16_t>(t), ctx);
+									MaterialEditorView::reassignClusterMaterial(*cluster, restData, srcMatId, targetMat,
+																				ctx);
 								}
 							}
 							if (isSelected)
@@ -545,6 +888,17 @@ namespace WeirdEngine::Tools::SceneEd
 						ImGui::EndCombo();
 					}
 					ImGui::PopID();
+				}
+			}
+
+			if (anyMaterialModified)
+			{
+				ImGui::Spacing();
+				const char* resetLabel =
+					restData.hasAssetMaterialDefaults ? "Reset Materials to Asset Defaults" : "Reset Materials";
+				if (ImGui::Button(resetLabel, ImVec2(-1.0f, 22.0f)))
+				{
+					MaterialEditorView::resetClusterMaterials(*cluster, restData, ctx);
 				}
 			}
 
@@ -720,6 +1074,7 @@ namespace WeirdEngine::Tools::SceneEd
 						ctx.simulation2D->setPosition(ctx.registry->getComponent<RigidBody2D>(e).simulationId,
 													  vec2(p[0], p[1]));
 					}
+					ShapeBindingSystem::update(*ctx.registry);
 					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::Position);
 					ctx.isSceneDirty = true;
 				}
@@ -729,6 +1084,7 @@ namespace WeirdEngine::Tools::SceneEd
 				{
 					t.rotation = vec3(r[0], r[1], r[2]);
 					ctx.registry->setComponentDirty(t);
+					ShapeBindingSystem::update(*ctx.registry);
 					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::Rotation);
 					ctx.isSceneDirty = true;
 				}
@@ -754,243 +1110,169 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 		}
 
-		// 4. Shape Component
+		// 4. Shape Component & Parameter Bindings (shared widgets)
 		if (ctx.registry->hasComponent<Shape>(e))
 		{
-			if (ImGui::CollapsingHeader("Shape", ImGuiTreeNodeFlags_DefaultOpen))
+			const std::string missingShapePath = sceneOps.getMissingShapeAssetPath(e, false);
+			if (!missingShapePath.empty())
 			{
-				auto& s = ctx.registry->getComponent<Shape>(e);
-
-				// Shape Type / Custom Asset
-				if (const auto* customShapeInfo = ctx.services->shapes().getCustomShapeData(s.distanceFieldId))
+				ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "Missing Shape Asset: %s",
+								   std::filesystem::path(missingShapePath).filename().string().c_str());
+				if (ImGui::IsItemHovered())
 				{
-					std::string relPath = ctx.services->resources().makePortableAssetPath(customShapeInfo->filePath);
-					ImGui::Text("Custom Asset: %s", relPath.c_str());
+					ImGui::SetTooltip("%s", missingShapePath.c_str());
 				}
-				else if (s.distanceFieldId < DefaultShapes::COUNT_2D)
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.42f, 0.08f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.88f, 0.52f, 0.14f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.34f, 0.06f, 1.0f));
+				if (ImGui::Button("Fix Missing Asset...", ImVec2(-1.0f, 24.0f)))
 				{
-					static const char* builtin2DNames[] = {
-#define WEIRD_INSPECTOR_SHAPE_NAME(Name, params, expr) #Name,
-						WEIRD_BUILTIN_SHAPES_2D(WEIRD_INSPECTOR_SHAPE_NAME)
-#undef WEIRD_INSPECTOR_SHAPE_NAME
-					};
-					int shapeIdx = static_cast<int>(s.distanceFieldId);
-					if (ImGui::Combo("Shape Type", &shapeIdx, builtin2DNames, IM_ARRAYSIZE(builtin2DNames)))
-					{
-						s.distanceFieldId = static_cast<uint16_t>(shapeIdx);
-						ctx.registry->setComponentDirty(s);
-						ctx.worldRenderContext->shapesNeedUpdate = true;
-						ctx.isSceneDirty = true;
-					}
+					sceneOps.requestOpenMissingAssetsModal();
 				}
-				else if (const char* builtinName = BuiltinShapes::toName(s.distanceFieldId))
-				{
-					ImGui::Text("Built-in Shape: %s", builtinName);
-				}
-
-				// CSG Combination
-				const char* combos[] = {"Addition", "Subtraction", "Intersection", "SmoothAddition",
-										"SmoothSubtraction"};
-				int combIdx = static_cast<int>(s.combination);
-				if (ImGui::Combo("CSG Mode", &combIdx, combos, IM_ARRAYSIZE(combos)))
-				{
-					s.combination = static_cast<CombinationType>(combIdx);
-					ctx.registry->setComponentDirty(s);
-					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeCombination);
-					ctx.worldRenderContext->shapesNeedUpdate = true;
-					ctx.isSceneDirty = true;
-				}
-
-				if (combIdx >= 3)
-				{
-					if (ImGui::SliderFloat("Smooth Factor", &s.smoothFactor, 0.01f, 10.0f))
-					{
-						s.smoothFactor = std::max(0.01f, s.smoothFactor);
-						ctx.registry->setComponentDirty(s);
-						ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeSmoothFactor);
-						ctx.worldRenderContext->shapesNeedUpdate = true;
-						ctx.isSceneDirty = true;
-					}
-				}
-
-				// Material ID
-				if (MaterialEditorView::renderMaterialSelector("Material Slot", s.material, ctx))
-				{
-					ctx.registry->setComponentDirty(s);
-					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeMaterial);
-					ctx.worldRenderContext->shapesNeedUpdate = true;
-					ctx.isSceneDirty = true;
-				}
-
-				// Layer & CSG Evaluation Order
-				{
-					bool isGlobal = (s.layer == Shape::GLOBAL_LAYER);
-					if (ImGui::Checkbox("Global Layer", &isGlobal))
-					{
-						sceneOps.setShapeLayer(e, isGlobal ? Shape::GLOBAL_LAYER : 0);
-					}
-					if (ImGui::IsItemHovered())
-					{
-						ImGui::SetTooltip("Applies across all layers after regular layers are composited.");
-					}
-
-					if (!isGlobal)
-					{
-						if (ctx.layerEditEntity != e)
-						{
-							ctx.layerEditEntity = e;
-							ctx.layerEditValue = static_cast<int>(s.layer);
-						}
-
-						const bool layerChanged = ImGui::InputInt("Layer", &ctx.layerEditValue, 1, 1);
-						const bool layerActive = ImGui::IsItemActive();
-						if (ImGui::IsItemDeactivatedAfterEdit() || (layerChanged && !layerActive))
-						{
-							ctx.layerEditValue =
-								std::clamp(ctx.layerEditValue, 0, static_cast<int>(Shape::GLOBAL_LAYER) - 1);
-							sceneOps.setShapeLayer(e, static_cast<uint16_t>(ctx.layerEditValue));
-						}
-						else if (!layerActive)
-						{
-							ctx.layerEditValue = static_cast<int>(s.layer);
-						}
-
-						if (ImGui::IsItemHovered())
-						{
-							ImGui::SetTooltip("Shapes on the same layer combine via CSG. Higher layers draw on top of "
-											  "lower layers.");
-						}
-					}
-
-					auto layerShapes = sceneOps.getShapesInLayer(s.layer);
-					auto posIt = std::find(layerShapes.begin(), layerShapes.end(), e);
-					const size_t pos =
-						(posIt != layerShapes.end()) ? static_cast<size_t>(posIt - layerShapes.begin()) : 0;
-					const size_t total = layerShapes.size();
-					const bool canMoveUp = (pos > 0);
-					const bool canMoveDown = (total > 0 && pos + 1 < total);
-
-					ImGui::Text("Order in Layer: %zu / %zu", total > 0 ? (pos + 1) : 0, total);
-					if (ImGui::IsItemHovered())
-					{
-						ImGui::SetTooltip("CSG evaluation order within this layer (earlier shapes evaluate first). "
-										  "You can also drag shapes in the Hierarchy to reorder.");
-					}
-
-					float avail = ImGui::GetContentRegionAvail().x;
-					float btnW = (avail - 12.0f) * 0.25f;
-
-					if (!canMoveUp)
-						ImGui::BeginDisabled();
-					if (ImGui::Button("First##OrderFirst", ImVec2(btnW, 22.0f)))
-					{
-						sceneOps.moveShapeToLayerEdge(e, false);
-					}
-					ImGui::SameLine(0.0f, 4.0f);
-					if (ImGui::Button("Up##OrderUp", ImVec2(btnW, 22.0f)))
-					{
-						sceneOps.moveShapeOrderInLayer(e, -1);
-					}
-					if (!canMoveUp)
-						ImGui::EndDisabled();
-
-					ImGui::SameLine(0.0f, 4.0f);
-					if (!canMoveDown)
-						ImGui::BeginDisabled();
-					if (ImGui::Button("Down##OrderDown", ImVec2(btnW, 22.0f)))
-					{
-						sceneOps.moveShapeOrderInLayer(e, +1);
-					}
-					ImGui::SameLine(0.0f, 4.0f);
-					if (ImGui::Button("Last##OrderLast", ImVec2(btnW, 22.0f)))
-					{
-						sceneOps.moveShapeToLayerEdge(e, true);
-					}
-					if (!canMoveDown)
-						ImGui::EndDisabled();
-				}
-
-				// Collision
-				if (ImGui::Checkbox("Collisions Enabled", &s.hasCollisions))
-				{
-					ctx.registry->setComponentDirty(s);
-					ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeHasCollisions);
-					ctx.isSceneDirty = true;
-				}
-
-				// Parameters 0..7
-				ImGui::Text("Parameters:");
-				const auto* customData = ctx.services->shapes().getCustomShapeData(s.distanceFieldId);
-				if (customData)
-				{
-					ImGui::SameLine();
-					if (ImGui::SmallButton("Reset Defaults"))
-					{
-						std::copy(customData->defaultParameters.begin(), customData->defaultParameters.end(),
-								  s.parameters);
-						ctx.registry->setComponentDirty(s);
-						ctx.worldRenderContext->shapesNeedUpdate = true;
-						ctx.isSceneDirty = true;
-					}
-					if (!customData->filePath.empty())
-					{
-						float avail = ImGui::GetContentRegionAvail().x;
-						if (ImGui::Button("Edit in Shape Editor", ImVec2(avail * 0.65f - 4.0f, 22.0f)))
-						{
-							toolsMgr.launchShapeEditor(customData->filePath);
-						}
-						ImGui::SameLine();
-						if (ImGui::Button("Reload Shape", ImVec2(-1.0f, 22.0f)))
-						{
-							sceneOps.reloadCustomShape(customData->filePath);
-						}
-					}
-				}
-
-				for (int p = 0; p < 8; ++p)
-				{
-					std::string paramLabel = "Param " + std::to_string(p);
-					if (const char* builtinLabel = getDefaultShapeParamLabel(s.distanceFieldId, p))
-					{
-						paramLabel = builtinLabel;
-					}
-					else if (customData && !customData->parameterNames[p].empty())
-					{
-						paramLabel = customData->parameterNames[p];
-					}
-
-					float oldVal = s.parameters[p];
-					if (ImGui::DragFloat(paramLabel.c_str(), &s.parameters[p], 0.05f))
-					{
-						float delta = s.parameters[p] - oldVal;
-						if (ctx.registry->hasComponent<Transform>(e))
-						{
-							auto& t = ctx.registry->getComponent<Transform>(e);
-							if (p == 0 && s.distanceFieldId != DefaultShapes::Line)
-							{
-								t.position.x += delta;
-								ctx.registry->setComponentDirty(t);
-							}
-							else if (p == 1 && s.distanceFieldId != DefaultShapes::Line)
-							{
-								t.position.y += delta;
-								ctx.registry->setComponentDirty(t);
-							}
-						}
-						ctx.registry->setComponentDirty(s);
-						ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeParameters);
-						ctx.isSceneDirty = true;
-					}
-				}
-
-				if (ImGui::Button("Remove Shape", ImVec2(-1.0f, 22.0f)))
-				{
-					ctx.registry->getComponentManager<Shape>()->removeData(e);
-					ctx.registry->freeRemovedComponents();
-					ctx.worldRenderContext->shapesNeedUpdate = true;
-					ctx.isSceneDirty = true;
-				}
+				ImGui::PopStyleColor(3);
 			}
+
+			ctx.shapeInspectorState.layerEditEntity = ctx.layerEditEntity;
+			ctx.shapeInspectorState.layerEditValue = ctx.layerEditValue;
+
+			Shared::ShapeInspectorCallbacks shapeCb;
+			shapeCb.onModified = [&](uint32_t overrideFlags)
+			{
+				if (overrideFlags != ClusterOverrideFlag::None)
+				{
+					ctx.services->clusters().markEntityOverride(e, overrideFlags);
+				}
+				ctx.isSceneDirty = true;
+			};
+			shapeCb.onEditCustomShape = [&](const std::string& filePath) { toolsMgr.launchShapeEditor(filePath); };
+			shapeCb.onReloadCustomShape = [&](const std::string& filePath) { sceneOps.reloadCustomShape(filePath); };
+			shapeCb.onRemoveShape = [&](Entity ent)
+			{
+				ctx.registry->getComponentManager<Shape>()->removeData(ent);
+				ctx.registry->freeRemovedComponents();
+				ctx.worldRenderContext->shapesNeedUpdate = true;
+				ctx.isSceneDirty = true;
+			};
+			shapeCb.onSetLayer = [&](Entity ent, uint16_t newLayer) { sceneOps.setShapeLayer(ent, newLayer); };
+			shapeCb.onMoveOrder = [&](Entity ent, int delta) { sceneOps.moveShapeOrderInLayer(ent, delta); };
+			shapeCb.onMoveToEdge = [&](Entity ent, bool toEnd) { sceneOps.moveShapeToLayerEdge(ent, toEnd); };
+
+			Shared::renderShapeInspector(e, *ctx.registry, *ctx.services, *ctx.worldRenderContext,
+										 ctx.shapeInspectorState, shapeCb);
+
+			ctx.layerEditEntity = ctx.shapeInspectorState.layerEditEntity;
+			ctx.layerEditValue = ctx.shapeInspectorState.layerEditValue;
+
+			Shared::ShapeBindingInspectorCallbacks bindCb;
+			bindCb.onModified = [&]()
+			{
+				ctx.services->clusters().markEntityOverride(e, ClusterOverrideFlag::ShapeParamBindings);
+				ctx.isSceneDirty = true;
+			};
+			bindCb.onStartViewportPick = [&](const Shared::ShapeBindingPickRequest& req)
+			{
+				if (ctx.isSimulating)
+				{
+					return;
+				}
+				ctx.clearDragState();
+				ctx.clearBoxSelectState();
+				ctx.bindingPick = req;
+			};
+			bindCb.getCandidates = [&]() -> std::vector<Shared::ShapeBindingCandidate>
+			{
+				std::vector<Shared::ShapeBindingCandidate> result;
+				const Entity camEntity = ctx.services->render().getCameraEntity();
+				auto* ownerCluster = ctx.services->clusters().getClusterForEntity(e);
+
+				auto appendCandidate = [&](Entity cand)
+				{
+					if (cand == camEntity || cand == e || !ctx.registry->isEntityAlive(cand) ||
+						!ctx.registry->hasComponent<Transform>(cand) ||
+						ctx.services->serialization().isBlacklisted(cand))
+						return;
+					auto* candCluster = ctx.services->clusters().getClusterForEntity(cand);
+					std::string label = sceneOps.formatEntityLabel(cand, candCluster ? candCluster : ownerCluster);
+					if (label.rfind("Entity ", 0) == 0 && ctx.registry->hasComponent<Dot>(cand))
+					{
+						label = "Dot (" + label + ")";
+					}
+					if (candCluster && candCluster != ownerCluster && !candCluster->name.empty())
+					{
+						label = candCluster->name + " / " + label;
+					}
+					result.push_back({cand, std::move(label)});
+				};
+
+				std::unordered_set<Entity> added;
+				if (ownerCluster)
+				{
+					for (Entity member : ownerCluster->entities)
+					{
+						if (added.insert(member).second)
+							appendCandidate(member);
+					}
+				}
+				auto tArr = ctx.registry->getComponentArray<Transform>();
+				if (tArr)
+				{
+					for (size_t i = 0; i < tArr->getSize(); ++i)
+					{
+						Entity cand = tArr->getEntityAtIdx(i);
+						if (added.insert(cand).second)
+							appendCandidate(cand);
+					}
+				}
+				return result;
+			};
+			bindCb.getShapeCandidates = [&]() -> std::vector<Shared::ShapeBindingCandidate>
+			{
+				std::vector<Shared::ShapeBindingCandidate> result;
+				const Entity camEntity = ctx.services->render().getCameraEntity();
+				auto* ownerCluster = ctx.services->clusters().getClusterForEntity(e);
+
+				auto appendCandidate = [&](Entity cand)
+				{
+					if (cand == camEntity || cand == e || !ctx.registry->isEntityAlive(cand) ||
+						!ctx.registry->hasComponent<Shape>(cand) || ctx.services->serialization().isBlacklisted(cand))
+						return;
+					auto* candCluster = ctx.services->clusters().getClusterForEntity(cand);
+					std::string label = sceneOps.formatEntityLabel(cand, candCluster ? candCluster : ownerCluster);
+					if (label.rfind("Entity ", 0) == 0)
+					{
+						const auto& cs = ctx.registry->getComponent<Shape>(cand);
+						label = Shared::getShapeDisplayName(cs, ctx.services->shapes()) + " (" + label + ")";
+					}
+					if (candCluster && candCluster != ownerCluster && !candCluster->name.empty())
+					{
+						label = candCluster->name + " / " + label;
+					}
+					result.push_back({cand, std::move(label)});
+				};
+
+				std::unordered_set<Entity> added;
+				if (ownerCluster)
+				{
+					for (Entity member : ownerCluster->entities)
+					{
+						if (added.insert(member).second)
+							appendCandidate(member);
+					}
+				}
+				auto sArr = ctx.registry->getComponentArray<Shape>();
+				if (sArr)
+				{
+					for (size_t i = 0; i < sArr->getSize(); ++i)
+					{
+						Entity cand = sArr->getEntityAtIdx(i);
+						if (added.insert(cand).second)
+							appendCandidate(cand);
+					}
+				}
+				return result;
+			};
+
+			Shared::renderShapeBindingInspector(e, *ctx.registry, *ctx.services, &ctx.bindingPick, bindCb);
 		}
 
 		// 5. RigidBody2D Component
@@ -1556,11 +1838,12 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			std::string compName = ctx.registry->getComponentName(compID);
 
-			if (compName == "Transform" || compName == "Shape" || compName == "RigidBody2D" || compName == "Dot" ||
-				compName == "UIDot" || compName == "UIShape" || compName == "Spring" ||
-				compName == "DistanceConstraint" || compName == "Light2DComponent" || compName == "TextRenderer" ||
-				compName == "UITextRenderer" || compName == "Camera" || compName == "ShapeButton" ||
-				compName == "ShapeToggle" || compName == "FlyMovement" || compName == "FlyMovement2D")
+			if (compName == "Transform" || compName == "Shape" || compName == "ShapeParamBindings" ||
+				compName == "RigidBody2D" || compName == "Dot" || compName == "UIDot" || compName == "UIShape" ||
+				compName == "Spring" || compName == "DistanceConstraint" || compName == "Light2DComponent" ||
+				compName == "TextRenderer" || compName == "UITextRenderer" || compName == "Camera" ||
+				compName == "ShapeButton" || compName == "ShapeToggle" || compName == "FlyMovement" ||
+				compName == "FlyMovement2D")
 			{
 				continue;
 			}

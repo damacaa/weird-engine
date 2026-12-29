@@ -3,8 +3,10 @@
 #include "ToolsSession.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/SceneSerializer.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-renderer/components/Light2DComponent.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <imgui.h>
@@ -97,6 +99,7 @@ namespace WeirdEngine
 		{
 			m_context.project.open(launch.path);
 			syncResourceBasePath();
+			m_sceneOps.loadLastSceneForProject();
 		}
 		else if (launch.mode == Tools::ToolLaunchRequest::Mode::OpenFile && !launch.path.empty())
 		{
@@ -129,6 +132,7 @@ namespace WeirdEngine
 		{
 			openDefaultOrActiveProject();
 			syncResourceBasePath();
+			m_sceneOps.loadLastSceneForProject();
 		}
 
 		m_sceneOps.syncAllConstraintsClusterMembership();
@@ -165,13 +169,21 @@ namespace WeirdEngine
 		if (m_context.project.isOpen() && m_context.project.getRoot().string() != prevProjectRoot)
 		{
 			services.resources().setAssetsBasePath(m_context.project.getAssetsPath().generic_string() + "/");
-			if (!prevProjectRoot.empty())
+			if (!m_sceneOps.loadLastSceneForProject() && !prevProjectRoot.empty())
 			{
 				m_sceneOps.newScene();
 			}
 		}
 		m_sceneOps.pollFileActions();
 		Tools::ToolsSession::getInstance().projectRunner().update();
+
+		const bool isWindowFocused = (SDL_GetKeyboardFocus() != nullptr);
+		if (isWindowFocused && !m_wasWindowFocused && m_context.project.isOpen())
+		{
+			m_context.project.scanAssets();
+			m_sceneOps.refreshMissingAssets(false);
+		}
+		m_wasWindowFocused = isWindowFocused;
 
 		auto now = std::chrono::steady_clock::now();
 		if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_context.lastAssetPollTime).count() >= 250)
@@ -195,6 +207,7 @@ namespace WeirdEngine
 		m_context.simulation2D = &m_simulation2D;
 		m_context.worldRenderContext = &m_2DWorldRenderContext;
 		m_context.uiRenderContext = &m_UIRenderContext;
+		m_inspector.releaseResources();
 		if (Tools::ToolsSession::getInstance().shouldPreserveSceneSessionOnExit())
 		{
 			saveSessionState();
@@ -231,24 +244,6 @@ namespace WeirdEngine
 			state.cameraPosition = m_context.registry->getComponent<Transform>(camEntity).position;
 		}
 
-		// Map old entity IDs to the sequential IDs (1..N) assigned upon SceneSerializer::load
-		std::unordered_map<Entity, uint32_t> entityRemap;
-		uint32_t nextSeqId = 1;
-		for (Entity e = 0; e < m_context.registry->getEntityCount(); ++e)
-		{
-			if (e == m_mainCamera || m_serializationBlacklist.count(e) > 0)
-				continue;
-
-			bool hasSerializedComp =
-				m_context.registry->hasComponent<Transform>(e) || m_context.registry->hasComponent<Shape>(e) ||
-				m_context.registry->hasComponent<UIShape>(e) || m_context.registry->hasComponent<Dot>(e) ||
-				m_context.registry->hasComponent<RigidBody2D>(e) || m_context.registry->hasComponent<TextRenderer>(e);
-			if (hasSerializedComp)
-			{
-				entityRemap[e] = nextSeqId++;
-			}
-		}
-
 		state.savedGroups.clear();
 		for (const auto& g : m_context.groups)
 		{
@@ -258,10 +253,9 @@ namespace WeirdEngine
 			sg.clusterIds = g.clusterIds;
 			for (Entity e : g.entities)
 			{
-				auto it = entityRemap.find(e);
-				if (it != entityRemap.end())
+				if (m_context.registry->isEntityAlive(e) && e != m_mainCamera && m_serializationBlacklist.count(e) == 0)
 				{
-					sg.entityIds.push_back(it->second);
+					sg.entityIds.push_back(static_cast<uint32_t>(e));
 				}
 			}
 			state.savedGroups.push_back(std::move(sg));
@@ -286,11 +280,19 @@ namespace WeirdEngine
 			m_context.services->resources().setAssetsBasePath(m_context.project.getAssetsPath().generic_string() + "/");
 		}
 
+		std::unordered_map<Entity, Entity> newToSaved;
 		if (!state.tempSessionFilePath.empty() && std::filesystem::exists(state.tempSessionFilePath))
 		{
 			m_sceneOps.newScene();
-			SceneSerializer::load(*this, state.tempSessionFilePath);
+			SceneSerializer::load(*this, state.tempSessionFilePath, nullptr, true, nullptr, &newToSaved, false);
+			ShapeBindingSystem::update(*m_context.registry);
 			m_sceneOps.syncAllConstraintsClusterMembership();
+		}
+		std::unordered_map<Entity, Entity> savedToNew;
+		savedToNew.reserve(newToSaved.size());
+		for (const auto& [newEnt, savedEnt] : newToSaved)
+		{
+			savedToNew[savedEnt] = newEnt;
 		}
 
 		m_context.currentScenePath = state.currentScenePath;
@@ -318,13 +320,25 @@ namespace WeirdEngine
 			EditorGroup g;
 			g.id = sg.id;
 			g.name = sg.name;
-			g.clusterIds = sg.clusterIds;
+			for (uint32_t cId : sg.clusterIds)
+			{
+				if (m_context.services->clusters().getById(cId) != nullptr &&
+					std::find(g.clusterIds.begin(), g.clusterIds.end(), cId) == g.clusterIds.end())
+				{
+					g.clusterIds.push_back(cId);
+				}
+			}
 			for (uint32_t eid : sg.entityIds)
 			{
-				Entity e = static_cast<Entity>(eid);
-				if (m_context.registry->isEntityAlive(e))
+				auto it = savedToNew.find(static_cast<Entity>(eid));
+				if (it == savedToNew.end() || !m_context.registry->isEntityAlive(it->second))
 				{
-					g.entities.push_back(e);
+					continue;
+				}
+				Entity mappedEnt = it->second;
+				if (std::find(g.entities.begin(), g.entities.end(), mappedEnt) == g.entities.end())
+				{
+					g.entities.push_back(mappedEnt);
 				}
 			}
 			m_context.nextGroupId = std::max(m_context.nextGroupId, g.id + 1);
@@ -335,6 +349,7 @@ namespace WeirdEngine
 		const bool wasDirty = m_context.isSceneDirty;
 		m_toolsMgr.pollAssetModifications();
 		m_context.isSceneDirty = wasDirty;
+		m_sceneOps.refreshMissingAssets(true);
 	}
 
 	void SceneEditor::onCustomUI(Registry& registry, ServiceProvider& services)
@@ -350,7 +365,12 @@ namespace WeirdEngine
 		renderLeftPanel();
 		m_inspector.renderInspector(m_context, m_sceneOps, m_toolsMgr);
 		m_viewport.renderBottomToolbar(m_context, m_sceneOps);
+		m_viewport.renderViewportDropTarget(m_context, m_sceneOps);
+		m_background.renderShaderEditorWindow(m_context);
 		m_viewport.renderProjectModal(m_context, m_sceneOps);
+		renderConvertGroupModal();
+		renderMissingAssetsModal();
+		m_contentBrowser.renderModals(m_context, m_sceneOps, m_toolsMgr);
 		m_viewport.renderViewportContextMenu(m_context, m_sceneOps);
 		m_viewport.handleCustomUIShortcuts(m_context, m_sceneOps);
 		m_viewport.renderViewportOverlays(m_context, m_sceneOps);
@@ -359,6 +379,349 @@ namespace WeirdEngine
 		Tools::ToolsSession::updateProjectRunnerUI(!m_context.unsavedPrompt.isOpenOrPending(),
 												   [this](std::function<void()> proceed)
 												   { m_sceneOps.saveBeforeProceed(std::move(proceed)); });
+	}
+
+	void SceneEditor::renderConvertGroupModal()
+	{
+		if (m_context.openConvertGroupToClusterModal)
+		{
+			ImGui::OpenPopup("Convert Group to Cluster");
+			m_context.openConvertGroupToClusterModal = false;
+		}
+		if (ImGui::BeginPopupModal("Convert Group to Cluster", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			const auto* g = m_sceneOps.findGroup(m_context.convertGroupTargetId);
+			if (!g)
+			{
+				ImGui::CloseCurrentPopup();
+				ImGui::EndPopup();
+				return;
+			}
+
+			ImGui::Text("Group \"%s\" (%zu entities, %zu clusters)", g->name.c_str(), g->entities.size(),
+						g->clusterIds.size());
+			ImGui::Separator();
+			ImGui::Text("Cluster asset name:");
+			const bool enterPressed =
+				ImGui::InputText("##ConvertGroupClusterName", m_context.convertGroupClusterNameBuf,
+								 sizeof(m_context.convertGroupClusterNameBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+
+			const std::filesystem::path previewPath =
+				m_sceneOps.resolveUniqueClusterAssetPath(m_context.convertGroupClusterNameBuf);
+			ImGui::TextDisabled("Will save as: %s", previewPath.filename().string().c_str());
+
+			ImGui::Spacing();
+			ImGui::Checkbox("Replace group in scene with cluster", &m_context.convertGroupReplaceInScene);
+			ImGui::Checkbox("Open in Cluster Editor", &m_context.convertGroupOpenInEditor);
+
+			ImGui::Spacing();
+			const bool canConvert = !m_context.isSimulating && m_sceneOps.canConvertGroupToCluster(g->id);
+			if (!canConvert)
+			{
+				ImGui::BeginDisabled();
+			}
+			const bool clickedConvert = ImGui::Button("Convert", ImVec2(120.0f, 0.0f));
+			if (!canConvert)
+			{
+				ImGui::EndDisabled();
+			}
+			if (canConvert && (clickedConvert || enterPressed))
+			{
+				const std::filesystem::path created = m_sceneOps.convertGroupToCluster(
+					m_context.convertGroupTargetId, m_context.convertGroupClusterNameBuf,
+					m_context.convertGroupReplaceInScene);
+				ImGui::CloseCurrentPopup();
+				if (!created.empty() && m_context.convertGroupOpenInEditor)
+				{
+					m_toolsMgr.launchClusterEditor(created.string());
+				}
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel", ImVec2(80.0f, 0.0f)))
+			{
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
+		}
+	}
+
+	void SceneEditor::renderMissingAssetsModal()
+	{
+		if (m_context.openMissingAssetsModal)
+		{
+			ImGui::OpenPopup("Fix Missing Assets");
+			m_context.openMissingAssetsModal = false;
+		}
+
+		ImGui::SetNextWindowSize(ImVec2(760.0f, 420.0f), ImGuiCond_Appearing);
+		if (ImGui::BeginPopupModal("Fix Missing Assets", nullptr, ImGuiWindowFlags_NoCollapse))
+		{
+			const size_t missingCount = m_context.missingAssets.size();
+			if (missingCount == 0)
+			{
+				ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "All scene asset references are valid.");
+			}
+			else
+			{
+				ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "%zu missing asset reference(s) found.",
+								   missingCount);
+			}
+
+			const float rescanW = 90.0f;
+			ImGui::SameLine((std::max)(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowContentRegionMax().x - rescanW));
+			if (ImGui::Button("Rescan", ImVec2(rescanW, 0.0f)))
+			{
+				m_context.project.scanAssets();
+				m_sceneOps.refreshMissingAssets(true);
+			}
+
+			ImGui::Separator();
+
+			if (!m_context.missingAssets.empty())
+			{
+				ImGui::Checkbox("Reload clusters after relinking", &m_context.relinkReloadClusters);
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("Immediately reload affected cluster instances from the new file.\n"
+									  "Scene overrides on matched entities are preserved.");
+				}
+
+				size_t readyCount = 0;
+				for (const auto& entry : m_context.missingAssets)
+				{
+					if (!entry.selectedReplacementPath.empty())
+					{
+						++readyCount;
+					}
+				}
+
+				if (readyCount > 0)
+				{
+					ImGui::SameLine(0.0f, 16.0f);
+					if (m_context.isSimulating)
+					{
+						ImGui::BeginDisabled();
+					}
+					const std::string relinkAllLabel = "Relink All Selected (" + std::to_string(readyCount) + ")";
+					if (ImGui::Button(relinkAllLabel.c_str()))
+					{
+						m_sceneOps.relinkAllSuggestedMissingAssets(m_context.relinkReloadClusters);
+					}
+					if (m_context.isSimulating)
+					{
+						ImGui::EndDisabled();
+					}
+				}
+
+				if (m_context.isSimulating)
+				{
+					ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "Stop simulation to relink or unlink assets.");
+				}
+
+				ImGui::Spacing();
+
+				const std::string assetsRootNorm =
+					m_context.project.isOpen() ? m_context.project.getAssetsPath().generic_string() : std::string();
+
+				auto formatCandidateLabel = [&](const std::string& fullPath) -> std::string
+				{
+					if (fullPath.empty())
+					{
+						return "<Select replacement...>";
+					}
+					std::error_code ec;
+					if (!assetsRootNorm.empty())
+					{
+						std::filesystem::path rel =
+							std::filesystem::relative(fullPath, m_context.project.getAssetsPath(), ec);
+						if (!ec && !rel.empty() && *rel.begin() != "..")
+						{
+							return rel.generic_string();
+						}
+					}
+					return std::filesystem::path(fullPath).filename().string();
+				};
+
+				ImGui::BeginChild("##MissingAssetsList", ImVec2(0.0f, -38.0f), true);
+				for (size_t i = 0; i < m_context.missingAssets.size(); ++i)
+				{
+					auto& entry = m_context.missingAssets[i];
+					ImGui::PushID(static_cast<int>(i));
+
+					if (entry.kind == MissingAssetKind::Cluster)
+					{
+						ImGui::TextColored(ImVec4(0.35f, 0.8f, 1.0f, 1.0f), "[Cluster]");
+					}
+					else
+					{
+						ImGui::TextColored(ImVec4(0.45f, 0.9f, 0.55f, 1.0f), "[Shape]");
+					}
+					ImGui::SameLine();
+					ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "%s", entry.assetPath.c_str());
+
+					std::string summary;
+					if (entry.kind == MissingAssetKind::Cluster)
+					{
+						const size_t n = entry.affectedClusterIds.size();
+						summary = "(" + std::to_string(n) + (n == 1 ? " cluster" : " clusters");
+						if (n == 1 && !entry.affectedLabels.empty())
+						{
+							summary += ": " + entry.affectedLabels[0];
+						}
+						summary += ")";
+					}
+					else
+					{
+						const size_t n = entry.affectedEntities.size();
+						summary = "(" + std::to_string(n) + (n == 1 ? " entity" : " entities");
+						if (n == 1 && !entry.affectedLabels.empty())
+						{
+							summary += ": " + entry.affectedLabels[0];
+						}
+						summary += ")";
+					}
+					ImGui::SameLine();
+					ImGui::TextDisabled("%s", summary.c_str());
+					if (ImGui::IsItemHovered() && ImGui::BeginTooltip())
+					{
+						ImGui::TextUnformatted(entry.assetPath.c_str());
+						if (!entry.affectedLabels.empty())
+						{
+							ImGui::Separator();
+							for (const auto& lbl : entry.affectedLabels)
+							{
+								ImGui::BulletText("%s", lbl.c_str());
+							}
+						}
+						ImGui::EndTooltip();
+					}
+
+					const float avail = ImGui::GetContentRegionAvail().x;
+					const float browseW = 74.0f;
+					const float relinkW = 64.0f;
+					const float unlinkW = (entry.kind == MissingAssetKind::Cluster) ? 64.0f : 82.0f;
+					const float spacing = ImGui::GetStyle().ItemSpacing.x;
+					const float comboW = (std::max)(140.0f, avail - (browseW + relinkW + unlinkW + spacing * 3.0f));
+
+					std::string preview = formatCandidateLabel(entry.selectedReplacementPath);
+					if (entry.isAutoSuggested && !entry.selectedReplacementPath.empty())
+					{
+						preview += " (suggested)";
+					}
+
+					ImGui::SetNextItemWidth(comboW);
+					if (ImGui::BeginCombo("##ReplacementCombo", preview.c_str()))
+					{
+						const auto& candidates = (entry.kind == MissingAssetKind::Cluster)
+													 ? m_context.project.getClusters()
+													 : m_context.project.getCustomShapes();
+						if (candidates.empty())
+						{
+							ImGui::TextDisabled("No matching assets in project");
+						}
+						else
+						{
+							for (const auto& cand : candidates)
+							{
+								const std::string candFull = cand.fullPath.string();
+								const std::string candLabel =
+									!cand.relativePath.empty() ? cand.relativePath : cand.fileName;
+								const bool isSelected = (entry.selectedReplacementPath == candFull);
+								if (ImGui::Selectable(candLabel.c_str(), isSelected))
+								{
+									entry.selectedReplacementPath = candFull;
+									entry.isAutoSuggested = false;
+								}
+								if (isSelected)
+								{
+									ImGui::SetItemDefaultFocus();
+								}
+							}
+						}
+						ImGui::EndCombo();
+					}
+
+					ImGui::SameLine();
+					if (ImGui::Button("Browse...", ImVec2(browseW, 0.0f)))
+					{
+						m_sceneOps.openBrowseMissingAssetDialog(entry.kind, entry.assetPath);
+					}
+
+					ImGui::SameLine();
+					const bool canRelink = !m_context.isSimulating && !entry.selectedReplacementPath.empty();
+					if (!canRelink)
+					{
+						ImGui::BeginDisabled();
+					}
+					const bool clickedRelink = ImGui::Button("Relink", ImVec2(relinkW, 0.0f));
+					if (!canRelink)
+					{
+						ImGui::EndDisabled();
+					}
+					if (clickedRelink)
+					{
+						const MissingAssetKind kind = entry.kind;
+						const std::string origPath = entry.assetPath;
+						const std::string newPath = entry.selectedReplacementPath;
+						m_sceneOps.relinkMissingAsset(kind, origPath, newPath, m_context.relinkReloadClusters);
+						ImGui::PopID();
+						break;
+					}
+
+					ImGui::SameLine();
+					if (m_context.isSimulating)
+					{
+						ImGui::BeginDisabled();
+					}
+					const char* unlinkLabel = (entry.kind == MissingAssetKind::Cluster) ? "Unlink" : "Use Circle";
+					const bool clickedUnlink = ImGui::Button(unlinkLabel, ImVec2(unlinkW, 0.0f));
+					if (m_context.isSimulating)
+					{
+						ImGui::EndDisabled();
+					}
+					if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+					{
+						if (entry.kind == MissingAssetKind::Cluster)
+						{
+							ImGui::SetTooltip("Keep cluster entities in scene without an external file link");
+						}
+						else
+						{
+							ImGui::SetTooltip("Fallback to built-in Circle and clear missing warning");
+						}
+					}
+					if (clickedUnlink)
+					{
+						const MissingAssetKind kind = entry.kind;
+						const std::string origPath = entry.assetPath;
+						m_sceneOps.unlinkMissingAsset(kind, origPath);
+						ImGui::PopID();
+						break;
+					}
+
+					ImGui::Spacing();
+					ImGui::Separator();
+					ImGui::Spacing();
+					ImGui::PopID();
+				}
+				ImGui::EndChild();
+			}
+
+			ImGui::Spacing();
+			if (m_context.isSceneDirty)
+			{
+				ImGui::TextDisabled("Save scene (Ctrl+S) to keep updated asset paths.");
+				ImGui::SameLine();
+			}
+			const float closeW = 90.0f;
+			ImGui::SameLine((std::max)(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowContentRegionMax().x - closeW));
+			if (ImGui::Button("Close", ImVec2(closeW, 0.0f)))
+			{
+				ImGui::CloseCurrentPopup();
+			}
+
+			ImGui::EndPopup();
+		}
 	}
 
 	void SceneEditor::renderLeftPanel()
@@ -371,7 +734,8 @@ namespace WeirdEngine
 
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
 									   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-									   ImGuiWindowFlags_NoCollapse;
+									   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+									   ImGuiWindowFlags_NoScrollWithMouse;
 
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.12f, 0.13f, 1.0f));
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
@@ -379,31 +743,59 @@ namespace WeirdEngine
 
 		if (ImGui::Begin("##LeftPanel", nullptr, flags))
 		{
-			if (ImGui::BeginTabBar("##LeftTabs"))
+			const float availH = ImGui::GetContentRegionAvail().y;
+			const float topH = (std::max)(80.0f, availH * 0.5f - 6.0f);
+
+			if (ImGui::BeginChild("##LeftHierarchyHalf", ImVec2(0.0f, topH), false))
 			{
-				if (ImGui::BeginTabItem("Assets"))
+				if (ImGui::BeginTabBar("##LeftTopTabs"))
 				{
-					m_contentBrowser.renderAssetBrowserTab(m_context, m_sceneOps, m_toolsMgr);
-					ImGui::EndTabItem();
+					if (ImGui::BeginTabItem("Hierarchy"))
+					{
+						m_hierarchy.renderHierarchyTab(m_context, m_sceneOps, m_toolsMgr);
+						ImGui::EndTabItem();
+					}
+					if (ImGui::BeginTabItem("Scenes"))
+					{
+						m_contentBrowser.renderScenesTab(m_context, m_sceneOps);
+						ImGui::EndTabItem();
+					}
+					ImGui::EndTabBar();
 				}
-				if (ImGui::BeginTabItem("Hierarchy"))
-				{
-					m_hierarchy.renderHierarchyTab(m_context, m_sceneOps, m_toolsMgr);
-					ImGui::EndTabItem();
-				}
-				ImGuiTabItemFlags matTabFlags = 0;
-				if (m_context.selectMaterialsTab)
-				{
-					matTabFlags |= ImGuiTabItemFlags_SetSelected;
-					m_context.selectMaterialsTab = false;
-				}
-				if (ImGui::BeginTabItem("Materials", nullptr, matTabFlags))
-				{
-					m_materials.renderMaterialsTab(m_context);
-					ImGui::EndTabItem();
-				}
-				ImGui::EndTabBar();
 			}
+			ImGui::EndChild();
+
+			ImGui::Separator();
+
+			if (ImGui::BeginChild("##LeftBottomTabsHalf", ImVec2(0.0f, 0.0f), false))
+			{
+				if (ImGui::BeginTabBar("##LeftBottomTabs"))
+				{
+					if (ImGui::BeginTabItem("Assets"))
+					{
+						m_contentBrowser.renderAssetBrowserTab(m_context, m_sceneOps, m_toolsMgr);
+						ImGui::EndTabItem();
+					}
+					ImGuiTabItemFlags matTabFlags = 0;
+					if (m_context.selectMaterialsTab)
+					{
+						matTabFlags |= ImGuiTabItemFlags_SetSelected;
+						m_context.selectMaterialsTab = false;
+					}
+					if (ImGui::BeginTabItem("Materials", nullptr, matTabFlags))
+					{
+						m_materials.renderMaterialsTab(m_context);
+						ImGui::EndTabItem();
+					}
+					if (ImGui::BeginTabItem("Background"))
+					{
+						m_background.renderBackgroundTab(m_context);
+						ImGui::EndTabItem();
+					}
+					ImGui::EndTabBar();
+				}
+			}
+			ImGui::EndChild();
 		}
 		ImGui::End();
 		ImGui::PopStyleVar(2);

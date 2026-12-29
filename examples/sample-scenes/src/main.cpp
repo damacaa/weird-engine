@@ -4,6 +4,8 @@
 #include "CollisionHandling.h"
 #include "CollisionScene.h"
 #include "DestroyScene.h"
+#include "EditorSceneIntegration.h"
+#include "EmptyDebugScene.h"
 #include "ImageScene.h"
 #include "InstrumentScene.h"
 #include "LifeScene.h"
@@ -19,17 +21,6 @@
 #include "weird-renderer/core/Display.h"
 
 using namespace WeirdEngine;
-
-class EmptyDebugScene : public WeirdEngine::Scene2D
-{
-private:
-public:
-	EmptyDebugScene()
-	{
-		addStartSystem(GlobalSystems::enableDebugOptionsSystem);
-		addUpdateSystem(GlobalSystems::sceneControlSystem);
-	}
-};
 
 int main(int argc, char* argv[])
 {
@@ -47,7 +38,9 @@ int main(int argc, char* argv[])
 	sceneManager.registerScene<CollisionScene>("collisions");
 	sceneManager.registerScene<ImageScene>("image");
 	sceneManager.registerScene<TetrominoScene>("tetrominoes");
-	sceneManager.registerScene<EmptyDebugScene>("empty", ASSETS_PATH "tests/example.weirdscene");
+	sceneManager.registerScene<EditorSceneIntegration>("editor-scene-integration",
+													   ASSETS_PATH "integration_example.weirdscene");
+	sceneManager.registerScene<EmptyDebugScene>("empty");
 
 	// sceneManager.registerScene<CollisionHandlingScene>("collision-handling");
 

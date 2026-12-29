@@ -995,6 +995,50 @@ namespace WeirdEngine
 			return outPosXIdx != -1 && outPosYIdx != -1;
 		}
 
+		vec2 getShapePosition2D(const Shape& s, Entity e, Registry& registry, const ShapeService& shapes)
+		{
+			if (s.distanceFieldId == DefaultShapes::Line)
+			{
+				return vec2(
+					(s.parameters[DefaultShapes::Line::StartX] + s.parameters[DefaultShapes::Line::EndX]) * 0.5f,
+					(s.parameters[DefaultShapes::Line::StartY] + s.parameters[DefaultShapes::Line::EndY]) * 0.5f);
+			}
+
+			if (s.distanceFieldId == DefaultShapes::SineWave)
+			{
+				const float x =
+					registry.hasComponent<Transform>(e) ? registry.getComponent<Transform>(e).position.x : 0.0f;
+				return vec2(x, s.parameters[DefaultShapes::SineWave::Offset]);
+			}
+
+			if (const auto* customData = shapes.getCustomShapeData(s.distanceFieldId))
+			{
+				int posXIdx = -1;
+				int posYIdx = -1;
+				bool hasNamed = false;
+				if (findCustomPosParamIndices(*customData, posXIdx, posYIdx, hasNamed))
+				{
+					return vec2(s.parameters[posXIdx], s.parameters[posYIdx]);
+				}
+				if (hasNamed && registry.hasComponent<Transform>(e))
+				{
+					return vec2(registry.getComponent<Transform>(e).position);
+				}
+			}
+
+			if (s.distanceFieldId < DefaultShapes::COUNT_2D)
+			{
+				return vec2(s.parameters[0], s.parameters[1]);
+			}
+
+			if (registry.hasComponent<Transform>(e))
+			{
+				return vec2(registry.getComponent<Transform>(e).position);
+			}
+
+			return vec2(0.0f);
+		}
+
 		// Translates and rotates any unbound position/angle parameters of a 2D shape from `centroid` by
 		// `rotation` (CCW) plus `targetOffset`. Returns true if any parameter was modified.
 		bool transformUnboundShape2D(Shape& s, vec2 centroid, vec2 targetOffset, float rotation,
@@ -1207,6 +1251,124 @@ namespace WeirdEngine
 
 		m_clusters.push_back(std::move(instance));
 		return m_clusters.back();
+	}
+
+	vec2 ClusterService::computeCentroid(const ClusterInstance& cluster) const
+	{
+		auto& registry = m_scene.m_registry;
+		const auto& shapes = m_scene.m_services.shapes();
+
+		vec2 transformCentroid(0.0f);
+		size_t transformCount = 0;
+		vec2 shapeCentroid(0.0f);
+		size_t shapeCount = 0;
+		vec2 anyShapeCentroid(0.0f);
+		size_t anyShapeCount = 0;
+
+		for (Entity e : cluster.entities)
+		{
+			if (!registry.isEntityAlive(e))
+			{
+				continue;
+			}
+
+			if (registry.hasComponent<Transform>(e))
+			{
+				transformCentroid += vec2(registry.getComponent<Transform>(e).position);
+				++transformCount;
+			}
+			else if (registry.hasComponent<Shape>(e))
+			{
+				const bool hasBindings = registry.hasComponent<ShapeParamBindings>(e) &&
+										 registry.getComponent<ShapeParamBindings>(e).hasAnyBinding();
+				if (!hasBindings)
+				{
+					const auto& s = registry.getComponent<Shape>(e);
+					const vec2 p = getShapePosition2D(s, e, registry, shapes);
+					anyShapeCentroid += p;
+					++anyShapeCount;
+					if (s.distanceFieldId != DefaultShapes::SineWave)
+					{
+						shapeCentroid += p;
+						++shapeCount;
+					}
+				}
+			}
+		}
+
+		if (transformCount > 0)
+		{
+			return transformCentroid / static_cast<float>(transformCount);
+		}
+		if (shapeCount > 0)
+		{
+			return shapeCentroid / static_cast<float>(shapeCount);
+		}
+		if (anyShapeCount > 0)
+		{
+			return anyShapeCentroid / static_cast<float>(anyShapeCount);
+		}
+		return cluster.position;
+	}
+
+	void ClusterService::moveTo(ClusterInstance& cluster, vec2 targetPosition, bool resetVelocities)
+	{
+		const vec2 currentCentroid = computeCentroid(cluster);
+		const vec2 delta = targetPosition - currentCentroid;
+		if (!resetVelocities && delta.x == 0.0f && delta.y == 0.0f)
+		{
+			return;
+		}
+
+		const bool moved = (delta.x != 0.0f || delta.y != 0.0f);
+		bool anyShapeModified = false;
+		for (Entity e : cluster.entities)
+		{
+			if (!m_scene.m_registry.isEntityAlive(e))
+			{
+				continue;
+			}
+
+			if (moved && m_scene.m_registry.hasComponent<Transform>(e))
+			{
+				auto& t = m_scene.m_registry.getComponent<Transform>(e);
+				t.position.x += delta.x;
+				t.position.y += delta.y;
+				m_scene.m_registry.setComponentDirty(t);
+			}
+
+			if (resetVelocities && m_scene.m_registry.hasComponent<RigidBody2D>(e))
+			{
+				auto& rb = m_scene.m_registry.getComponent<RigidBody2D>(e);
+				rb.velocity = vec2(0.0f);
+				rb.pendingImpulseForce = vec2(0.0f);
+				rb.pendingContinuousForce = vec2(0.0f);
+				m_scene.m_registry.setComponentDirty(rb);
+			}
+
+			if (moved && m_scene.m_registry.hasComponent<Shape>(e))
+			{
+				auto& s = m_scene.m_registry.getComponent<Shape>(e);
+				const ShapeParamBindings* bindings = m_scene.m_registry.hasComponent<ShapeParamBindings>(e)
+														 ? &m_scene.m_registry.getComponent<ShapeParamBindings>(e)
+														 : nullptr;
+				if (transformUnboundShape2D(s, currentCentroid, delta, 0.0f, m_scene.m_services.shapes(), bindings))
+				{
+					m_scene.m_registry.setComponentDirty(s);
+					anyShapeModified = true;
+				}
+			}
+		}
+
+		if (moved)
+		{
+			ShapeBindingSystem::update(m_scene.m_registry);
+			if (anyShapeModified)
+			{
+				m_scene.m_2DWorldRenderContext.shapesNeedUpdate = true;
+			}
+			cluster.position = targetPosition;
+		}
 	}
 
 	ClusterInstance* ClusterService::getById(uint32_t id)

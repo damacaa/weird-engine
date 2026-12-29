@@ -1001,56 +1001,6 @@ namespace WeirdEngine
 			}
 		}
 
-		// Restore entity names (with backwards-compatible "tags" fallback)
-		const char* namesKey = j.contains("names") ? "names" : (j.contains("tags") ? "tags" : nullptr);
-		if (namesKey && j[namesKey].is_array())
-		{
-			for (const auto& nameJ : j[namesKey])
-			{
-				if (!nameJ.contains("name") || !nameJ.contains("entityId"))
-					continue;
-				std::string name = nameJ["name"].get<std::string>();
-				Entity savedId = nameJ["entityId"].get<Entity>();
-				if (name.empty())
-					continue;
-				auto it = entityIdMap.find(savedId);
-				if (it != entityIdMap.end())
-				{
-					Entity newEntity = it->second;
-					if (outNames)
-					{
-						// Store in the caller-provided map instead of the scene
-						(*outNames)[name] = newEntity;
-					}
-					else
-					{
-						// Use service provider to keep both maps in sync
-						scene.m_services.names().setName(newEntity, name);
-					}
-				}
-			}
-		}
-
-		// Restore entity tags
-		if (j.contains("entityTags") && j["entityTags"].is_array())
-		{
-			for (const auto& item : j["entityTags"])
-			{
-				if (!item.contains("entityId") || !item.contains("tags"))
-					continue;
-				Entity savedId = item["entityId"].get<Entity>();
-				auto it = entityIdMap.find(savedId);
-				if (it != entityIdMap.end())
-				{
-					Entity newEntity = it->second;
-					for (const auto& tagJ : item["tags"])
-					{
-						scene.m_services.tags().addTag(newEntity, tagJ.get<std::string>());
-					}
-				}
-			}
-		}
-
 		// Restore physics constraints using the entity mapping (with legacy fallback)
 		if (j.contains("physics"))
 		{
@@ -1223,6 +1173,57 @@ namespace WeirdEngine
 							scene.m_registry.getComponentArray<RigidBody2D>()->setEntityDirty(e, true);
 						}
 						// The actual fix will happen in PhysicsSystem2D::update thanks to isDirty=true
+					}
+				}
+			}
+		}
+
+		// Restore entity names after physics constraints so constraint entities are in entityIdMap
+		// (with backwards-compatible "tags" fallback)
+		const char* namesKey = j.contains("names") ? "names" : (j.contains("tags") ? "tags" : nullptr);
+		if (namesKey && j[namesKey].is_array())
+		{
+			for (const auto& nameJ : j[namesKey])
+			{
+				if (!nameJ.contains("name") || !nameJ.contains("entityId"))
+					continue;
+				std::string name = nameJ["name"].get<std::string>();
+				Entity savedId = nameJ["entityId"].get<Entity>();
+				if (name.empty())
+					continue;
+				auto it = entityIdMap.find(savedId);
+				if (it != entityIdMap.end())
+				{
+					Entity newEntity = it->second;
+					if (outNames)
+					{
+						// Store in the caller-provided map instead of the scene
+						(*outNames)[name] = newEntity;
+					}
+					else
+					{
+						// Use service provider to keep both maps in sync
+						scene.m_services.names().setName(newEntity, name);
+					}
+				}
+			}
+		}
+
+		// Restore entity tags after physics constraints so constraint entities are in entityIdMap
+		if (j.contains("entityTags") && j["entityTags"].is_array())
+		{
+			for (const auto& item : j["entityTags"])
+			{
+				if (!item.contains("entityId") || !item.contains("tags"))
+					continue;
+				Entity savedId = item["entityId"].get<Entity>();
+				auto it = entityIdMap.find(savedId);
+				if (it != entityIdMap.end())
+				{
+					Entity newEntity = it->second;
+					for (const auto& tagJ : item["tags"])
+					{
+						scene.m_services.tags().addTag(newEntity, tagJ.get<std::string>());
 					}
 				}
 			}

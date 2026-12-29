@@ -49,7 +49,7 @@ namespace WeirdEngine::Tools::Shared
 	};
 
 	void applyShapeBindingPreset(Registry& reg, Entity shapeEntity, ShapeBindingPreset preset, Entity entA, Entity entB,
-								 bool keepOffset = true);
+								 bool keepOffset = true, ShapeService* shapeSvc = nullptr);
 
 	void renderShapeBindingInspector(Entity e, Registry& registry, ServiceProvider& services,
 									 const ShapeBindingPickRequest* activePick,

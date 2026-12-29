@@ -72,7 +72,7 @@ namespace WeirdEngine::Tools::Shared
 			return 0;
 		}
 
-		vec2 getShapeCurrentPos(Registry& reg, Entity shapeEntity, const Shape& s)
+		vec2 getShapeCurrentPos(Registry& reg, Entity shapeEntity, const Shape& s, ShapeService* shapeSvc)
 		{
 			if (s.distanceFieldId == DefaultShapes::Line)
 			{
@@ -84,12 +84,70 @@ namespace WeirdEngine::Tools::Shared
 			{
 				return vec2(s.parameters[0], s.parameters[1]);
 			}
+			if (shapeSvc != nullptr)
+			{
+				if (const auto* customData = shapeSvc->getCustomShapeData(s.distanceFieldId))
+				{
+					int posXIdx = -1;
+					int posYIdx = -1;
+					bool hasNamed = false;
+					findCustomShapePositionIndices(*customData, posXIdx, posYIdx, hasNamed);
+					if (posXIdx != -1 && posYIdx != -1)
+					{
+						return vec2(s.parameters[posXIdx], s.parameters[posYIdx]);
+					}
+					if (hasNamed && reg.hasComponent<Transform>(shapeEntity))
+					{
+						const auto& t = reg.getComponent<Transform>(shapeEntity);
+						return vec2(t.position.x, t.position.y);
+					}
+				}
+			}
 			if (reg.hasComponent<Transform>(shapeEntity))
 			{
 				const auto& t = reg.getComponent<Transform>(shapeEntity);
 				return vec2(t.position.x, t.position.y);
 			}
 			return vec2(s.parameters[0], s.parameters[1]);
+		}
+
+		void resolvePresetSlotIndices(const Shape& s, ShapeService* shapeSvc, int& outPosXIdx, int& outPosYIdx,
+									  int& outAngleIdx)
+		{
+			outPosXIdx = 0;
+			outPosYIdx = 1;
+			outAngleIdx = -1;
+
+			if (s.distanceFieldId == DefaultShapes::Box || s.distanceFieldId == DefaultShapes::Triangle ||
+				s.distanceFieldId == DefaultShapes::Ramp)
+			{
+				outAngleIdx = 5;
+				return;
+			}
+
+			if (shapeSvc == nullptr)
+			{
+				return;
+			}
+
+			if (const auto* customData = shapeSvc->getCustomShapeData(s.distanceFieldId))
+			{
+				int posXIdx = -1;
+				int posYIdx = -1;
+				bool hasNamed = false;
+				findCustomShapePositionIndices(*customData, posXIdx, posYIdx, hasNamed);
+				if (posXIdx != -1 && posYIdx != -1)
+				{
+					outPosXIdx = posXIdx;
+					outPosYIdx = posYIdx;
+				}
+				else if (hasNamed)
+				{
+					outPosXIdx = -1;
+					outPosYIdx = -1;
+				}
+				outAngleIdx = findCustomShapeAngleIndex(*customData);
+			}
 		}
 
 		std::string findCandidateLabel(const std::vector<ShapeBindingCandidate>& candidates, Entity e)
@@ -177,7 +235,7 @@ namespace WeirdEngine::Tools::Shared
 	} // namespace
 
 	void applyShapeBindingPreset(Registry& reg, Entity shapeEntity, ShapeBindingPreset preset, Entity entA, Entity entB,
-								 bool keepOffset)
+								 bool keepOffset, ShapeService* shapeSvc)
 	{
 		if (!reg.isEntityAlive(shapeEntity) || !reg.hasComponent<Shape>(shapeEntity) || entA == INVALID_ENTITY)
 		{
@@ -189,7 +247,12 @@ namespace WeirdEngine::Tools::Shared
 							 ? reg.getComponent<ShapeParamBindings>(shapeEntity)
 							 : reg.addComponent<ShapeParamBindings>(shapeEntity);
 
-		const vec2 shapePos = getShapeCurrentPos(reg, shapeEntity, s);
+		const vec2 shapePos = getShapeCurrentPos(reg, shapeEntity, s, shapeSvc);
+		int posXIdx = 0;
+		int posYIdx = 1;
+		int angleIdx = -1;
+		resolvePresetSlotIndices(s, shapeSvc, posXIdx, posYIdx, angleIdx);
+
 		vec2 posA(0.0f);
 		if (reg.isEntityAlive(entA) && reg.hasComponent<Transform>(entA))
 		{
@@ -215,9 +278,13 @@ namespace WeirdEngine::Tools::Shared
 			}
 			case ShapeBindingPreset::AttachDot:
 			{
+				if (posXIdx == -1 || posYIdx == -1)
+					return;
 				const vec2 off = keepOffset ? (shapePos - posA) : vec2(0.0f);
-				bindings.slots[0] = {entA, INVALID_ENTITY, ShapeParamBindingSource::PosX, 0, 0, off.x, 0.0f, 1.0f};
-				bindings.slots[1] = {entA, INVALID_ENTITY, ShapeParamBindingSource::PosY, 0, 0, off.y, 0.0f, 1.0f};
+				bindings.slots[static_cast<size_t>(posXIdx)] = {
+					entA, INVALID_ENTITY, ShapeParamBindingSource::PosX, 0, 0, off.x, 0.0f, 1.0f};
+				bindings.slots[static_cast<size_t>(posYIdx)] = {
+					entA, INVALID_ENTITY, ShapeParamBindingSource::PosY, 0, 0, off.y, 0.0f, 1.0f};
 				break;
 			}
 			case ShapeBindingPreset::BoneRight:
@@ -225,31 +292,39 @@ namespace WeirdEngine::Tools::Shared
 			{
 				if (entB == INVALID_ENTITY)
 					return;
-				const vec2 d = posB - posA;
-				const float len = glm::length(d);
-				if (keepOffset && len > 1e-5f)
+				if (posXIdx == -1 && posYIdx == -1 && angleIdx == -1)
+					return;
+				if (posXIdx != -1 && posYIdx != -1)
 				{
-					const vec2 right = d / len;
-					const vec2 up(-right.y, right.x);
-					const vec2 rel = shapePos - posA;
-					const float localX = glm::dot(rel, right);
-					const float localY = glm::dot(rel, up);
-					bindings.slots[0] = {entA, entB, ShapeParamBindingSource::LocalPosX, 0, 0, localX, localY, 1.0f};
-					bindings.slots[1] = {entA, entB, ShapeParamBindingSource::LocalPosY, 0, 0, localX, localY, 1.0f};
-				}
-				else
-				{
-					bindings.slots[0] = {entA, entB, ShapeParamBindingSource::MidPosX, 0, 0, 0.0f, 0.0f, 0.5f};
-					bindings.slots[1] = {entA, entB, ShapeParamBindingSource::MidPosY, 0, 0, 0.0f, 0.0f, 0.5f};
+					const vec2 d = posB - posA;
+					const float len = glm::length(d);
+					if (keepOffset && len > 1e-5f)
+					{
+						const vec2 right = d / len;
+						const vec2 up(-right.y, right.x);
+						const vec2 rel = shapePos - posA;
+						const float localX = glm::dot(rel, right);
+						const float localY = glm::dot(rel, up);
+						bindings.slots[static_cast<size_t>(posXIdx)] = {
+							entA, entB, ShapeParamBindingSource::LocalPosX, 0, 0, localX, localY, 1.0f};
+						bindings.slots[static_cast<size_t>(posYIdx)] = {
+							entA, entB, ShapeParamBindingSource::LocalPosY, 0, 0, localX, localY, 1.0f};
+					}
+					else
+					{
+						bindings.slots[static_cast<size_t>(posXIdx)] = {
+							entA, entB, ShapeParamBindingSource::MidPosX, 0, 0, 0.0f, 0.0f, 0.5f};
+						bindings.slots[static_cast<size_t>(posYIdx)] = {
+							entA, entB, ShapeParamBindingSource::MidPosY, 0, 0, 0.0f, 0.0f, 0.5f};
+					}
 				}
 
-				if (s.distanceFieldId == DefaultShapes::Box || s.distanceFieldId == DefaultShapes::Triangle ||
-					s.distanceFieldId == DefaultShapes::Ramp)
+				if (angleIdx != -1)
 				{
 					const ShapeParamBindingSource angleSrc = (preset == ShapeBindingPreset::BoneRight)
 																 ? ShapeParamBindingSource::AngleFromRight
 																 : ShapeParamBindingSource::AngleFromUp;
-					bindings.slots[5] = {entA, entB, angleSrc, 0, 0, 0.0f, 0.0f, 1.0f};
+					bindings.slots[static_cast<size_t>(angleIdx)] = {entA, entB, angleSrc, 0, 0, 0.0f, 0.0f, 1.0f};
 				}
 				break;
 			}
@@ -345,7 +420,8 @@ namespace WeirdEngine::Tools::Shared
 				}
 				if (cb.onBeforeEdit)
 					cb.onBeforeEdit();
-				applyShapeBindingPreset(registry, e, preset, s_presetEntA, s_presetEntB, s_keepOffset);
+				applyShapeBindingPreset(registry, e, preset, s_presetEntA, s_presetEntB, s_keepOffset,
+										&services.shapes());
 				if (cb.onModified)
 					cb.onModified();
 			}
@@ -697,7 +773,7 @@ namespace WeirdEngine::Tools::Shared
 										cb.onBeforeEdit();
 									const vec2 right = d / len;
 									const vec2 up(-right.y, right.x);
-									const vec2 rel = getShapeCurrentPos(registry, e, s) - pA;
+									const vec2 rel = getShapeCurrentPos(registry, e, s, &services.shapes()) - pA;
 									slot.offset = glm::dot(rel, right);
 									slot.offsetY = glm::dot(rel, up);
 									registry.setComponentDirty(*bindings);

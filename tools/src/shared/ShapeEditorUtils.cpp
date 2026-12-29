@@ -420,6 +420,19 @@ namespace WeirdEngine::Tools::Shared
 		}
 	}
 
+	int findCustomShapeAngleIndex(const CustomShapeData& customData)
+	{
+		for (int p = 0; p < 8; ++p)
+		{
+			const std::string nameLower = toLowerAscii(customData.parameterNames[p]);
+			if (nameLower == "angle" || nameLower == "rot" || nameLower == "rotation")
+			{
+				return p;
+			}
+		}
+		return -1;
+	}
+
 	void offsetShapeParameters(Shape& s, ShapeService& shapeSvc, vec2 deltaOffset)
 	{
 		if (s.distanceFieldId == DefaultShapes::Line)

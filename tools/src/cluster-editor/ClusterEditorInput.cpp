@@ -1408,7 +1408,7 @@ namespace WeirdEngine::Tools
 		{
 			pushUndoState();
 			Shared::applyShapeBindingPreset(*m_tempRegistry, m_bindingPick.shapeEntity, m_bindingPick.preset, hit,
-											INVALID_ENTITY, m_bindingPick.keepOffset);
+											INVALID_ENTITY, m_bindingPick.keepOffset, &m_tempSvc->shapes());
 			m_bindingPick = {};
 			return;
 		}
@@ -1423,7 +1423,8 @@ namespace WeirdEngine::Tools
 		{
 			pushUndoState();
 			Shared::applyShapeBindingPreset(*m_tempRegistry, m_bindingPick.shapeEntity, m_bindingPick.preset,
-											m_bindingPick.presetEntityA, hit, m_bindingPick.keepOffset);
+											m_bindingPick.presetEntityA, hit, m_bindingPick.keepOffset,
+											&m_tempSvc->shapes());
 			m_bindingPick = {};
 		}
 	}

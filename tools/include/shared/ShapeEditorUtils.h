@@ -69,6 +69,8 @@ namespace WeirdEngine::Tools::Shared
 	void findCustomShapePositionIndices(const CustomShapeData& customData, int& outPosXIdx, int& outPosYIdx,
 										bool& outHasNamedParams);
 
+	int findCustomShapeAngleIndex(const CustomShapeData& customData);
+
 	void offsetShapeParameters(Shape& s, ShapeService& shapeSvc, vec2 deltaOffset);
 
 	bool areShapePositionParamsBound(const Shape& s, const ShapeParamBindings& bindings, const ShapeService& shapeSvc);

@@ -592,7 +592,8 @@ namespace WeirdEngine::Tools::SceneEd
 						else if (ctx.bindingPick.preset == Shared::ShapeBindingPreset::AttachDot)
 						{
 							Shared::applyShapeBindingPreset(*ctx.registry, shapeEnt, ctx.bindingPick.preset, hit,
-															INVALID_ENTITY, ctx.bindingPick.keepOffset);
+															INVALID_ENTITY, ctx.bindingPick.keepOffset,
+															&ctx.services->shapes());
 							ctx.services->clusters().markEntityOverride(shapeEnt,
 																		ClusterOverrideFlag::ShapeParamBindings);
 							ctx.isSceneDirty = true;
@@ -606,7 +607,7 @@ namespace WeirdEngine::Tools::SceneEd
 						{
 							Shared::applyShapeBindingPreset(*ctx.registry, shapeEnt, ctx.bindingPick.preset,
 															ctx.bindingPick.presetEntityA, hit,
-															ctx.bindingPick.keepOffset);
+															ctx.bindingPick.keepOffset, &ctx.services->shapes());
 							ctx.services->clusters().markEntityOverride(shapeEnt,
 																		ClusterOverrideFlag::ShapeParamBindings);
 							ctx.isSceneDirty = true;

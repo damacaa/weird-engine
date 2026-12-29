@@ -343,7 +343,8 @@ namespace PlatformerSceneNamespace
 			}
 		}
 
-		// 2. Jump input: WASD (W), Space, Up arrow, gamepad South (A), gamepad D-pad Up
+		// 2. Jump and slide inputs
+		// Jump: WASD (W), Space, Up arrow, gamepad South (A), gamepad D-pad Up
 		bool jumpHeld = services.input().getKey(Input::KeyCode::W) || services.input().getKey(Input::KeyCode::Space) ||
 						services.input().getKey(Input::KeyCode::Up) ||
 						services.input().getGamepadButton(Input::GamepadButton::South) ||
@@ -352,6 +353,11 @@ namespace PlatformerSceneNamespace
 		bool jumpPressed = jumpHeld && !state.wasJumpHeld;
 		bool jumpReleased = !jumpHeld && state.wasJumpHeld;
 		state.wasJumpHeld = jumpHeld;
+
+		// Down / slide: WASD (S), Down arrow, gamepad D-pad Down, gamepad left stick down
+		bool downHeld = services.input().getKey(Input::KeyCode::S) || services.input().getKey(Input::KeyCode::Down) ||
+						services.input().getGamepadButton(Input::GamepadButton::DpadDown) ||
+						services.input().getGamepadAxis(Input::GamepadAxis::LeftY) > 0.5f;
 
 		// 3. Sample SDF distance and unit normal at player position
 		vec2 playerPos = vec2(transform.position.x, transform.position.y);
@@ -391,7 +397,8 @@ namespace PlatformerSceneNamespace
 					// Check normal-relative velocity so walking uphill (positive velocity.y) stays grounded
 					float normalVel = glm::dot(rb.velocity, normal);
 					groundedThisFrame = (normalVel <= 0.5f);
-					if (groundedThisFrame && normal.y < state.maxWalkableNormalY)
+					if (groundedThisFrame &&
+						(normal.y < state.maxWalkableNormalY || (downHeld && normal.y < state.maxSlideNormalY)))
 					{
 						slidingThisFrame = true;
 					}
@@ -520,7 +527,7 @@ namespace PlatformerSceneNamespace
 
 			if (state.isSliding)
 			{
-				// --- STEEP SLOPE SLIDING ---
+				// --- SLOPE SLIDING ---
 				// Gravitational acceleration projected along surface tangent
 				// normal.x > 0 means slope falls to the right; normal.x < 0 means slope falls to the left
 				float downhillAccel = state.gravity * normal.x * state.slopeSlideMultiplier;
@@ -529,7 +536,7 @@ namespace PlatformerSceneNamespace
 				float steer = inputX;
 				if ((normal.x > 0.0f && steer < 0.0f) || (normal.x < 0.0f && steer > 0.0f))
 				{
-					steer *= 0.15f; // Hard to run up a steep slope
+					steer *= 0.15f; // Hard to steer uphill while sliding
 				}
 
 				float currentTangentSpeed = glm::dot(rb.velocity, tangent);

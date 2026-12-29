@@ -1,4 +1,5 @@
 #include "weird-engine/SceneSerializer.h"
+#include "weird-engine/CompactJson.h"
 #include "weird-engine/Scene.h"
 
 #include "weird-engine/components/ShapeParamBindings.h"
@@ -487,7 +488,7 @@ namespace WeirdEngine
 			WeirdEngine::Logger::error("[SceneSerializer] Failed to open file for writing: " + filename);
 			return;
 		}
-		outFile << j.dump(2);
+		outFile << dumpCompactJson(j, 2);
 		WeirdEngine::Logger::log("[SceneSerializer] Scene saved to " + filename);
 	}
 

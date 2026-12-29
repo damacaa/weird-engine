@@ -148,6 +148,18 @@ namespace WeirdEngine
 							 [](const auto& in, const auto&) { return NodeValue(dot(asVec2(in[0]), asVec2(in[1]))); },
 							 [](const auto& in, const auto&) { return "dot(" + in[0] + ", " + in[1] + ")"; }});
 
+		registerNode(NodeDef{"vec2_lerp",
+							 "Vec2 Lerp",
+							 NodeCategory::Vector,
+							 {{"a", PinType::Vec2, 0.0f, {0.0f, 0.0f}},
+							  {"b", PinType::Vec2, 0.0f, {0.0f, 0.0f}},
+							  {"t", PinType::Float, 0.5f}},
+							 {{"out", PinType::Vec2}},
+							 [](const auto& in, const auto&)
+							 { return NodeValue(WeirdEngine::lerp(asVec2(in[0]), asVec2(in[1]), asFloat(in[2]))); },
+							 [](const auto& in, const auto&)
+							 { return "lerp(" + in[0] + ", " + in[1] + ", " + in[2] + ")"; }});
+
 		// =====================================================================
 		// 3. Domain Transforms
 		// =====================================================================
@@ -380,6 +392,9 @@ namespace WeirdEngine
 		// =====================================================================
 		REGISTER_TERNARY_OP(NodeCategory::MathTernary, "clamp", "Clamp", "v", "min", "max", 0.0f, 0.0f, 1.0f,
 							WeirdEngine::clamp, "clamp(" + in[0] + ", " + in[1] + ", " + in[2] + ")");
+
+		REGISTER_TERNARY_OP(NodeCategory::MathTernary, "lerp", "Lerp", "a", "b", "t", 0.0f, 1.0f, 0.5f,
+							WeirdEngine::lerp, "lerp(" + in[0] + ", " + in[1] + ", " + in[2] + ")");
 
 		registerNode(NodeDef{
 			"ternary",

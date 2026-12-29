@@ -860,8 +860,8 @@ namespace
 		const auto& uiAccent = services.materials2D().get("ui_accent");
 
 		require(state.selectedCategory == 0 && state.selectedItem == 0 &&
-					registry.getComponent<UITextRenderer>(state.itemLabels[4]).text == "TETROMINOES" &&
-					registry.getComponent<UITextRenderer>(state.itemLabels[5]).text == "SHAPES" &&
+					registry.getComponent<UITextRenderer>(state.itemLabels[4]).text == "SHAPES" &&
+					registry.getComponent<UITextRenderer>(state.itemLabels[5]).text == "ROPES" &&
 					registry.getComponent<UITextRenderer>(state.itemLabels[5]).material == uiDimmed.id,
 				"MenuScene must populate aligned initial item slots on startup.");
 
@@ -909,12 +909,12 @@ namespace
 		state.smoothItem = 0.0f;
 		MenuSceneNamespace::menuAnimationSystem(registry, services);
 
-		// Click unselected item slot 6 ("ROPE") via TextButton -> selects item 2
+		// Click unselected item slot 6 ("LIFE") via TextButton -> selects item 2
 		registry.getComponent<TextButton>(state.itemLabels[6]).state = ButtonState::Down;
 		MenuSceneNamespace::menuInputSystem(registry, services);
 		registry.getComponent<TextButton>(state.itemLabels[6]).state = ButtonState::Off;
 		MenuSceneNamespace::menuAnimationSystem(registry, services);
-		require(state.selectedItem == 2 && registry.getComponent<UITextRenderer>(state.itemLabels[4]).text == "ROPE" &&
+		require(state.selectedItem == 2 && registry.getComponent<UITextRenderer>(state.itemLabels[4]).text == "LIFE" &&
 					registry.getComponent<UITextRenderer>(state.itemLabels[4]).material == uiWhite.id,
 				"Clicking MenuScene item TextButton must select that item and place it in active slot 4.");
 

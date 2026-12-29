@@ -340,4 +340,102 @@ namespace WeirdEngine::Tools::ShapeEd
 	{
 		m_cameraZoom = std::clamp(zoom, kMinCameraDistance, kMaxCameraDistance);
 	}
+
+	void PreviewController::fitZoomToShape(const Expr& expr, const std::array<float, 8>& params)
+	{
+		const int winW = WeirdRenderer::Display::width > 0 ? WeirdRenderer::Display::width : 1280;
+		const int winH = WeirdRenderer::Display::height > 0 ? WeirdRenderer::Display::height : 800;
+		constexpr float menuH = 24.0f;
+		const float contentH = static_cast<float>(winH) - menuH;
+		constexpr float inspectorWidth = 360.0f;
+		const float previewHeight = std::min(360.0f, std::max(240.0f, contentH * 0.40f));
+
+		float evalParams[12]{};
+		std::copy_n(params.data(), 8, evalParams);
+		evalParams[SystemParams::TIME] = 0.0f;
+		evalParams[SystemParams::AUDIO_VOLUME] = 0.0f;
+
+		float halfW = 0.0f;
+		float halfH = 0.0f;
+		bool hasBounds = false;
+
+		// 1. Try analytical Bounds2DExpr first
+		if (expr.bounds && !expr.bounds->isUnbounded)
+		{
+			glm::vec2 bMin(0.0f);
+			glm::vec2 bMax(0.0f);
+			expr.bounds->evaluate(evalParams, bMin, bMax);
+			if (std::isfinite(bMin.x) && std::isfinite(bMin.y) && std::isfinite(bMax.x) && std::isfinite(bMax.y) &&
+				bMax.x > bMin.x && bMax.y > bMin.y && (bMax.x - bMin.x) < 1e5f && (bMax.y - bMin.y) < 1e5f)
+			{
+				halfW = (std::max)(std::abs(bMin.x), std::abs(bMax.x));
+				halfH = (std::max)(std::abs(bMin.y), std::abs(bMax.y));
+				hasBounds = (halfW > 1e-3f || halfH > 1e-3f);
+			}
+		}
+
+		// 2. Fallback: lightweight CPU SDF radial probe (12 radii x 16 angles)
+		if (!hasBounds && expr.node != nullptr)
+		{
+			auto evalAt = [&](float px, float py) -> float
+			{
+				evalParams[SystemParams::POINT_X] = px;
+				evalParams[SystemParams::POINT_Y] = py;
+				return expr.node->getValue(evalParams);
+			};
+
+			float maxAbsX = 0.0f;
+			float maxAbsY = 0.0f;
+			bool hitInside = false;
+
+			const float d0 = evalAt(0.0f, 0.0f);
+			if (std::isfinite(d0) && d0 < 0.0f)
+			{
+				const float r0 = -d0;
+				maxAbsX = (std::max)(maxAbsX, r0);
+				maxAbsY = (std::max)(maxAbsY, r0);
+				hitInside = true;
+			}
+
+			constexpr float kRadii[] = {0.25f, 0.5f,  1.0f,	 2.0f,	 4.0f,	 8.0f,
+										16.0f, 32.0f, 64.0f, 128.0f, 256.0f, 512.0f};
+			constexpr int kAngleSteps = 16;
+			constexpr float kTwoPi = 6.28318530718f;
+			for (float radius : kRadii)
+			{
+				for (int a = 0; a < kAngleSteps; ++a)
+				{
+					const float theta = kTwoPi * (static_cast<float>(a) / static_cast<float>(kAngleSteps));
+					const float px = std::cos(theta) * radius;
+					const float py = std::sin(theta) * radius;
+					const float d = evalAt(px, py);
+					if (std::isfinite(d) && d <= 0.0f)
+					{
+						maxAbsX = (std::max)(maxAbsX, std::abs(px));
+						maxAbsY = (std::max)(maxAbsY, std::abs(py));
+						hitInside = true;
+					}
+				}
+			}
+
+			if (hitInside && (maxAbsX > 1e-3f || maxAbsY > 1e-3f))
+			{
+				halfW = maxAbsX * 1.15f;
+				halfH = maxAbsY * 1.15f;
+				hasBounds = true;
+			}
+		}
+
+		if (hasBounds)
+		{
+			constexpr float kFillRatio = 0.65f;
+			const float zoomX = (halfW / kFillRatio) * (static_cast<float>(winH) / inspectorWidth);
+			const float zoomY = (halfH / kFillRatio) * (static_cast<float>(winH) / previewHeight);
+			setCameraZoom((std::max)(zoomX, zoomY));
+		}
+		else
+		{
+			setCameraZoom(kDefaultCameraDistance);
+		}
+	}
 } // namespace WeirdEngine::Tools::ShapeEd

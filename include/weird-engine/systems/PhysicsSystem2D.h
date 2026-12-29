@@ -1,6 +1,7 @@
 #pragma once
 #pragma once
 #include "weird-engine/ecs/Registry.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-physics/components/DistanceConstraint.h"
 #include "weird-physics/components/Spring.h"
 #include "weird-physics/Simulation2D.h"
@@ -46,6 +47,8 @@ namespace WeirdEngine
 							rb.velocity = readSnapshot.velocities[rb.simulationId];
 						}
 					});
+
+				ShapeBindingSystem::update(registry);
 
 				simulation.beginCommandBatch();
 

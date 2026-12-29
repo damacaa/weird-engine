@@ -3,6 +3,7 @@
 
 #include "ToolsSession.h"
 #include "weird-engine.h"
+#include "weird-engine/CompactJson.h"
 #include "weird-engine/shapes/NodeGraph.h"
 #include "weird-engine/shapes/NodeGraphCompiler.h"
 #include "weird-engine/shapes/NodeGraphPresets.h"
@@ -93,7 +94,7 @@ namespace WeirdEngine::Tools::SceneEd
 		std::ofstream outFile(finalPath);
 		if (outFile.is_open())
 		{
-			outFile << j.dump(2);
+			outFile << WeirdEngine::dumpCompactJson(j, 2);
 			outFile.close();
 			Logger::log("[SceneEditor] Created new cluster asset: " + finalPath.string());
 			m_ctx.project.scanAssets();
@@ -142,7 +143,7 @@ namespace WeirdEngine::Tools::SceneEd
 		std::ofstream outFile(finalPath);
 		if (outFile.is_open())
 		{
-			outFile << j.dump(2);
+			outFile << WeirdEngine::dumpCompactJson(j, 2);
 			outFile.close();
 			Logger::log("[SceneEditor] Created new shape asset: " + finalPath.string());
 			m_ctx.project.scanAssets();
@@ -207,7 +208,9 @@ namespace WeirdEngine::Tools::SceneEd
 
 		for (const auto& assetPath : modifiedClusterAssets)
 		{
-			m_sceneOps.reloadClustersFromAsset(assetPath);
+			m_sceneOps.reloadClustersFromAsset(assetPath, false);
 		}
+
+		m_sceneOps.refreshMissingAssets(false);
 	}
 } // namespace WeirdEngine::Tools::SceneEd

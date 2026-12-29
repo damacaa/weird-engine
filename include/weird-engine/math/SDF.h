@@ -653,6 +653,11 @@ namespace WeirdEngine
 		return Expr(std::make_shared<Step>(edge.node, x.node));
 	}
 
+	inline Expr lerp(const Expr& a, const Expr& b, const Expr& t)
+	{
+		return a + (b - a) * t;
+	}
+
 	// =========================================================================
 	// Vector Math Functions
 	// =========================================================================
@@ -671,6 +676,11 @@ namespace WeirdEngine
 	inline Expr dot(const Vec2Expr& a, const Vec2Expr& b)
 	{
 		return a.x * b.x + a.y * b.y;
+	}
+
+	inline Vec2Expr lerp(const Vec2Expr& a, const Vec2Expr& b, const Expr& t)
+	{
+		return Vec2Expr(lerp(a.x, b.x, t), lerp(a.y, b.y, t));
 	}
 
 	inline Expr length(const Vec3Expr& p)

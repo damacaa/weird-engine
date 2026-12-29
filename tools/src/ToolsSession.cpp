@@ -474,6 +474,22 @@ namespace WeirdEngine::Tools
 						}
 					}
 				}
+				if (j.contains("projectLastScene") && j["projectLastScene"].is_object())
+				{
+					m_projectLastScenes.clear();
+					for (auto it = j["projectLastScene"].begin(); it != j["projectLastScene"].end(); ++it)
+					{
+						if (it.value().is_string())
+						{
+							std::string normKey = normalizePath(it.key());
+							std::string normScene = normalizePath(it.value().get<std::string>());
+							if (!normKey.empty() && !normScene.empty())
+							{
+								m_projectLastScenes[std::move(normKey)] = std::move(normScene);
+							}
+						}
+					}
+				}
 				return;
 			}
 			catch (const std::exception& e)
@@ -576,6 +592,16 @@ namespace WeirdEngine::Tools
 			}
 		}
 		j["projectRunArgs"] = runArgsObj;
+
+		nlohmann::json lastSceneObj = nlohmann::json::object();
+		for (const auto& [projectPath, scenePath] : m_projectLastScenes)
+		{
+			if (!projectPath.empty() && !scenePath.empty())
+			{
+				lastSceneObj[projectPath] = scenePath;
+			}
+		}
+		j["projectLastScene"] = lastSceneObj;
 
 		std::ofstream f(TOOLS_CONFIG_FILE);
 		if (f.is_open())
@@ -766,6 +792,37 @@ namespace WeirdEngine::Tools
 		}
 	}
 
+	std::string ToolsSession::getLastSceneForProject(const std::string& projectRoot) const
+	{
+		const std::string normProj = normalizePath(projectRoot);
+		if (normProj.empty())
+		{
+			return {};
+		}
+		auto it = m_projectLastScenes.find(normProj);
+		return (it != m_projectLastScenes.end()) ? it->second : std::string();
+	}
+
+	void ToolsSession::setLastSceneForProject(const std::string& projectRoot, const std::string& scenePath)
+	{
+		loadConfig();
+		const std::string normProj = normalizePath(projectRoot);
+		if (normProj.empty())
+		{
+			return;
+		}
+		const std::string normScene = normalizePath(scenePath);
+		if (normScene.empty())
+		{
+			m_projectLastScenes.erase(normProj);
+		}
+		else
+		{
+			m_projectLastScenes[normProj] = normScene;
+		}
+		saveConfig();
+	}
+
 	void ToolsSession::navigateTo(ServiceProvider& services, const std::string& fromScene,
 								  const std::string& targetScene)
 	{
@@ -776,11 +833,20 @@ namespace WeirdEngine::Tools
 		m_pendingTargetScene = targetScene;
 		if (targetScene == SCENE_MAIN_MENU)
 		{
-			m_returnScene.clear();
+			m_returnStack.clear();
 		}
 		else
 		{
-			m_returnScene = fromScene;
+			auto existing = std::find(m_returnStack.begin(), m_returnStack.end(), targetScene);
+			if (existing != m_returnStack.end())
+			{
+				m_returnStack.erase(existing, m_returnStack.end());
+			}
+			else if (!fromScene.empty() && fromScene != SCENE_MAIN_MENU &&
+					 (m_returnStack.empty() || m_returnStack.back() != fromScene))
+			{
+				m_returnStack.push_back(fromScene);
+			}
 		}
 		services.sceneControl().goToNextScene(targetScene);
 	}
@@ -788,17 +854,22 @@ namespace WeirdEngine::Tools
 	void ToolsSession::navigateToMainMenu(ServiceProvider& services)
 	{
 		m_pendingTargetScene = SCENE_MAIN_MENU;
-		m_returnScene.clear();
+		m_returnStack.clear();
 		services.sceneControl().goToNextScene(SCENE_MAIN_MENU);
 	}
 
 	void ToolsSession::navigateBack(ServiceProvider& services, const std::string& currentScene)
 	{
-		if (!m_returnScene.empty() && m_returnScene != currentScene && m_returnScene != SCENE_MAIN_MENU)
+		while (!m_returnStack.empty() && (m_returnStack.back().empty() || m_returnStack.back() == currentScene ||
+										  m_returnStack.back() == SCENE_MAIN_MENU))
 		{
-			std::string target = m_returnScene;
+			m_returnStack.pop_back();
+		}
+		if (!m_returnStack.empty())
+		{
+			std::string target = std::move(m_returnStack.back());
+			m_returnStack.pop_back();
 			m_pendingTargetScene = target;
-			m_returnScene = SCENE_MAIN_MENU;
 			services.sceneControl().goToNextScene(target);
 			return;
 		}
@@ -871,7 +942,13 @@ namespace WeirdEngine::Tools
 
 	const std::string& ToolsSession::getReturnScene() const
 	{
-		return m_returnScene;
+		static const std::string kEmpty;
+		return m_returnStack.empty() ? kEmpty : m_returnStack.back();
+	}
+
+	bool ToolsSession::hasSceneInReturnStack(const std::string& scene) const
+	{
+		return std::find(m_returnStack.begin(), m_returnStack.end(), scene) != m_returnStack.end();
 	}
 
 	ToolLaunchRequest ToolsSession::consumeSceneLaunchRequest()
@@ -944,7 +1021,7 @@ namespace WeirdEngine::Tools
 		clearShapeState();
 		m_pendingTargetScene.clear();
 		m_pendingReturnExit = PendingSceneExit::None;
-		m_returnScene.clear();
+		m_returnStack.clear();
 	}
 
 	bool ToolsSession::shouldPreserveSceneSessionOnExit() const
@@ -1003,11 +1080,11 @@ namespace WeirdEngine::Tools
 		void leaveToMainMenuOrReturnDirtyParent(ToolsSession& session, ServiceProvider& services,
 												const char* currentScene)
 		{
-			if (std::string(currentScene) != SCENE_EDITOR && session.getReturnScene() == SCENE_EDITOR &&
+			if (std::string(currentScene) != SCENE_EDITOR && session.hasSceneInReturnStack(SCENE_EDITOR) &&
 				session.sceneState().hasState && session.sceneState().isSceneDirty)
 			{
 				session.setPendingReturnExit(PendingSceneExit::MainMenu);
-				session.navigateBack(services, currentScene);
+				session.navigateTo(services, currentScene, SCENE_EDITOR);
 				return;
 			}
 			session.navigateToMainMenu(services);
@@ -1015,11 +1092,11 @@ namespace WeirdEngine::Tools
 
 		void quitOrReturnDirtyParent(ToolsSession& session, ServiceProvider& services, const char* currentScene)
 		{
-			if (std::string(currentScene) != SCENE_EDITOR && session.getReturnScene() == SCENE_EDITOR &&
+			if (std::string(currentScene) != SCENE_EDITOR && session.hasSceneInReturnStack(SCENE_EDITOR) &&
 				session.sceneState().hasState && session.sceneState().isSceneDirty)
 			{
 				session.setPendingReturnExit(PendingSceneExit::Quit);
-				session.navigateBack(services, currentScene);
+				session.navigateTo(services, currentScene, SCENE_EDITOR);
 				return;
 			}
 			ToolsSession::requestApplicationQuit();
@@ -1073,18 +1150,7 @@ namespace WeirdEngine::Tools
 
 		if (ImGui::MenuItem("Scene Editor", nullptr, inScene, !inScene))
 		{
-			auto proceed = [&services, cur]()
-			{
-				auto& s = getInstance();
-				if (s.getReturnScene() == SCENE_EDITOR && s.sceneState().hasState)
-				{
-					s.navigateBack(services, cur);
-				}
-				else
-				{
-					s.navigateTo(services, cur, SCENE_EDITOR);
-				}
-			};
+			auto proceed = [&services, cur]() { getInstance().navigateTo(services, cur, SCENE_EDITOR); };
 			runConfirmedLeave(confirmLeave, proceed);
 		}
 		if (ImGui::MenuItem("Cluster Editor", nullptr, inCluster, !inCluster))
@@ -1325,6 +1391,16 @@ namespace WeirdEngine::Tools
 			{
 				runner.clearPendingError();
 				ImGui::CloseCurrentPopup();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Copy Logs", ImVec2(100.0f, 0.0f)))
+			{
+				std::string text = runner.getLastErrorTitle() + "\n" + runner.getLastErrorMessage();
+				if (!runner.getLastErrorDetails().empty())
+				{
+					text += "\n\n" + runner.getLastErrorDetails();
+				}
+				ImGui::SetClipboardText(text.c_str());
 			}
 			ImGui::EndPopup();
 		}

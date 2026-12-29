@@ -1,11 +1,10 @@
 #pragma once
 
 #include <deque>
-#include <mutex>
 #include <string>
 
 #include "shape-editor/model/NodeGraph.h"
-#include <SDL3/SDL_dialog.h>
+#include "shared/AsyncFileDialog.h"
 
 namespace WeirdEngine::Tools::ShapeEd
 {
@@ -13,7 +12,7 @@ namespace WeirdEngine::Tools::ShapeEd
 	{
 	public:
 		EditorFileManager();
-		~EditorFileManager();
+		~EditorFileManager() = default;
 
 		void openSaveFileDialog();
 		void openLoadFileDialog();
@@ -39,18 +38,18 @@ namespace WeirdEngine::Tools::ShapeEd
 		void saveRecentFiles();
 
 	private:
-		static void SDLCALL onOpenFileCallback(void* userdata, const char* const* filelist, int filter);
-		static void SDLCALL onSaveFileCallback(void* userdata, const char* const* filelist, int filter);
+		enum class FileDialogTag
+		{
+			OpenShape,
+			SaveShape
+		};
 
 #ifdef __EMSCRIPTEN__
 		void requestWebFileLoad();
 		void saveGraphToWeb(const NodeGraph& graph);
 #endif
 
-		std::mutex m_fileActionMutex;
-		std::string m_pendingLoadPath;
-		std::string m_pendingSavePath;
-		bool m_pendingSaveCancelled = false;
+		Shared::AsyncFileDialogQueue<FileDialogTag> m_fileDialogs;
 		std::deque<std::string> m_recentFiles;
 		std::string m_currentFilePath;
 		bool m_suppressRecentForCurrentFile = false;

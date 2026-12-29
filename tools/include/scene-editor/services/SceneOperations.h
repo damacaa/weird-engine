@@ -1,10 +1,10 @@
 #pragma once
 
 #include "scene-editor/core/EditorContext.h"
+#include "shared/AsyncFileDialog.h"
 #include "UndoHistory.h"
 #include <functional>
 #include <json/json.h>
-#include <SDL3/SDL_dialog.h>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -40,6 +40,7 @@ namespace WeirdEngine::Tools::SceneEd
 		void openSaveSceneDialog();
 		void saveScenePrompt();
 		void loadScene(const std::string& path);
+		bool loadLastSceneForProject();
 		void requestLoadScene(const std::string& path);
 		void saveScene(const std::string& path);
 		void pollFileActions();
@@ -50,6 +51,7 @@ namespace WeirdEngine::Tools::SceneEd
 		// Spawning
 		Entity spawnDefaultShape(uint16_t shapeType, vec2 pos);
 		Entity spawnCustomShape(const std::string& assetPath, vec2 pos);
+		Entity spawnEmptyEntity(vec2 pos);
 		void spawnCluster(const std::string& assetPath, vec2 pos);
 		vec2 getCameraCenterWorld() const;
 
@@ -78,11 +80,23 @@ namespace WeirdEngine::Tools::SceneEd
 		void resetClusterShapeAtPosition(ClusterInstance& cluster, vec2 targetPos);
 		void resetClusterShapeAtCurrentCentroid(ClusterInstance& cluster);
 		void setClusterPosition(uint32_t cId, vec2 newPos);
-		bool reloadCluster(uint32_t clusterId);
-		int reloadClustersFromAsset(const std::string& assetPath);
+		bool reloadCluster(uint32_t clusterId, bool markSceneDirty = true);
+		int reloadClustersFromAsset(const std::string& assetPath, bool markSceneDirty = true);
 		int reloadAllClusters();
 		bool reloadCustomShape(const std::string& assetPath);
 		void notifyShapeReloaded(ShapeId id);
+
+		// Missing assets detection & repair
+		void refreshMissingAssets(bool recomputeSuggestions = false);
+		size_t getMissingAssetCount() const;
+		bool isClusterAssetMissing(uint32_t clusterId) const;
+		std::string getMissingShapeAssetPath(Entity e, bool isUIShape = false) const;
+		void requestOpenMissingAssetsModal();
+		void openBrowseMissingAssetDialog(MissingAssetKind kind, const std::string& originalAssetPath);
+		bool relinkMissingAsset(MissingAssetKind kind, const std::string& originalAssetPath,
+								const std::string& newAssetPath, bool reloadClusters = true);
+		int relinkAllSuggestedMissingAssets(bool reloadClusters = true);
+		bool unlinkMissingAsset(MissingAssetKind kind, const std::string& originalAssetPath);
 
 		// Grouping
 		EditorGroup* findGroup(uint32_t gId);
@@ -90,6 +104,11 @@ namespace WeirdEngine::Tools::SceneEd
 		void groupSelected();
 		void ungroupSelected();
 		bool canGroupSelected() const;
+		bool canConvertGroupToCluster(uint32_t gId) const;
+		void requestConvertGroupToCluster(uint32_t gId);
+		std::filesystem::path resolveUniqueClusterAssetPath(std::string name) const;
+		std::filesystem::path convertGroupToCluster(uint32_t gId, const std::string& clusterName,
+													bool replaceInScene = true);
 		bool isEntityInAnyGroup(Entity e) const;
 		bool isClusterInAnyGroup(uint32_t cId) const;
 		void addEntityToGroup(uint32_t gId, Entity e);
@@ -114,6 +133,9 @@ namespace WeirdEngine::Tools::SceneEd
 
 		// Picking & selection helpers
 		WorldPickResult hitTestAtWorld(vec2 worldPos, float worldPerPixel = 0.0f) const;
+		Entity pickTransformEntityAtWorld(vec2 worldPos, float worldPerPixel = 0.0f) const;
+		Entity pickShapeEntityAtWorld(vec2 worldPos, float worldPerPixel = 0.0f,
+									  Entity preferExclude = INVALID_ENTITY) const;
 		bool getEntityWorldBounds(Entity e, vec2& outMin, vec2& outMax) const;
 		bool doesEntityOverlapWorldBox(Entity e, vec2 boxMin, vec2 boxMax) const;
 		void selectInWorldBox(vec2 boxMin, vec2 boxMax, const std::unordered_set<Entity>& baseEntities,
@@ -151,9 +173,9 @@ namespace WeirdEngine::Tools::SceneEd
 			std::vector<EditorGroup> groups;
 			uint32_t nextGroupId = 1;
 			std::unordered_map<uint32_t, ClusterRestData> clusterRestData;
+			std::vector<MissingShapeAssetRef> missingShapeAssetRefs;
 			float playGravity = -9.8f;
 			float playDamping = 0.001f;
-			bool sceneUpdatedFromAssets = false;
 
 			Entity selectedEntity = INVALID_ENTITY;
 			uint32_t selectedClusterId = 0;
@@ -173,10 +195,16 @@ namespace WeirdEngine::Tools::SceneEd
 		SceneUndoState captureUndoState() const;
 		void applyUndoState(const SceneUndoState& state);
 
-		static void SDLCALL onOpenSceneCallback(void* userdata, const char* const* filelist, int filter);
-		static void SDLCALL onSaveSceneCallback(void* userdata, const char* const* filelist, int filter);
+		enum class FileDialogTag
+		{
+			OpenScene,
+			SaveScene,
+			BrowseMissingCluster,
+			BrowseMissingShape
+		};
 
 		EditorContext& m_ctx;
+		Tools::Shared::AsyncFileDialogQueue<FileDialogTag> m_fileDialogs;
 		Tools::UndoHistory<SceneUndoState> m_undoHistory;
 		SceneUndoState m_committedState;
 		uint64_t m_lastSyncedEditCount = 0;

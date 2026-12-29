@@ -20,9 +20,9 @@ namespace WeirdEngine::Tools::ShapeEd
 		static constexpr float kPreviewSelectorRightMargin = 8.0f;
 		static constexpr float kPreviewSelectorTopMargin = 5.0f;
 
-		static constexpr float kMinCameraDistance = 5.0f;
+		static constexpr float kMinCameraDistance = 0.5f;
 		static constexpr float kDefaultCameraDistance = 200.0f;
-		static constexpr float kMaxCameraDistance = 400.0f;
+		static constexpr float kMaxCameraDistance = 1000.0f;
 
 		PreviewController() = default;
 
@@ -44,6 +44,7 @@ namespace WeirdEngine::Tools::ShapeEd
 
 		float getCameraZoom() const;
 		void setCameraZoom(float zoom);
+		void fitZoomToShape(const Expr& expr, const std::array<float, 8>& params);
 
 		void updateCameraPosition(ServiceProvider& services, int winW, int winH, glm::vec2 targetCenter);
 

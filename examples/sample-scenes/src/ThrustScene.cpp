@@ -28,11 +28,11 @@ namespace ThrustSceneNamespace
 		services.debug().setDebugInput(false);
 		services.debug().setDebugFly(false);
 
-		auto& background = services.render().getBackground();
-		background.type = BackgroundType::Sky;
-		background.primaryColor = vec4(0.02f, 0.04f, 0.09f, 1.0f);
-		background.secondaryColor = vec4(0.07f, 0.11f, 0.18f, 1.0f);
-		background.scale = 0.15f;
+		// auto& background = services.render().getBackground();
+		// background.type = BackgroundType::Sky;
+		// background.primaryColor = vec4(0.02f, 0.04f, 0.09f, 1.0f);
+		// background.secondaryColor = vec4(0.07f, 0.11f, 0.18f, 1.0f);
+		// background.scale = 0.15f;
 
 		// Zero global physics gravity and very low friction/damping for space environment
 		services.physics().setGravity(0.0f);

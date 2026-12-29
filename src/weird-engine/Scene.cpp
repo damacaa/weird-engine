@@ -18,6 +18,7 @@
 #include "weird-engine/Assert.h"
 #include "weird-engine/components/FlyMovement.h"
 #include "weird-engine/components/FlyMovement2D.h"
+#include "weird-engine/components/ShapeParamBindings.h"
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/Input.h"
 #include "weird-engine/math/Default2DSDFs.h"
@@ -42,6 +43,7 @@
 #include "weird-engine/systems/SDFRenderSystem.h"
 #include "weird-engine/systems/SDFShaderGenerationSystem.h"
 #include "weird-engine/systems/Shape2DPacking.h"
+#include "weird-engine/systems/ShapeBindingSystem.h"
 
 namespace WeirdEngine
 {
@@ -240,6 +242,7 @@ namespace WeirdEngine
 
 		// Pre-register built-in components so they are always known for snapshots
 		m_registry.registerComponent<Transform>();
+		m_registry.registerComponent<ShapeParamBindings>();
 		m_registry.registerComponent<ECS::Camera>();
 		m_registry.registerComponent<Dot>();
 		m_registry.registerComponent<UIDot>();
@@ -604,6 +607,7 @@ namespace WeirdEngine
 			{
 				sys(m_registry, m_services);
 			}
+			ShapeBindingSystem::update(m_registry);
 		}
 
 		{

@@ -16,18 +16,6 @@ namespace WeirdEngine::Tools
 {
 	namespace
 	{
-		std::mutex& liveMainMenusMutex()
-		{
-			static std::mutex m;
-			return m;
-		}
-
-		std::unordered_set<MainMenuScene*>& liveMainMenus()
-		{
-			static std::unordered_set<MainMenuScene*> s;
-			return s;
-		}
-
 		std::string toLowerCopy(std::string s)
 		{
 			std::transform(s.begin(), s.end(), s.begin(),
@@ -443,19 +431,8 @@ namespace WeirdEngine::Tools
 		}
 	} // namespace
 
-	MainMenuScene::~MainMenuScene()
-	{
-		std::lock_guard<std::mutex> lock(liveMainMenusMutex());
-		liveMainMenus().erase(this);
-	}
-
 	void MainMenuScene::onStart(Registry& /*registry*/, ServiceProvider& services)
 	{
-		{
-			std::lock_guard<std::mutex> lock(liveMainMenusMutex());
-			liveMainMenus().insert(this);
-		}
-
 		ToolsSession& session = ToolsSession::getInstance();
 		session.loadConfig();
 		session.clearEditorSessions();
@@ -469,11 +446,7 @@ namespace WeirdEngine::Tools
 		bg.primaryColor = vec4(0.07f, 0.07f, 0.08f, 1.0f);
 	}
 
-	void MainMenuScene::onDestroy(Registry& /*registry*/, ServiceProvider& /*services*/)
-	{
-		std::lock_guard<std::mutex> lock(liveMainMenusMutex());
-		liveMainMenus().erase(this);
-	}
+	void MainMenuScene::onDestroy(Registry& /*registry*/, ServiceProvider& /*services*/) {}
 
 	void MainMenuScene::onUpdate(Registry& /*registry*/, ServiceProvider& services)
 	{
@@ -481,80 +454,56 @@ namespace WeirdEngine::Tools
 		ToolsSession::getInstance().projectRunner().update();
 	}
 
-	void SDLCALL MainMenuScene::onDialogCallback(void* userdata, const char* const* filelist, int /*filter*/)
-	{
-		std::unique_ptr<DialogRequestData> req(static_cast<DialogRequestData*>(userdata));
-		if (!req || !req->scene || !filelist || !*filelist)
-		{
-			return;
-		}
-
-		std::lock_guard<std::mutex> liveLock(liveMainMenusMutex());
-		if (liveMainMenus().count(req->scene) == 0)
-		{
-			return;
-		}
-
-		std::lock_guard<std::mutex> dialogLock(req->scene->m_dialogMutex);
-		req->scene->m_pendingKind = req->kind;
-		req->scene->m_pendingPath = *filelist;
-	}
-
 	void MainMenuScene::openProjectDialog()
 	{
 		std::string defaultDir = ToolsSession::getDefaultProjectBrowseDirectory();
-		auto* req = new DialogRequestData{this, PendingDialogKind::ProjectFolder};
-		ToolsSession::showOpenFolderDialog(onDialogCallback, req, defaultDir, "Select Weird Engine Project Folder");
+		m_dialogs.openFolderWith(
+			PendingDialogKind::ProjectFolder, [defaultDir](SDL_DialogFileCallback cb, void* ud)
+			{ ToolsSession::showOpenFolderDialog(cb, ud, defaultDir, "Select Weird Engine Project Folder"); });
 	}
 
 	void MainMenuScene::browseNewProjectParentDialog()
 	{
 		std::string defaultDir = m_newProjectParentBuf[0] != '\0' ? std::string(m_newProjectParentBuf)
 																  : ToolsSession::getDefaultProjectBrowseDirectory();
-		auto* req = new DialogRequestData{this, PendingDialogKind::NewProjectParentFolder};
-		ToolsSession::showOpenFolderDialog(onDialogCallback, req, defaultDir, "Select Parent Folder for New Project");
+		m_dialogs.openFolderWith(
+			PendingDialogKind::NewProjectParentFolder, [defaultDir](SDL_DialogFileCallback cb, void* ud)
+			{ ToolsSession::showOpenFolderDialog(cb, ud, defaultDir, "Select Parent Folder for New Project"); });
 	}
 
 	void MainMenuScene::openClusterFileDialog()
 	{
-		static SDL_DialogFileFilter filters[1] = {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}};
 		const std::string& activeProject = ToolsSession::getInstance().getActiveProjectRoot();
 		std::string defaultDir;
 		if (!activeProject.empty() && std::filesystem::exists(std::filesystem::path(activeProject) / "assets"))
 		{
 			defaultDir = (std::filesystem::path(activeProject) / "assets").string();
 		}
-		auto* req = new DialogRequestData{this, PendingDialogKind::ClusterFile};
-		SDL_ShowOpenFileDialog(onDialogCallback, req, nullptr, filters, 1,
-							   defaultDir.empty() ? nullptr : defaultDir.c_str(), false);
+		m_dialogs.openFile(PendingDialogKind::ClusterFile, {{"Weird Cluster (*.weirdcluster)", "weirdcluster"}},
+						   defaultDir);
 	}
 
 	void MainMenuScene::openShapeFileDialog()
 	{
-		static SDL_DialogFileFilter filters[1] = {{"Weird Shape (*.weirdshape)", "weirdshape"}};
 		const std::string& activeProject = ToolsSession::getInstance().getActiveProjectRoot();
 		std::string defaultDir;
 		if (!activeProject.empty() && std::filesystem::exists(std::filesystem::path(activeProject) / "assets"))
 		{
 			defaultDir = (std::filesystem::path(activeProject) / "assets").string();
 		}
-		auto* req = new DialogRequestData{this, PendingDialogKind::ShapeFile};
-		SDL_ShowOpenFileDialog(onDialogCallback, req, nullptr, filters, 1,
-							   defaultDir.empty() ? nullptr : defaultDir.c_str(), false);
+		m_dialogs.openFile(PendingDialogKind::ShapeFile, {{"Weird Shape (*.weirdshape)", "weirdshape"}}, defaultDir);
 	}
 
 	void MainMenuScene::pollPendingDialogs(ServiceProvider& services)
 	{
 		PendingDialogKind kind = PendingDialogKind::None;
 		std::string path;
+		for (auto& res : m_dialogs.drain())
 		{
-			std::lock_guard<std::mutex> lock(m_dialogMutex);
-			if (m_pendingKind != PendingDialogKind::None && !m_pendingPath.empty())
+			if (!res.cancelled && !res.path.empty())
 			{
-				kind = m_pendingKind;
-				path = std::move(m_pendingPath);
-				m_pendingKind = PendingDialogKind::None;
-				m_pendingPath.clear();
+				kind = res.tag;
+				path = std::move(res.path);
 			}
 		}
 

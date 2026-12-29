@@ -2,12 +2,15 @@
 
 #include "scene-editor/core/EditorTypes.h"
 #include "scene-editor/EditorProject.h"
+#include "shared/ShapeBindingInspectorWidget.h"
+#include "shared/ShapeInspectorWidget.h"
 #include "UnsavedChangesPrompt.h"
 #include "weird-engine/ecs/Entity.h"
 #include "weird-engine/ecs/Registry.h"
 #include "weird-engine/services/ServiceProvider.h"
 #include "weird-engine/systems/SDFRenderSystem.h"
 #include "weird-physics/Simulation2D.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -68,7 +71,6 @@ namespace WeirdEngine::Tools::SceneEd
 
 		std::string currentScenePath;
 		EditorDirtyFlag isSceneDirty;
-		bool sceneUpdatedFromAssets = false;
 
 		// Selection state
 		Entity selectedEntity = INVALID_ENTITY;
@@ -135,20 +137,27 @@ namespace WeirdEngine::Tools::SceneEd
 		static constexpr float RIGHT_PANEL_WIDTH = 340.0f;
 		static constexpr float BOTTOM_BAR_HEIGHT = 38.0f;
 
-		// Asset Browser Filter
-		int assetFilterType = 0; // 0 = All, 1 = Scenes, 2 = Clusters, 3 = Shapes
+		// Asset Browser Filter & Selected Project Asset
+		int assetFilterType = 0; // 0 = All, 1 = Clusters, 2 = Shapes
 		char assetSearchBuf[64] = "";
+		char sceneSearchBuf[64] = "";
 		char hierarchySearchBuf[64] = "";
+		std::filesystem::path selectedAssetPath;
+		AssetInfo::Type selectedAssetType = AssetInfo::Type::Other;
 
 		// Inspector text buffers
 		char entityNameBuf[64] = "";
 		char clusterNameBuf[64] = "";
+		uint32_t clusterNameEditId = 0;
+		bool clusterNameConflict = false;
 		char newTagBuf[64] = "";
 		uint32_t renamingGroupId = 0;
 		char renameGroupBuf[128] = "";
 		Entity layerEditEntity = INVALID_ENTITY;
 		int layerEditValue = 0;
 		int multiSelectShapeLayer = 0;
+		Shared::ShapeInspectorState shapeInspectorState;
+		Shared::ShapeBindingPickRequest bindingPick;
 
 		// Materials editor state
 		bool selectMaterialsTab = false;
@@ -161,12 +170,19 @@ namespace WeirdEngine::Tools::SceneEd
 		char newShapeNameBuf[64] = "NewShape";
 		bool openNewClusterModal = false;
 		bool openNewShapeModal = false;
+		bool openConvertGroupToClusterModal = false;
+		uint32_t convertGroupTargetId = 0;
+		char convertGroupClusterNameBuf[64] = "";
+		bool convertGroupReplaceInScene = true;
+		bool convertGroupOpenInEditor = false;
+
+		// Missing asset detection & repair
+		std::vector<MissingAssetEntry> missingAssets;
+		std::vector<MissingShapeAssetRef> missingShapeAssetRefs;
+		bool openMissingAssetsModal = false;
+		bool relinkReloadClusters = true;
 
 		// File dialog states
-		std::mutex fileMutex;
-		std::string pendingLoadScenePath;
-		std::string pendingSaveScenePath;
-		bool pendingSaveSceneCancelled = false;
 		Tools::UnsavedChangesPrompt unsavedPrompt;
 
 		// Asset hot-reloading
@@ -191,6 +207,18 @@ namespace WeirdEngine::Tools::SceneEd
 		bool isGroupSelected(uint32_t gId) const
 		{
 			return selectedGroupId == gId;
+		}
+
+		bool hasSelectedAsset() const
+		{
+			return !selectedAssetPath.empty() &&
+				   (selectedAssetType == AssetInfo::Type::Cluster || selectedAssetType == AssetInfo::Type::CustomShape);
+		}
+
+		void clearSelectedAsset()
+		{
+			selectedAssetPath.clear();
+			selectedAssetType = AssetInfo::Type::Other;
 		}
 
 		bool hasSelection() const
@@ -220,6 +248,11 @@ namespace WeirdEngine::Tools::SceneEd
 			boxSelectBaseClusterIds.clear();
 		}
 
+		void clearBindingPickState()
+		{
+			bindingPick = {};
+		}
+
 		void deselectAll()
 		{
 			selectedEntities.clear();
@@ -227,8 +260,10 @@ namespace WeirdEngine::Tools::SceneEd
 			selectedEntity = INVALID_ENTITY;
 			selectedClusterId = 0;
 			selectedGroupId = 0;
+			clearSelectedAsset();
 			hoveredGizmoHandle = ViewportGizmoHandle::None;
 			clearDragState();
+			clearBindingPickState();
 			hasShiftAnchor = false;
 		}
 

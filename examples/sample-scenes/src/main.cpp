@@ -4,6 +4,8 @@
 #include "CollisionHandling.h"
 #include "CollisionScene.h"
 #include "DestroyScene.h"
+#include "EditorSceneIntegration.h"
+#include "EmptyDebugScene.h"
 #include "ImageScene.h"
 #include "InstrumentScene.h"
 #include "LifeScene.h"
@@ -36,6 +38,10 @@ int main(int argc, char* argv[])
 	sceneManager.registerScene<CollisionScene>("collisions");
 	sceneManager.registerScene<ImageScene>("image");
 	sceneManager.registerScene<TetrominoScene>("tetrominoes");
+	sceneManager.registerScene<EditorSceneIntegration>("editor-scene-integration",
+													   ASSETS_PATH "integration_example.weirdscene");
+	sceneManager.registerScene<EmptyDebugScene>("empty");
+
 	// sceneManager.registerScene<CollisionHandlingScene>("collision-handling");
 
 	// Stress tests / benchmarks (commented out due to runtime shader rebuild overhead)

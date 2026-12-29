@@ -4,6 +4,7 @@
 #include "weird-engine/services/ServiceProvider.h"
 #include "weird-engine/vec.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -84,13 +85,19 @@ namespace WeirdEngine::Tools
 		std::string fileNameBuf = "cluster";
 		vec3 cameraPosition{0.0f, 0.0f, 35.0f};
 		int toolMode = 0;
+		int editTarget = 0;
+		std::array<int, 3> lastToolPerTarget = {0, 0, 0};
 		int gridMode = 0;
+		bool showGizmos = true;
+		bool addShapeIsCustom = false;
+		std::string selectedAddCustomShapePath;
 		int selectedMaterial = 1;
 		bool gravityEnabled = true;
 		float playGravity = -10.0f;
 		float playDamping = 0.01f;
 		bool suppressRecentForCurrentFile = false;
 		bool isDirty = false;
+		uint32_t nextStableEntityId = 1;
 		std::string tempSessionFilePath;
 	};
 
@@ -164,6 +171,8 @@ namespace WeirdEngine::Tools
 		const std::string& getActiveProjectRoot() const;
 		const std::string& getActiveProjectRunArgs() const;
 		void setActiveProjectRunArgs(const std::string& args, bool persist = false);
+		std::string getLastSceneForProject(const std::string& projectRoot) const;
+		void setLastSceneForProject(const std::string& projectRoot, const std::string& scenePath);
 
 		// Navigation
 		void navigateTo(ServiceProvider& services, const std::string& fromScene, const std::string& targetScene);
@@ -184,6 +193,7 @@ namespace WeirdEngine::Tools
 		void openNewShapeInEditor(ServiceProvider& services, const std::string& fromScene);
 
 		const std::string& getReturnScene() const;
+		bool hasSceneInReturnStack(const std::string& scene) const;
 		ToolLaunchRequest consumeSceneLaunchRequest();
 		ToolLaunchRequest consumeClusterLaunchRequest();
 		ToolLaunchRequest consumeShapeLaunchRequest();
@@ -276,8 +286,9 @@ namespace WeirdEngine::Tools
 		bool m_configLoaded = false;
 		std::string m_activeProjectRoot;
 		std::unordered_map<std::string, std::string> m_projectRunArgs;
+		std::unordered_map<std::string, std::string> m_projectLastScenes;
 		std::vector<RecentItem> m_recentItems;
-		std::string m_returnScene;
+		std::vector<std::string> m_returnStack;
 		std::string m_pendingTargetScene;
 		PendingSceneExit m_pendingReturnExit = PendingSceneExit::None;
 

@@ -353,7 +353,7 @@ namespace WeirdEngine
 
 			ImGui::SeparatorText("Bloom");
 			ImGui::Checkbox("Enable Bloom", &m_settings.bloom.enabled);
-			ImGui::SliderFloat("Bloom Intensity", &m_settings.bloom.intensity, 0.0f, 5.0f);
+			ImGui::SliderFloat("Bloom Intensity", &m_settings.bloom.intensity, 0.0f, 1.0f);
 			ImGui::SliderFloat("Bloom Threshold", &m_settings.bloom.threshold, 0.0f, 3.0f);
 			ImGui::SliderFloat("Bloom Soft Knee", &m_settings.bloom.softKnee, 0.0f, 1.0f);
 			ImGui::SliderFloat("Bloom Radius", &m_settings.bloom.radius, 0.25f, 3.0f);

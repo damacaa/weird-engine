@@ -40,7 +40,7 @@ namespace WeirdEngine
 			float worldDistanceOverscan = 0.1f;
 			bool enableMaterialBlending = true;
 			bool enableMotionBlur = true;
-			float motionBlurBlendSpeed = 10.0f;
+			float motionBlurBlendSpeed = 25.0f;
 			MotionBlurMethod motionBlurMethod = MotionBlurMethod::AsymmetricDelta;
 			PostProcessSettings postProcess{};
 			bool enableLongShadows = false;

@@ -1707,7 +1707,7 @@ namespace WeirdEngine
 			}
 			if (m_config.enableMotionBlur)
 			{
-				ImGui::SliderFloat("Motion Blur Speed", &m_config.motionBlurBlendSpeed, 0.001f, 20.0f);
+				ImGui::SliderFloat("Motion Blur Speed", &m_config.motionBlurBlendSpeed, 1.0f, 50.0f);
 				int methodIdx = (m_config.motionBlurMethod == MotionBlurMethod::FillOverride) ? 1 : 0;
 				const char* methods[] = {"Asymmetric Delta", "Fill Override"};
 				if (ImGui::Combo("Motion Blur Method", &methodIdx, methods, 2))

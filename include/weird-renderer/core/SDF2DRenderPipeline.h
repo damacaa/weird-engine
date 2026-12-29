@@ -49,7 +49,7 @@ namespace WeirdEngine
 
 				int materialBlendIterations;
 				float materialBlendSpeed;
-				float motionBlurBlendSpeed = 10.0f;
+				float motionBlurBlendSpeed;
 				MotionBlurMethod motionBlurMethod = MotionBlurMethod::AsymmetricDelta;
 				bool debugDistanceField = false;
 				bool debugLightingDistanceField = false;

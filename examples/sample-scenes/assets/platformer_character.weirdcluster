@@ -19,9 +19,9 @@
   },
   "camera": {
     "position": [
-      1.4339120388031006,
-      -0.42651796340942383,
-      6.456610679626465
+      0.7458591461181641,
+      -0.27007752656936646,
+      5.0
     ],
     "rotation": [
       0.0,
@@ -37,10 +37,6 @@
   "clusters": [],
   "entities": [
     {
-      "dot": {
-        "isStatic": false,
-        "materialId": 4
-      },
       "id": 1,
       "rigidBody2D": {
         "bodyType": 0,
@@ -116,14 +112,90 @@
         "assetPath": "player_head.weirdshape",
         "combination": 0,
         "hasCollisions": false,
-        "layer": 0,
+        "layer": 2,
         "material": 4,
         "order": 0,
         "parameters": [
           0.0,
           1.0,
+          1.0,
           0.0,
           0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "smoothFactor": 1.0
+      },
+      "shapeParamBindings": [
+        {
+          "entityA": 2,
+          "offset": 0.0,
+          "param": 0,
+          "scale": 1.0,
+          "source": "PosX"
+        },
+        {
+          "entityA": 2,
+          "offset": 0.0,
+          "param": 1,
+          "scale": 1.0,
+          "source": "PosY"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "shape": {
+        "combination": 3,
+        "hasCollisions": false,
+        "layer": 2,
+        "material": 4,
+        "order": 1,
+        "parameters": [
+          0.0,
+          0.0,
+          0.6000000238418579,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "smoothFactor": 0.42800000309944153,
+        "type": "Circle"
+      },
+      "shapeParamBindings": [
+        {
+          "entityA": 1,
+          "offset": 0.0,
+          "param": 0,
+          "scale": 1.0,
+          "source": "PosX"
+        },
+        {
+          "entityA": 1,
+          "offset": 0.0,
+          "param": 1,
+          "scale": 1.0,
+          "source": "PosY"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "shape": {
+        "assetPath": "tail.weirdshape",
+        "combination": 0,
+        "hasCollisions": false,
+        "layer": 1,
+        "material": 8,
+        "order": 0,
+        "parameters": [
+          0.0,
+          0.15000000596046448,
+          0.0,
+          1.0,
           0.0,
           0.0,
           0.0,
@@ -135,7 +207,7 @@
         {
           "entityA": 1,
           "entityB": 2,
-          "offset": 1.0,
+          "offset": 0.15000000596046448,
           "offsetY": 0.0,
           "param": 0,
           "scale": 1.0,
@@ -144,7 +216,7 @@
         {
           "entityA": 1,
           "entityB": 2,
-          "offset": 1.0,
+          "offset": 0.15000000596046448,
           "offsetY": 0.0,
           "param": 1,
           "scale": 1.0,
@@ -154,9 +226,55 @@
           "entityA": 1,
           "entityB": 2,
           "offset": 0.0,
-          "param": 3,
+          "param": 2,
           "scale": 1.0,
           "source": "AngleFromUp"
+        },
+        {
+          "entityA": 4,
+          "offset": 0.0,
+          "param": 3,
+          "scale": 1.0,
+          "source": "ShapeParam",
+          "sourceParam": 2
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "shape": {
+        "combination": 0,
+        "hasCollisions": false,
+        "layer": 1,
+        "material": 0,
+        "order": 1,
+        "parameters": [
+          0.0,
+          1.149999976158142,
+          0.10000000149011612,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "smoothFactor": 1.0,
+        "type": "Circle"
+      },
+      "shapeParamBindings": [
+        {
+          "entityA": 2,
+          "offset": 0.0,
+          "param": 0,
+          "scale": 1.0,
+          "source": "PosX"
+        },
+        {
+          "entityA": 2,
+          "offset": 0.1499999761581421,
+          "param": 1,
+          "scale": 1.0,
+          "source": "PosY"
         }
       ]
     }
@@ -454,12 +572,16 @@
   ],
   "names": [
     {
+      "entityId": 2,
+      "name": "head"
+    },
+    {
       "entityId": 1,
       "name": "body"
     },
     {
-      "entityId": 2,
-      "name": "head"
+      "entityId": 4,
+      "name": "face"
     }
   ],
   "physics": {

@@ -9,6 +9,7 @@ namespace PlatformerSceneNamespace
 	{
 		WeirdEngine::Entity player = WeirdEngine::INVALID_ENTITY;
 		WeirdEngine::Entity playerHead = WeirdEngine::INVALID_ENTITY;
+		WeirdEngine::Entity playerFace = WeirdEngine::INVALID_ENTITY;
 		WeirdEngine::vec3 playerSpawnPos{0.0f, 4.0f, 0.0f};
 		WeirdEngine::vec3 playerHeadSpawnPos{0.0f, 5.0f, 0.0f};
 

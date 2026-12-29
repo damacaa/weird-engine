@@ -52,14 +52,16 @@ namespace PlatformerSceneNamespace
 
 		const Entity body = playerCluster->getEntity("body");
 		const Entity head = playerCluster->getEntity("head");
-		if (!registry.isEntityValid(body) || !registry.isEntityValid(head))
+		const Entity face = playerCluster->getEntity("face");
+		if (!registry.isEntityValid(body) || !registry.isEntityValid(head) || !registry.isEntityValid(face))
 		{
-			Logger::error("[PlatformerScene] Cluster 'player' must contain entities named 'body' and 'head'");
+			Logger::error("[PlatformerScene] Cluster 'player' must contain entities named 'body', 'head' and 'face'");
 			return;
 		}
 
 		state.player = body;
 		state.playerHead = head;
+		state.playerFace = face;
 
 		if (registry.hasComponent<Transform>(body))
 		{
@@ -299,6 +301,20 @@ namespace PlatformerSceneNamespace
 		}
 
 		inputX = std::clamp(inputX, -1.0f, 1.0f);
+
+		// Face
+		if (registry.isEntityValid(state.playerFace) && registry.hasComponent<Shape>(state.playerFace))
+		{
+
+			auto& faceShape = registry.getComponent<Shape>(state.playerFace);
+
+			float inputDirection = (inputX < 0.0f) ? -1.0f : 1.0f;
+			float previousFaceDirection = faceShape.parameters[2];
+
+			float faceDirection = std::abs(inputX) > 0.35f ? inputDirection : previousFaceDirection;
+
+			faceShape.parameters[2] = faceDirection;
+		}
 
 		// Keep head up
 		if (registry.isEntityValid(state.playerHead) && registry.hasComponent<Transform>(state.playerHead) &&

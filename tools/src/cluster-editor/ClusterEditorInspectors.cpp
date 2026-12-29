@@ -317,6 +317,11 @@ namespace WeirdEngine::Tools
 		if (m_tagBufferEntity != sel)
 		{
 			m_tagBufferEntity = sel;
+			if (m_nameErrorEntity != sel)
+			{
+				m_nameErrorEntity = INVALID_ENTITY;
+				m_nameErrorMsg.clear();
+			}
 			const std::string currentName = m_tempSvc->names().getEntityName(sel);
 			std::snprintf(m_tagBuf, sizeof(m_tagBuf), "%s", currentName.c_str());
 			m_newTagBuf[0] = '\0';
@@ -429,20 +434,7 @@ namespace WeirdEngine::Tools
 
 		if (applyName)
 		{
-			const std::string newName(m_tagBuf);
-			const std::string oldName = m_tempSvc->names().getEntityName(sel);
-			if (newName != oldName)
-			{
-				pushUndoState();
-				if (newName.empty())
-				{
-					m_tempSvc->names().removeName(sel);
-				}
-				else
-				{
-					m_tempSvc->names().setName(sel, newName);
-				}
-			}
+			trySetUniqueEntityName(sel, std::string(m_tagBuf));
 		}
 
 		if (removeName)
@@ -453,6 +445,16 @@ namespace WeirdEngine::Tools
 				m_tempSvc->names().removeName(sel);
 			}
 			m_tagBuf[0] = '\0';
+			if (m_nameErrorEntity == sel)
+			{
+				m_nameErrorEntity = INVALID_ENTITY;
+				m_nameErrorMsg.clear();
+			}
+		}
+
+		if (m_nameErrorEntity == sel && !m_nameErrorMsg.empty())
+		{
+			ImGui::TextColored(ImVec4(0.96f, 0.42f, 0.32f, 1.0f), "%s", m_nameErrorMsg.c_str());
 		}
 
 		// --- Multi-Tags ---
@@ -515,10 +517,21 @@ namespace WeirdEngine::Tools
 				const DistanceLink& link = m_links[idx];
 				const Entity other = (link.a == sel) ? link.b : link.a;
 				const SimulationID otherSim = (link.a == sel) ? link.simulationIdB : link.simulationIdA;
-				char rowBuf[96]{};
-				std::snprintf(rowBuf, sizeof(rowBuf), "%s %s  d=%.2f##conn%zu",
-							  (link.type == LinkType::Distance) ? "[D]" : "[S]", ballLabel(other, otherSim).c_str(),
-							  link.restDistance, idx);
+				const std::string linkName =
+					m_tempSvc ? m_tempSvc->names().getEntityName(link.constraintEntity) : std::string{};
+				char rowBuf[128]{};
+				if (!linkName.empty())
+				{
+					std::snprintf(rowBuf, sizeof(rowBuf), "%s %s (%s)  d=%.2f##conn%zu",
+								  (link.type == LinkType::Distance) ? "[D]" : "[S]", linkName.c_str(),
+								  ballLabel(other, otherSim).c_str(), link.restDistance, idx);
+				}
+				else
+				{
+					std::snprintf(rowBuf, sizeof(rowBuf), "%s %s  d=%.2f##conn%zu",
+								  (link.type == LinkType::Distance) ? "[D]" : "[S]", ballLabel(other, otherSim).c_str(),
+								  link.restDistance, idx);
+				}
 				if (ImGui::Selectable(rowBuf, false))
 				{
 					selectSingleLink(link.constraintEntity);
@@ -652,6 +665,55 @@ namespace WeirdEngine::Tools
 			ImGui::Text("%s <-> %s", labelA.c_str(), labelB.c_str());
 			ImGui::SameLine();
 			ImGui::TextDisabled("(cur %.3f)", curLen);
+
+			const Entity linkEnt = only.constraintEntity;
+			if (m_linkNameEntity != linkEnt)
+			{
+				m_linkNameEntity = linkEnt;
+				if (m_nameErrorEntity != linkEnt)
+				{
+					m_nameErrorEntity = INVALID_ENTITY;
+					m_nameErrorMsg.clear();
+				}
+				const std::string curName =
+					m_tempSvc->names().hasName(linkEnt) ? m_tempSvc->names().getEntityName(linkEnt) : "";
+				std::snprintf(m_linkNameBuf, sizeof(m_linkNameBuf), "%s", curName.c_str());
+			}
+
+			ImGui::SeparatorText("Unique Name");
+			ImGui::SetNextItemWidth(-1.0f);
+			const bool submittedLinkName =
+				ImGui::InputTextWithHint("##linkName", "name (e.g. neck, spine)", m_linkNameBuf, sizeof(m_linkNameBuf),
+										 ImGuiInputTextFlags_EnterReturnsTrue);
+			const bool blurredLinkName = ImGui::IsItemDeactivatedAfterEdit();
+			const float nameBtnW = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
+			const bool applyLinkName =
+				ImGui::Button("Apply Name##LinkName", ImVec2(nameBtnW, 0.0f)) || submittedLinkName || blurredLinkName;
+			ImGui::SameLine();
+			const bool clearLinkName = ImGui::Button("Clear Name##LinkName", ImVec2(nameBtnW, 0.0f));
+			if (applyLinkName)
+			{
+				trySetUniqueEntityName(linkEnt, std::string(m_linkNameBuf));
+			}
+			if (clearLinkName)
+			{
+				if (m_tempSvc->names().hasName(linkEnt))
+				{
+					pushUndoState();
+					m_tempSvc->names().removeName(linkEnt);
+				}
+				m_linkNameBuf[0] = '\0';
+				if (m_nameErrorEntity == linkEnt)
+				{
+					m_nameErrorEntity = INVALID_ENTITY;
+					m_nameErrorMsg.clear();
+				}
+			}
+			if (m_nameErrorEntity == linkEnt && !m_nameErrorMsg.empty())
+			{
+				ImGui::TextColored(ImVec4(0.96f, 0.42f, 0.32f, 1.0f), "%s", m_nameErrorMsg.c_str());
+			}
+			ImGui::Spacing();
 		}
 		else
 		{
@@ -954,6 +1016,81 @@ namespace WeirdEngine::Tools
 		return "Shape #" + std::to_string(e.id);
 	}
 
+	std::string ClusterEditor::describeEntityForNameError(Entity e) const
+	{
+		for (const auto& b : m_balls)
+		{
+			if (b.entity == e)
+			{
+				return "Dot " + formatBallLabel(e);
+			}
+		}
+		for (Entity shapeEnt : m_shapes)
+		{
+			if (shapeEnt == e)
+			{
+				return "Shape " + formatShapeLabel(e);
+			}
+		}
+		for (const auto& link : m_links)
+		{
+			if (link.constraintEntity == e)
+			{
+				return "Constraint " + ballLabel(link.a, link.simulationIdA) + "<->" +
+					   ballLabel(link.b, link.simulationIdB) + " (#" + std::to_string(e.id) + ")";
+			}
+		}
+		return "Entity #" + std::to_string(e.id);
+	}
+
+	bool ClusterEditor::trySetUniqueEntityName(Entity entity, const std::string& newName)
+	{
+		if (m_tempSvc == nullptr || !isValidEntityId(entity))
+		{
+			return false;
+		}
+
+		const std::string oldName = m_tempSvc->names().getEntityName(entity);
+		if (newName == oldName)
+		{
+			if (m_nameErrorEntity == entity)
+			{
+				m_nameErrorEntity = INVALID_ENTITY;
+				m_nameErrorMsg.clear();
+			}
+			return true;
+		}
+
+		if (!newName.empty())
+		{
+			const Entity existing = m_tempSvc->names().getEntityByName(newName);
+			if (existing != MAX_ENTITIES && existing != INVALID_ENTITY && existing != entity &&
+				m_tempRegistry != nullptr && m_tempRegistry->isEntityAlive(existing))
+			{
+				m_nameErrorEntity = entity;
+				m_nameErrorMsg =
+					"Name '" + newName + "' is already used by " + describeEntityForNameError(existing) + ".";
+				return false;
+			}
+		}
+
+		pushUndoState();
+		if (newName.empty())
+		{
+			m_tempSvc->names().removeName(entity);
+		}
+		else
+		{
+			m_tempSvc->names().setName(entity, newName);
+		}
+		if (m_nameErrorEntity == entity)
+		{
+			m_nameErrorEntity = INVALID_ENTITY;
+			m_nameErrorMsg.clear();
+		}
+		return true;
+	}
+
 	void ClusterEditor::renderSelectedShapeInspector()
 	{
 		if (!isValidEntityId(m_selectedShape) || !m_tempRegistry->isEntityAlive(m_selectedShape) ||
@@ -964,6 +1101,11 @@ namespace WeirdEngine::Tools
 		if (m_shapeNameEntity != m_selectedShape)
 		{
 			m_shapeNameEntity = m_selectedShape;
+			if (m_nameErrorEntity != m_selectedShape)
+			{
+				m_nameErrorEntity = INVALID_ENTITY;
+				m_nameErrorMsg.clear();
+			}
 			const std::string curName =
 				m_tempSvc->names().hasName(m_selectedShape) ? m_tempSvc->names().getEntityName(m_selectedShape) : "";
 			std::snprintf(m_shapeNameBuf, sizeof(m_shapeNameBuf), "%s", curName.c_str());
@@ -972,21 +1114,11 @@ namespace WeirdEngine::Tools
 														 sizeof(m_shapeNameBuf), ImGuiInputTextFlags_EnterReturnsTrue);
 		if (submittedShapeName || ImGui::IsItemDeactivatedAfterEdit())
 		{
-			const std::string newName(m_shapeNameBuf);
-			const std::string oldName =
-				m_tempSvc->names().hasName(m_selectedShape) ? m_tempSvc->names().getEntityName(m_selectedShape) : "";
-			if (newName != oldName)
-			{
-				pushUndoState();
-				if (!newName.empty())
-				{
-					m_tempSvc->names().setName(m_selectedShape, newName);
-				}
-				else
-				{
-					m_tempSvc->names().removeName(m_selectedShape);
-				}
-			}
+			trySetUniqueEntityName(m_selectedShape, std::string(m_shapeNameBuf));
+		}
+		if (m_nameErrorEntity == m_selectedShape && !m_nameErrorMsg.empty())
+		{
+			ImGui::TextColored(ImVec4(0.96f, 0.42f, 0.32f, 1.0f), "%s", m_nameErrorMsg.c_str());
 		}
 
 		const Entity camEntity = m_tempSvc->render().getCameraEntity();

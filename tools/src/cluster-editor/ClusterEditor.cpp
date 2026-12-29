@@ -106,6 +106,9 @@ namespace WeirdEngine::Tools
 						refreshCustomShapeEntries();
 					}
 					m_grid = static_cast<GridMode>(saved.gridMode);
+					m_showGizmos = saved.showGizmos;
+					m_addShapeIsCustom = saved.addShapeIsCustom;
+					m_selectedAddCustomShapePath = saved.selectedAddCustomShapePath;
 					m_selectedMaterial = saved.selectedMaterial;
 					m_gravityEnabled = saved.gravityEnabled;
 					m_playGravity = saved.playGravity;
@@ -167,6 +170,9 @@ namespace WeirdEngine::Tools
 			state.lastToolPerTarget[i] = static_cast<int>(m_lastToolPerTarget[i]);
 		}
 		state.gridMode = static_cast<int>(m_grid);
+		state.showGizmos = m_showGizmos;
+		state.addShapeIsCustom = m_addShapeIsCustom;
+		state.selectedAddCustomShapePath = m_selectedAddCustomShapePath;
 		state.selectedMaterial = m_selectedMaterial;
 		state.gravityEnabled = m_gravityEnabled;
 		state.playGravity = m_playGravity;
@@ -315,6 +321,11 @@ namespace WeirdEngine::Tools
 				m_grid = static_cast<GridMode>(next);
 			}
 
+			if (m_tempSvc->input().getKeyDown(Input::H))
+			{
+				m_showGizmos = !m_showGizmos;
+			}
+
 			if (m_leftAction == LeftAction::None && !m_rotate.dragging && m_tempSvc->input().getKeyDown(Input::X))
 			{
 				handleDeleteKey();
@@ -355,6 +366,7 @@ namespace WeirdEngine::Tools
 		renderBottomBar();
 		renderSidePanel();
 		renderAddShapeWindow();
+		renderNewShapeModal();
 		renderControlsWindow();
 		renderSceneOverlay();
 		renderUnsavedChangesModal();
@@ -394,6 +406,8 @@ namespace WeirdEngine::Tools
 		}
 
 		const Entity oldConstraintEnt = link.constraintEntity;
+		const std::string preservedName = m_tempSvc->names().getEntityName(oldConstraintEnt);
+		const std::vector<std::string> preservedTags = m_tempSvc->tags().getTags(oldConstraintEnt);
 		if (m_linkModify.draggedConstraint == oldConstraintEnt)
 		{
 			m_linkModify.draggedConstraint = static_cast<Entity>(-1);
@@ -404,6 +418,8 @@ namespace WeirdEngine::Tools
 			m_uiHoveredLink = static_cast<Entity>(-1);
 		}
 
+		m_tempSvc->names().removeName(oldConstraintEnt);
+		m_tempSvc->tags().removeAllTags(oldConstraintEnt);
 		releaseStableEntityId(oldConstraintEnt);
 		m_tempRegistry->destroyEntity(oldConstraintEnt);
 		m_tempRegistry->freeRemovedComponents();
@@ -414,6 +430,23 @@ namespace WeirdEngine::Tools
 		if (constraintEnt == INVALID_ENTITY)
 		{
 			return;
+		}
+
+		if (!preservedName.empty())
+		{
+			m_tempSvc->names().setName(constraintEnt, preservedName);
+		}
+		for (const auto& tag : preservedTags)
+		{
+			m_tempSvc->tags().addTag(constraintEnt, tag);
+		}
+		if (m_linkNameEntity == oldConstraintEnt)
+		{
+			m_linkNameEntity = constraintEnt;
+		}
+		if (m_nameErrorEntity == oldConstraintEnt)
+		{
+			m_nameErrorEntity = constraintEnt;
 		}
 
 		for (Entity& selected : m_selectedLinkConstraints)
@@ -447,6 +480,8 @@ namespace WeirdEngine::Tools
 		m_selectedLinkConstraints.clear();
 		m_syncedLinkPrimary = static_cast<Entity>(-1);
 		m_syncedLinkSelCount = 0;
+		m_linkNameEntity = INVALID_ENTITY;
+		m_linkNameBuf[0] = '\0';
 	}
 
 	bool ClusterEditor::isBallSelected(Entity e) const
@@ -816,6 +851,18 @@ namespace WeirdEngine::Tools
 				if (!tags.empty())
 				{
 					s.tags[shapeEnt] = tags;
+				}
+			}
+			for (const auto& link : m_links)
+			{
+				if (m_tempSvc->names().hasName(link.constraintEntity))
+				{
+					s.names[link.constraintEntity] = m_tempSvc->names().getEntityName(link.constraintEntity);
+				}
+				const auto& tags = m_tempSvc->tags().getTags(link.constraintEntity);
+				if (!tags.empty())
+				{
+					s.tags[link.constraintEntity] = tags;
 				}
 			}
 		}
@@ -1230,6 +1277,10 @@ namespace WeirdEngine::Tools
 			}
 		}
 		m_tagBufferEntity = static_cast<Entity>(-1);
+		m_shapeNameEntity = INVALID_ENTITY;
+		m_linkNameEntity = INVALID_ENTITY;
+		m_nameErrorEntity = INVALID_ENTITY;
+		m_nameErrorMsg.clear();
 
 		if (state.selectedShapeIndex >= 0 && static_cast<size_t>(state.selectedShapeIndex) < m_shapes.size())
 		{
@@ -1366,6 +1417,20 @@ namespace WeirdEngine::Tools
 
 		Entity constraintEnt = link.constraintEntity;
 
+		if (m_tempSvc)
+		{
+			m_tempSvc->names().removeName(constraintEnt);
+			m_tempSvc->tags().removeAllTags(constraintEnt);
+		}
+		if (m_linkNameEntity == constraintEnt)
+		{
+			m_linkNameEntity = INVALID_ENTITY;
+		}
+		if (m_nameErrorEntity == constraintEnt)
+		{
+			m_nameErrorEntity = INVALID_ENTITY;
+			m_nameErrorMsg.clear();
+		}
 		releaseStableEntityId(constraintEnt);
 		m_tempRegistry->destroyEntity(constraintEnt);
 		m_links.erase(m_links.begin() + static_cast<std::ptrdiff_t>(index));

@@ -164,6 +164,8 @@ namespace WeirdEngine::Tools
 				{
 					m_grid = GridMode::Hex;
 				}
+				ImGui::Separator();
+				ImGui::MenuItem("Show Gizmos", "H", &m_showGizmos);
 				ImGui::EndMenu();
 			}
 
@@ -414,6 +416,26 @@ namespace WeirdEngine::Tools
 			if (ImGui::IsItemHovered())
 			{
 				ImGui::SetTooltip("Cycle Grid Snap [G]");
+			}
+
+			ImGui::Spacing();
+			if (m_showGizmos)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.72f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.58f, 0.78f, 1.0f));
+			}
+			if (ImGui::Button(m_showGizmos ? "Gizmos [H]" : "Gizmos off", ImVec2(-1.0f, 24.0f)))
+			{
+				m_showGizmos = !m_showGizmos;
+			}
+			if (m_showGizmos)
+			{
+				ImGui::PopStyleColor(2);
+			}
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip(
+					"Toggle editor gizmos (hidden dots, pins, outlines, constraints, binding markers). [H]");
 			}
 		}
 		ImGui::End();
@@ -1067,10 +1089,58 @@ namespace WeirdEngine::Tools
 					m_pickCustomShapeForAddTool = true;
 					openCustomShapeDialog();
 				}
+				if (ImGui::Selectable("New Shape..."))
+				{
+					requestNewCustomShape(true);
+				}
 			}
 		}
 		ImGui::End();
 		ImGui::PopStyleVar(2);
+	}
+
+	void ClusterEditor::renderNewShapeModal()
+	{
+		if (m_openNewShapeModal)
+		{
+			ImGui::OpenPopup("Create New Shape");
+			m_openNewShapeModal = false;
+		}
+		if (ImGui::BeginPopupModal("Create New Shape", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			ImGui::Text("Enter name for the new custom shape asset:");
+			if (ImGui::IsWindowAppearing())
+			{
+				ImGui::SetKeyboardFocusHere();
+			}
+			const bool enterPressed = ImGui::InputText("##NewShapeName", m_newShapeNameBuf, sizeof(m_newShapeNameBuf),
+													   ImGuiInputTextFlags_EnterReturnsTrue);
+			ImGui::Spacing();
+			if (ImGui::Button("Create & Open", ImVec2(120.0f, 0.0f)) || enterPressed)
+			{
+				const std::string createdPath = createNewShapeAsset(m_newShapeNameBuf);
+				if (!createdPath.empty() && m_tempSvc != nullptr)
+				{
+					if (m_newShapeForAddTool)
+					{
+						m_addShapeIsCustom = true;
+						m_selectedAddCustomShapePath = createdPath;
+					}
+					else
+					{
+						addCustomShape(createdPath);
+					}
+					ImGui::CloseCurrentPopup();
+					ToolsSession::getInstance().openShapeInEditor(*m_tempSvc, SCENE_CLUSTER_EDITOR, createdPath);
+				}
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel", ImVec2(80.0f, 0.0f)))
+			{
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
+		}
 	}
 
 	void ClusterEditor::renderControlsWindow()
@@ -1102,6 +1172,7 @@ namespace WeirdEngine::Tools
 			ImGui::BulletText("Ctrl+A: select all dots (Dots mode) or all constraints (Constraints mode)");
 			ImGui::BulletText("F: frame cluster in viewport");
 			ImGui::BulletText("G: cycle grid snap (Off / Square / Hex)");
+			ImGui::BulletText("H: show / hide gizmos");
 			ImGui::BulletText("Esc: cancel pick/link/box-select, clear selection, or return to Select");
 			ImGui::Separator();
 			ImGui::TextWrapped("Right-click drag or middle-click drag pans the camera; mouse wheel zooms. "
@@ -1334,18 +1405,36 @@ namespace WeirdEngine::Tools
 
 			const std::string labelA = ballLabel(link.a, link.simulationIdA);
 			const std::string labelB = ballLabel(link.b, link.simulationIdB);
-			char rowText[96]{};
+			const std::string linkName =
+				m_tempSvc ? m_tempSvc->names().getEntityName(link.constraintEntity) : std::string{};
+			char rowText[128]{};
 			if (isDist)
 			{
-				std::snprintf(rowText, sizeof(rowText), "  %s<->%s  d=%.2f [D]", labelA.c_str(), labelB.c_str(),
-							  link.restDistance);
+				if (!linkName.empty())
+				{
+					std::snprintf(rowText, sizeof(rowText), "  %s (%s<->%s)  d=%.2f [D]", linkName.c_str(),
+								  labelA.c_str(), labelB.c_str(), link.restDistance);
+				}
+				else
+				{
+					std::snprintf(rowText, sizeof(rowText), "  %s<->%s  d=%.2f [D]", labelA.c_str(), labelB.c_str(),
+								  link.restDistance);
+				}
 			}
 			else
 			{
 				char kBuf[16]{};
 				formatFloatCompact(kBuf, sizeof(kBuf), k, 4);
-				std::snprintf(rowText, sizeof(rowText), "  %s<->%s  d=%.2f k=%s", labelA.c_str(), labelB.c_str(),
-							  link.restDistance, kBuf);
+				if (!linkName.empty())
+				{
+					std::snprintf(rowText, sizeof(rowText), "  %s (%s<->%s)  d=%.2f k=%s", linkName.c_str(),
+								  labelA.c_str(), labelB.c_str(), link.restDistance, kBuf);
+				}
+				else
+				{
+					std::snprintf(rowText, sizeof(rowText), "  %s<->%s  d=%.2f k=%s", labelA.c_str(), labelB.c_str(),
+								  link.restDistance, kBuf);
+				}
 			}
 
 			const ImVec2 cursorScreen = ImGui::GetCursorScreenPos();
@@ -1481,11 +1570,16 @@ namespace WeirdEngine::Tools
 			}
 		}
 
-		if (ImGui::Button("Add .weirdshape...", ImVec2(-1.0f, 22.0f)))
+		if (ImGui::Button("Add .weirdshape...", ImVec2((avail - spacing) * 0.5f, 22.0f)))
 		{
 			m_cachedCustomShapeEntries =
 				Shared::collectProjectCustomShapes(ToolsSession::getInstance().getActiveProjectRoot());
 			ImGui::OpenPopup("##AddCustomShapePopup");
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("New .weirdshape...", ImVec2(-1.0f, 22.0f)))
+		{
+			requestNewCustomShape(false);
 		}
 		if (ImGui::BeginPopup("##AddCustomShapePopup"))
 		{

@@ -148,6 +148,10 @@ namespace WeirdEngine::Tools
 		int m_newBuiltinShapeType = 0;
 		char m_shapeNameBuf[64] = {};
 		Entity m_shapeNameEntity = INVALID_ENTITY;
+		char m_linkNameBuf[128] = {};
+		Entity m_linkNameEntity = INVALID_ENTITY;
+		Entity m_nameErrorEntity = INVALID_ENTITY;
+		std::string m_nameErrorMsg;
 		std::chrono::steady_clock::time_point m_lastShapePollTime = std::chrono::steady_clock::now();
 
 		struct ClusterSnapshotState
@@ -324,6 +328,9 @@ namespace WeirdEngine::Tools
 		bool m_hasPendingCustomShapePos = false;
 		vec2 m_pendingCustomShapePos{0.0f};
 		bool m_pickCustomShapeForAddTool = false;
+		bool m_openNewShapeModal = false;
+		bool m_newShapeForAddTool = false;
+		char m_newShapeNameBuf[128] = "NewShape";
 		bool m_addShapeIsCustom = false;
 		ShapeId m_selectedAddShapeId = DefaultShapes::Circle;
 		std::string m_selectedAddCustomShapePath;
@@ -342,6 +349,7 @@ namespace WeirdEngine::Tools
 		ClusterSnapshotState m_manualSnapshot;
 		bool m_hasManualSnapshot = false;
 		GridMode m_grid = GridMode::Off;
+		bool m_showGizmos = true;
 		LeftAction m_leftAction = LeftAction::None;
 		int m_selectedMaterial = 1;
 
@@ -470,6 +478,8 @@ namespace WeirdEngine::Tools
 		void renderSidePanel();
 
 		void renderAddShapeWindow();
+
+		void renderNewShapeModal();
 
 		std::string selectedAddShapeLabel() const;
 
@@ -742,6 +752,10 @@ namespace WeirdEngine::Tools
 
 		std::string importCustomShapeToAssets(const std::string& sourcePath);
 
+		std::string createNewShapeAsset(std::string name);
+
+		void requestNewCustomShape(bool forAddTool);
+
 		void pollFileActions();
 
 		std::string currentFileName() const;
@@ -861,6 +875,8 @@ namespace WeirdEngine::Tools
 
 		std::string formatBallLabel(Entity e) const;
 		std::string formatShapeLabel(Entity e) const;
+		std::string describeEntityForNameError(Entity e) const;
+		bool trySetUniqueEntityName(Entity entity, const std::string& newName);
 
 		void handleBindingPickClick();
 

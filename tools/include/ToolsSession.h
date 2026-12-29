@@ -88,6 +88,9 @@ namespace WeirdEngine::Tools
 		int editTarget = 0;
 		std::array<int, 3> lastToolPerTarget = {0, 0, 0};
 		int gridMode = 0;
+		bool showGizmos = true;
+		bool addShapeIsCustom = false;
+		std::string selectedAddCustomShapePath;
 		int selectedMaterial = 1;
 		bool gravityEnabled = true;
 		float playGravity = -10.0f;
@@ -190,6 +193,7 @@ namespace WeirdEngine::Tools
 		void openNewShapeInEditor(ServiceProvider& services, const std::string& fromScene);
 
 		const std::string& getReturnScene() const;
+		bool hasSceneInReturnStack(const std::string& scene) const;
 		ToolLaunchRequest consumeSceneLaunchRequest();
 		ToolLaunchRequest consumeClusterLaunchRequest();
 		ToolLaunchRequest consumeShapeLaunchRequest();
@@ -284,7 +288,7 @@ namespace WeirdEngine::Tools
 		std::unordered_map<std::string, std::string> m_projectRunArgs;
 		std::unordered_map<std::string, std::string> m_projectLastScenes;
 		std::vector<RecentItem> m_recentItems;
-		std::string m_returnScene;
+		std::vector<std::string> m_returnStack;
 		std::string m_pendingTargetScene;
 		PendingSceneExit m_pendingReturnExit = PendingSceneExit::None;
 

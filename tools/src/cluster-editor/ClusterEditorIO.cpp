@@ -1,4 +1,7 @@
 #include "cluster-editor/ClusterEditor.h"
+#include "weird-engine/shapes/NodeGraph.h"
+#include "weird-engine/shapes/NodeGraphPresets.h"
+#include "weird-engine/shapes/NodeGraphSerializer.h"
 #include <fstream>
 
 namespace WeirdEngine::Tools
@@ -192,9 +195,17 @@ namespace WeirdEngine::Tools
 		m_stableEntityIds.clear();
 		for (DistanceLink& link : m_links)
 		{
+			if (m_tempSvc)
+			{
+				m_tempSvc->names().removeName(link.constraintEntity);
+				m_tempSvc->tags().removeAllTags(link.constraintEntity);
+			}
 			m_tempRegistry->destroyEntity(link.constraintEntity);
 		}
 		m_links.clear();
+		m_linkNameEntity = INVALID_ENTITY;
+		m_nameErrorEntity = INVALID_ENTITY;
+		m_nameErrorMsg.clear();
 		m_tempRegistry->freeRemovedComponents();
 
 		for (Entity shapeEnt : m_shapes)
@@ -570,6 +581,91 @@ namespace WeirdEngine::Tools
 		refreshCustomShapeEntries();
 		Logger::log("[ClusterEditor] Imported custom shape into project assets: " + destPath.string());
 		return destPath.string();
+	}
+
+	std::string ClusterEditor::createNewShapeAsset(std::string name)
+	{
+		if (name.empty())
+		{
+			name = "NewShape";
+		}
+		if (name.ends_with(".weirdshape"))
+		{
+			name = name.substr(0, name.size() - 11);
+		}
+		if (name.empty())
+		{
+			name = "NewShape";
+		}
+
+		std::string projectRoot = ToolsSession::getInstance().getActiveProjectRoot();
+		if (projectRoot.empty() && !m_currentFilePath.empty())
+		{
+			projectRoot = ToolsSession::detectProjectRootFromAssetPath(m_currentFilePath);
+		}
+		if (projectRoot.empty())
+		{
+			return {};
+		}
+
+		const std::filesystem::path targetDir = std::filesystem::path(projectRoot) / "assets";
+		std::error_code ec;
+		std::filesystem::create_directories(targetDir, ec);
+		if (ec)
+		{
+			Logger::error("[ClusterEditor] Failed to create project assets folder '" + targetDir.string() +
+						  "': " + ec.message());
+			return {};
+		}
+
+		std::string finalName = name + ".weirdshape";
+		std::filesystem::path finalPath = targetDir / finalName;
+		int counter = 1;
+		while (std::filesystem::exists(finalPath, ec))
+		{
+			ec.clear();
+			finalName = name + "_" + std::to_string(counter++) + ".weirdshape";
+			finalPath = targetDir / finalName;
+		}
+
+		NodeGraph graph;
+		NodeGraphPresets::loadCircle(graph);
+		const nlohmann::json j = NodeGraphSerializer::serialize(graph);
+
+		std::ofstream outFile(finalPath);
+		if (!outFile.is_open())
+		{
+			Logger::error("[ClusterEditor] Failed to create shape asset at: " + finalPath.string());
+			return {};
+		}
+		outFile << j.dump(2);
+		outFile.close();
+
+		syncResourceBasePath();
+		refreshCustomShapeEntries();
+		Logger::log("[ClusterEditor] Created new shape asset: " + finalPath.string());
+		return finalPath.string();
+	}
+
+	void ClusterEditor::requestNewCustomShape(bool forAddTool)
+	{
+		if (m_tempSvc == nullptr)
+		{
+			return;
+		}
+		std::string projectRoot = ToolsSession::getInstance().getActiveProjectRoot();
+		if (projectRoot.empty() && !m_currentFilePath.empty())
+		{
+			projectRoot = ToolsSession::detectProjectRootFromAssetPath(m_currentFilePath);
+		}
+		if (projectRoot.empty())
+		{
+			ToolsSession::getInstance().openNewShapeInEditor(*m_tempSvc, SCENE_CLUSTER_EDITOR);
+			return;
+		}
+		m_newShapeForAddTool = forAddTool;
+		std::snprintf(m_newShapeNameBuf, sizeof(m_newShapeNameBuf), "%s", "NewShape");
+		m_openNewShapeModal = true;
 	}
 
 	void ClusterEditor::pollFileActions()

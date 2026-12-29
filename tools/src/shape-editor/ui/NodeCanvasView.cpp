@@ -69,7 +69,7 @@ namespace WeirdEngine::Tools::ShapeEd
 			if (node.typeId == "const_float")
 			{
 				ImGui::PushItemWidth(85.0f * zoom);
-				if (ImGui::DragFloat("##val", &node.data.customFloat, 0.1f, -1000.0f, 1000.0f, "%.2f"))
+				if (ImGui::DragFloat("##val", &node.data.customFloat, 0.1f, -1000.0f, 1000.0f, "%.3f"))
 					canvasEdited = true;
 				ImGui::PopItemWidth();
 			}
@@ -138,7 +138,7 @@ namespace WeirdEngine::Tools::ShapeEd
 						if (inIdx < node.inputFloats.size())
 						{
 							if (ImGui::DragFloat(pDef.name.c_str(), &node.inputFloats[inIdx], pDef.speed, pDef.minFloat,
-												 pDef.maxFloat, "%.1f"))
+												 pDef.maxFloat, "%.2f"))
 							{
 								canvasEdited = true;
 							}
@@ -149,7 +149,7 @@ namespace WeirdEngine::Tools::ShapeEd
 						if (inIdx < node.inputVec2s.size())
 						{
 							if (ImGui::DragFloat2(pDef.name.c_str(), &node.inputVec2s[inIdx].x, 0.5f, -500.0f, 500.0f,
-												  "%.1f"))
+												  "%.2f"))
 							{
 								canvasEdited = true;
 							}

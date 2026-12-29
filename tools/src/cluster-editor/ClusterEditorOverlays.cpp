@@ -28,16 +28,25 @@ namespace WeirdEngine::Tools
 		ImDrawList* drawList = ImGui::GetBackgroundDrawList();
 		drawList->PushClipRect(ImVec2(viewportLeft(), viewportTop()), ImVec2(viewportRight(), viewportBottom()), true);
 		renderGridOverlay(drawList);
-		renderLinksOverlay(drawList);
-		renderHiddenDotsOverlay(drawList);
+		if (m_showGizmos)
+		{
+			renderLinksOverlay(drawList);
+			renderHiddenDotsOverlay(drawList);
+		}
 		renderSelectionOverlay(drawList);
-		renderFixedPinsOverlay(drawList);
+		if (m_showGizmos)
+		{
+			renderFixedPinsOverlay(drawList);
+		}
 		renderPendingConstraintOverlay(drawList);
 		renderToolHoverOverlay(drawList);
 		renderBindingOverlay(drawList);
-		renderBallDragOverlay(drawList);
-		renderRotatePivotOverlay(drawList);
-		renderStiffnessLegendOverlay(drawList);
+		if (m_showGizmos)
+		{
+			renderBallDragOverlay(drawList);
+			renderRotatePivotOverlay(drawList);
+			renderStiffnessLegendOverlay(drawList);
+		}
 		renderSimulationBannerOverlay(drawList);
 		drawList->PopClipRect();
 	}
@@ -99,67 +108,70 @@ namespace WeirdEngine::Tools
 		const auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
 		const float ballPx = (std::max)(4.0f, BALL_WORLD_RADIUS / worldPerPixel());
 
-		// Selected dots
-		for (Entity e : m_selectedBalls)
+		if (m_showGizmos)
 		{
-			if (!isValidEntityId(e) || !hasTransform(e))
+			// Selected dots
+			for (Entity e : m_selectedBalls)
 			{
-				continue;
-			}
-			const auto& t = m_tempRegistry->getComponent<Transform>(e);
-			const ImVec2 c = worldToImGuiScreen(cam, vec2(t.position.x, t.position.y));
-			drawList->AddCircle(c, ballPx + 4.5f, IM_COL32(12, 16, 22, 200), 0, 4.0f);
-			drawList->AddCircle(c, ballPx + 4.5f, IM_COL32(95, 205, 255, 245), 0, 2.2f);
-		}
-
-		// Always-visible subtle outlines for CSG Subtraction / Intersection shapes when not simulating
-		if (!m_isSimulating)
-		{
-			for (Entity e : m_shapes)
-			{
-				if (!isValidEntityId(e) || e == m_selectedShape || e == m_uiHoveredShape ||
-					!m_tempRegistry->isEntityAlive(e) || !m_tempRegistry->hasComponent<Shape>(e))
+				if (!isValidEntityId(e) || !hasTransform(e))
 				{
 					continue;
 				}
-				const auto& s = m_tempRegistry->getComponent<Shape>(e);
-				ImU32 csgCol = 0;
-				if (s.combination == CombinationType::Subtraction ||
-					s.combination == CombinationType::SmoothSubtraction)
+				const auto& t = m_tempRegistry->getComponent<Transform>(e);
+				const ImVec2 c = worldToImGuiScreen(cam, vec2(t.position.x, t.position.y));
+				drawList->AddCircle(c, ballPx + 4.5f, IM_COL32(12, 16, 22, 200), 0, 4.0f);
+				drawList->AddCircle(c, ballPx + 4.5f, IM_COL32(95, 205, 255, 245), 0, 2.2f);
+			}
+
+			// Always-visible subtle outlines for CSG Subtraction / Intersection shapes when not simulating
+			if (!m_isSimulating)
+			{
+				for (Entity e : m_shapes)
 				{
-					csgCol = IM_COL32(245, 95, 95, 175);
-				}
-				else if (s.combination == CombinationType::Intersection)
-				{
-					csgCol = IM_COL32(195, 120, 255, 185);
-				}
-				if (csgCol != 0)
-				{
-					drawShapeOutlineOverlay(drawList, cam, e, csgCol, 1.5f, true);
+					if (!isValidEntityId(e) || e == m_selectedShape || e == m_uiHoveredShape ||
+						!m_tempRegistry->isEntityAlive(e) || !m_tempRegistry->hasComponent<Shape>(e))
+					{
+						continue;
+					}
+					const auto& s = m_tempRegistry->getComponent<Shape>(e);
+					ImU32 csgCol = 0;
+					if (s.combination == CombinationType::Subtraction ||
+						s.combination == CombinationType::SmoothSubtraction)
+					{
+						csgCol = IM_COL32(245, 95, 95, 175);
+					}
+					else if (s.combination == CombinationType::Intersection)
+					{
+						csgCol = IM_COL32(195, 120, 255, 185);
+					}
+					if (csgCol != 0)
+					{
+						drawShapeOutlineOverlay(drawList, cam, e, csgCol, 1.5f, true);
+					}
 				}
 			}
-		}
 
-		// Hovered shape outline (UI list hover or viewport hover in Select mode)
-		Entity hoverShape = m_uiHoveredShape;
-		if (!isValidEntityId(hoverShape) && m_toolMode == ToolMode::Select && m_editTarget == EditTarget::Shapes &&
-			m_leftAction == LeftAction::None && !m_bindingPick.active && isMouseInViewport())
-		{
-			Entity hb = INVALID_ENTITY;
-			int hl = -1;
-			Entity hs = INVALID_ENTITY;
-			pickViewportTarget(hb, hl, hs);
-			hoverShape = hs;
-		}
-		if (isValidEntityId(hoverShape) && hoverShape != m_selectedShape)
-		{
-			drawShapeOutlineOverlay(drawList, cam, hoverShape, IM_COL32(255, 230, 110, 195), 1.6f);
-		}
+			// Hovered shape outline (UI list hover or viewport hover in Select mode)
+			Entity hoverShape = m_uiHoveredShape;
+			if (!isValidEntityId(hoverShape) && m_toolMode == ToolMode::Select && m_editTarget == EditTarget::Shapes &&
+				m_leftAction == LeftAction::None && !m_bindingPick.active && isMouseInViewport())
+			{
+				Entity hb = INVALID_ENTITY;
+				int hl = -1;
+				Entity hs = INVALID_ENTITY;
+				pickViewportTarget(hb, hl, hs);
+				hoverShape = hs;
+			}
+			if (isValidEntityId(hoverShape) && hoverShape != m_selectedShape)
+			{
+				drawShapeOutlineOverlay(drawList, cam, hoverShape, IM_COL32(255, 230, 110, 195), 1.6f);
+			}
 
-		// Selected shape outline
-		if (isValidEntityId(m_selectedShape))
-		{
-			drawShapeOutlineOverlay(drawList, cam, m_selectedShape, IM_COL32(95, 205, 255, 235), 2.0f);
+			// Selected shape outline
+			if (isValidEntityId(m_selectedShape))
+			{
+				drawShapeOutlineOverlay(drawList, cam, m_selectedShape, IM_COL32(95, 205, 255, 235), 2.0f);
+			}
 		}
 
 		// Box-select marquee
@@ -672,6 +684,10 @@ namespace WeirdEngine::Tools
 		{
 			case ToolMode::Select:
 			{
+				if (!m_showGizmos)
+				{
+					break;
+				}
 				DistanceLink* target = draggingLink ? findLinkByConstraint(m_linkModify.draggedConstraint) : nullptr;
 				Entity hoverBall = INVALID_ENTITY;
 				if (target == nullptr && isMouseInViewport())
@@ -825,7 +841,7 @@ namespace WeirdEngine::Tools
 		const auto& cam = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity());
 
 		// Subtle A/B reference visualization for the currently selected shape
-		if (isValidEntityId(m_selectedShape) && m_tempRegistry->isEntityAlive(m_selectedShape) &&
+		if (m_showGizmos && isValidEntityId(m_selectedShape) && m_tempRegistry->isEntityAlive(m_selectedShape) &&
 			m_tempRegistry->hasComponent<ShapeParamBindings>(m_selectedShape))
 		{
 			const auto& bindings = m_tempRegistry->getComponent<ShapeParamBindings>(m_selectedShape);

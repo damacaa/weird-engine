@@ -148,6 +148,8 @@ namespace WeirdEngine::Tools::SceneEd
 		// Inspector text buffers
 		char entityNameBuf[64] = "";
 		char clusterNameBuf[64] = "";
+		uint32_t clusterNameEditId = 0;
+		bool clusterNameConflict = false;
 		char newTagBuf[64] = "";
 		uint32_t renamingGroupId = 0;
 		char renameGroupBuf[128] = "";

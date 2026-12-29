@@ -620,9 +620,39 @@ namespace WeirdEngine::Tools::SceneEd
 		return e;
 	}
 
+	Entity SceneOperations::spawnEmptyEntity(vec2 pos)
+	{
+		Entity e = m_ctx.registry->createEntity();
+		auto& t = m_ctx.registry->addComponent<Transform>(e);
+		t.position = vec3(pos.x, pos.y, 0.0f);
+		m_ctx.registry->setComponentDirty(t);
+
+		m_ctx.services->names().setName(e, makeUniqueEntityName("Empty"));
+
+		selectEntity(e, false);
+		m_ctx.shiftAnchorItem = {HierarchyItemType::Entity, static_cast<uint32_t>(e)};
+		m_ctx.hasShiftAnchor = true;
+		m_ctx.isSceneDirty = true;
+		m_pendingUndoSync = true;
+		return e;
+	}
+
 	void SceneOperations::spawnCluster(const std::string& assetPath, vec2 pos)
 	{
 		auto& cluster = m_ctx.services->clusters().instantiate(assetPath, pos);
+		bool nameCollision = false;
+		for (const auto& c : m_ctx.services->clusters().getAll())
+		{
+			if (c.id != cluster.id && c.name == cluster.name)
+			{
+				nameCollision = true;
+				break;
+			}
+		}
+		if (nameCollision)
+		{
+			cluster.name = makeUniqueClusterName(cluster.name);
+		}
 		ShapeBindingSystem::update(*m_ctx.registry);
 		syncAllConstraintsClusterMembership();
 		selectCluster(cluster.id, false);

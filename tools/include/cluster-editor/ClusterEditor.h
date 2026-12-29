@@ -300,6 +300,8 @@ namespace WeirdEngine::Tools
 
 		std::vector<Entity> m_selectedBalls;
 		Entity m_constraintStartBall = static_cast<Entity>(-1);
+		bool m_constraintDragActive = false;
+		bool m_constraintDragChained = false;
 		Entity m_uiHoveredLink = static_cast<Entity>(-1);
 		Entity m_uiHoveredShape = INVALID_ENTITY;
 		LinkModifyState m_linkModify;

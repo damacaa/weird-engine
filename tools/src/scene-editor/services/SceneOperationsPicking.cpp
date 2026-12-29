@@ -542,7 +542,7 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		const float edgeTol = (worldPerPixel > 0.0f) ? std::clamp(worldPerPixel * 4.0f, 0.03f, 0.18f) : 0.1f;
-		const float markerTol = (worldPerPixel > 0.0f) ? std::clamp(worldPerPixel * 12.0f, 0.15f, 0.45f) : 0.35f;
+		const float markerTol = (worldPerPixel > 0.0f) ? (std::max)(0.35f, worldPerPixel * 10.0f) : 0.35f;
 		const bool pickIndividual = m_ctx.selectIndividualClusterEntities || ImGui::GetIO().KeyAlt;
 		const Entity camEntity = m_ctx.services->render().getCameraEntity();
 

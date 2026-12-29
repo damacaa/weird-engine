@@ -128,6 +128,7 @@ namespace WeirdEngine::Tools
 					if (m_tempRegistry->hasComponent<RigidBody2D>(e))
 					{
 						auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+						rb.type = BodyType::Fixed;
 						rb.isFixed = true;
 						m_tempRegistry->setComponentDirty(rb);
 					}
@@ -142,9 +143,92 @@ namespace WeirdEngine::Tools
 					if (m_tempRegistry->hasComponent<RigidBody2D>(e))
 					{
 						auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+						rb.type = BodyType::Dynamic;
 						rb.isFixed = false;
 						m_tempRegistry->setComponentDirty(rb);
 					}
+				}
+			}
+
+			// Batch RigidBody2D Body Type & Mass
+			bool hasAnyRb = false;
+			BodyType firstType = BodyType::Dynamic;
+			bool mixedType = false;
+			float firstMass = 1.0f;
+			for (Entity e : m_selectedBalls)
+			{
+				if (!m_tempRegistry->hasComponent<RigidBody2D>(e))
+				{
+					continue;
+				}
+				const auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+				if (!hasAnyRb)
+				{
+					hasAnyRb = true;
+					firstType = rb.type;
+					firstMass = rb.mass;
+				}
+				else if (rb.type != firstType)
+				{
+					mixedType = true;
+				}
+			}
+			if (hasAnyRb)
+			{
+				ImGui::Spacing();
+				const char* bodyTypes[] = {"Dynamic", "Kinematic", "Fixed"};
+				const char* preview = mixedType ? "Mixed" : bodyTypes[static_cast<int>(firstType)];
+				if (ImGui::BeginCombo("Body Type", preview))
+				{
+					for (int i = 0; i < 3; ++i)
+					{
+						const bool isSelected = !mixedType && (static_cast<int>(firstType) == i);
+						if (ImGui::Selectable(bodyTypes[i], isSelected))
+						{
+							pushUndoState();
+							const BodyType newType = static_cast<BodyType>(i);
+							for (Entity e : m_selectedBalls)
+							{
+								if (m_tempRegistry->hasComponent<RigidBody2D>(e))
+								{
+									auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+									rb.type = newType;
+									rb.isFixed = (newType == BodyType::Fixed);
+									m_tempRegistry->setComponentDirty(rb);
+								}
+							}
+						}
+						if (isSelected)
+						{
+							ImGui::SetItemDefaultFocus();
+						}
+					}
+					ImGui::EndCombo();
+				}
+
+				float batchMass = firstMass;
+				if (ImGui::DragFloat("Mass", &batchMass, 0.05f, 0.01f, 1000.0f, "%.3f"))
+				{
+					if (!m_hasUiDragUndo)
+					{
+						m_uiDragUndoState = captureUndoState();
+						m_hasUiDragUndo = true;
+					}
+					batchMass = (std::clamp)(batchMass, 0.01f, 1000.0f);
+					for (Entity e : m_selectedBalls)
+					{
+						if (m_tempRegistry->hasComponent<RigidBody2D>(e))
+						{
+							auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
+							rb.mass = batchMass;
+							m_tempRegistry->setComponentDirty(rb);
+						}
+					}
+				}
+				if (ImGui::IsItemDeactivatedAfterEdit() && m_hasUiDragUndo)
+				{
+					commitUndoState(m_uiDragUndoState);
+					m_hasUiDragUndo = false;
 				}
 			}
 
@@ -269,12 +353,31 @@ namespace WeirdEngine::Tools
 		if (m_tempRegistry->hasComponent<RigidBody2D>(sel))
 		{
 			auto& rb = m_tempRegistry->getComponent<RigidBody2D>(sel);
-			bool pinned = rb.isFixed;
-			if (ImGui::Checkbox("Pinned (Fixed) [P]", &pinned))
+			const char* bodyTypes[] = {"Dynamic", "Kinematic", "Fixed"};
+			int btype = static_cast<int>(rb.type);
+			if (ImGui::Combo("Body Type", &btype, bodyTypes, IM_ARRAYSIZE(bodyTypes)))
 			{
 				pushUndoState();
-				rb.isFixed = pinned;
+				rb.type = static_cast<BodyType>(btype);
+				rb.isFixed = (rb.type == BodyType::Fixed);
 				m_tempRegistry->setComponentDirty(rb);
+			}
+
+			float mass = rb.mass;
+			if (ImGui::DragFloat("Mass", &mass, 0.05f, 0.01f, 1000.0f, "%.3f"))
+			{
+				if (!m_hasUiDragUndo)
+				{
+					m_uiDragUndoState = captureUndoState();
+					m_hasUiDragUndo = true;
+				}
+				rb.mass = (std::clamp)(mass, 0.01f, 1000.0f);
+				m_tempRegistry->setComponentDirty(rb);
+			}
+			if (ImGui::IsItemDeactivatedAfterEdit() && m_hasUiDragUndo)
+			{
+				commitUndoState(m_uiDragUndoState);
+				m_hasUiDragUndo = false;
 			}
 		}
 

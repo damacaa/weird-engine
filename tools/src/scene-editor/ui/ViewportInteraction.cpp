@@ -4,6 +4,7 @@
 #include "shared/ShapeEditorUtils.h"
 #include "ToolsSession.h"
 #include "UndoHistory.h"
+#include "weird-renderer/components/Light2DComponent.h"
 
 #include "weird-engine.h"
 #include "weird-engine/components/ShapeParamBindings.h"
@@ -1031,6 +1032,42 @@ namespace WeirdEngine::Tools::SceneEd
 					}
 				}
 			}
+			if (auto transformArray = ctx.registry->getComponentArray<Transform>())
+			{
+				const ImU32 emptyGizmoCol = IM_COL32(215, 225, 240, 185);
+				for (size_t i = 0; i < transformArray->getSize(); ++i)
+				{
+					Entity e = transformArray->getEntityAtIdx(i);
+					if (e == camEntity || ctx.registry->isEntityDestroyed(e) || drawEntities.count(e) > 0 ||
+						ctx.services->serialization().isBlacklisted(e))
+					{
+						continue;
+					}
+					if (ctx.registry->hasComponent<Shape>(e) || ctx.registry->hasComponent<Dot>(e) ||
+						ctx.registry->hasComponent<UIDot>(e) || ctx.registry->hasComponent<UIShape>(e) ||
+						ctx.registry->hasComponent<TextRenderer>(e) || ctx.registry->hasComponent<Light2DComponent>(e))
+					{
+						continue;
+					}
+					if (const auto* cluster = ctx.services->clusters().getClusterForEntity(e))
+					{
+						if (drawClusters.count(cluster->id) == 0)
+						{
+							continue;
+						}
+					}
+					const vec2 pos(transformArray->getDataAtIdx(i).position);
+					const ImVec2 c = toImGui(pos);
+					const ImVec2 pA = toImGui(pos - vec2(0.35f));
+					const ImVec2 pB = toImGui(pos + vec2(0.35f));
+					const float halfW = (std::max)(7.0f, std::abs(pB.x - pA.x) * 0.5f);
+					const float halfH = (std::max)(7.0f, std::abs(pB.y - pA.y) * 0.5f);
+					dl->AddRect(ImVec2(c.x - halfW, c.y - halfH), ImVec2(c.x + halfW, c.y + halfH), emptyGizmoCol, 0.0f,
+								0, 1.5f);
+					dl->AddLine(ImVec2(c.x - halfW * 2.0f, c.y), ImVec2(c.x + halfW * 2.0f, c.y), emptyGizmoCol, 1.5f);
+					dl->AddLine(ImVec2(c.x, c.y - halfH * 2.0f), ImVec2(c.x, c.y + halfH * 2.0f), emptyGizmoCol, 1.5f);
+				}
+			}
 		}
 
 		for (Entity e : drawEntities)
@@ -1558,6 +1595,10 @@ namespace WeirdEngine::Tools::SceneEd
 				[&](const std::string& fullPath) { sceneOps.spawnCustomShape(fullPath, spawnPos); }, nullptr,
 				[&]()
 				{
+					if (ImGui::MenuItem("Empty Entity"))
+					{
+						sceneOps.spawnEmptyEntity(spawnPos);
+					}
 					const auto& clusterAssets = ctx.project.getClusters();
 					if (ImGui::BeginMenu("Clusters"))
 					{

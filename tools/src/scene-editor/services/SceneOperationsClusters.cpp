@@ -121,51 +121,7 @@ namespace WeirdEngine::Tools::SceneEd
 
 	vec2 SceneOperations::computeClusterCentroid(const ClusterInstance& cluster) const
 	{
-		vec2 transformCentroid(0.0f);
-		size_t transformCount = 0;
-		vec2 shapeCentroid(0.0f);
-		size_t shapeCount = 0;
-		vec2 anyShapeCentroid(0.0f);
-		size_t anyShapeCount = 0;
-
-		for (Entity e : cluster.entities)
-		{
-			if (m_ctx.registry->hasComponent<Transform>(e))
-			{
-				transformCentroid += vec2(m_ctx.registry->getComponent<Transform>(e).position);
-				++transformCount;
-			}
-			else if (m_ctx.registry->hasComponent<Shape>(e))
-			{
-				const bool hasBindings = m_ctx.registry->hasComponent<ShapeParamBindings>(e) &&
-										 m_ctx.registry->getComponent<ShapeParamBindings>(e).hasAnyBinding();
-				if (!hasBindings)
-				{
-					const auto& s = m_ctx.registry->getComponent<Shape>(e);
-					const vec2 p = getShapePosition(s, e);
-					anyShapeCentroid += p;
-					++anyShapeCount;
-					if (s.distanceFieldId != DefaultShapes::SineWave)
-					{
-						shapeCentroid += p;
-						++shapeCount;
-					}
-				}
-			}
-		}
-		if (transformCount > 0)
-		{
-			return transformCentroid / static_cast<float>(transformCount);
-		}
-		if (shapeCount > 0)
-		{
-			return shapeCentroid / static_cast<float>(shapeCount);
-		}
-		if (anyShapeCount > 0)
-		{
-			return anyShapeCentroid / static_cast<float>(anyShapeCount);
-		}
-		return cluster.position;
+		return m_ctx.services->clusters().computeCentroid(cluster);
 	}
 
 	ClusterRestData& SceneOperations::getOrCreateClusterRestData(const ClusterInstance& cluster)

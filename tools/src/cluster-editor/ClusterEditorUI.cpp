@@ -260,9 +260,9 @@ namespace WeirdEngine::Tools
 				{"Add Dot [2]", ToolMode::Add, ImVec4(0.20f, 0.58f, 0.36f, 1.0f),
 				 "Click to spawn a dot with the active material."},
 				{"Spring [3]", ToolMode::Spring, ImVec4(0.72f, 0.45f, 0.14f, 1.0f),
-				 "Click A then B (or drag A -> B) to create a spring link."},
+				 "Click A then B, or hold & drag across dots to chain spring links."},
 				{"Distance [4]", ToolMode::Distance, ImVec4(0.16f, 0.50f, 0.68f, 1.0f),
-				 "Click A then B (or drag A -> B) to create a rigid distance constraint."},
+				 "Click A then B, or hold & drag across dots to chain rigid distance constraints."},
 				{"Paint [5]", ToolMode::Paint, ImVec4(0.56f, 0.30f, 0.68f, 1.0f),
 				 "Click or drag across dots to paint them with the active material."},
 			};
@@ -383,7 +383,7 @@ namespace WeirdEngine::Tools
 			}
 			else if (isValidEntityId(m_constraintStartBall))
 			{
-				std::snprintf(hintBuf, sizeof(hintBuf), "Click or release on target dot (Esc / RMB cancels)");
+				std::snprintf(hintBuf, sizeof(hintBuf), "Click or drag to next dot (Esc / RMB cancels)");
 			}
 			else if (m_toolMode == ToolMode::Select)
 			{
@@ -417,8 +417,9 @@ namespace WeirdEngine::Tools
 			}
 			else if (m_toolMode == ToolMode::Spring || m_toolMode == ToolMode::Distance)
 			{
-				std::snprintf(hintBuf, sizeof(hintBuf),
-							  "LMB click or drag dot A -> B  |  Esc/RMB cancel  |  RMB/MMB pan");
+				std::snprintf(
+					hintBuf, sizeof(hintBuf),
+					"LMB click A -> B or hold & drag across dots to chain  |  Esc/RMB cancel  |  RMB/MMB pan");
 			}
 			else if (m_toolMode == ToolMode::Paint)
 			{

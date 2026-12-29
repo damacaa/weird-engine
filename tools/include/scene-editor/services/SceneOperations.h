@@ -51,6 +51,7 @@ namespace WeirdEngine::Tools::SceneEd
 		// Spawning
 		Entity spawnDefaultShape(uint16_t shapeType, vec2 pos);
 		Entity spawnCustomShape(const std::string& assetPath, vec2 pos);
+		Entity spawnEmptyEntity(vec2 pos);
 		void spawnCluster(const std::string& assetPath, vec2 pos);
 		vec2 getCameraCenterWorld() const;
 

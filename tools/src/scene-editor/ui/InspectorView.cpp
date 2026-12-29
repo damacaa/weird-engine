@@ -625,12 +625,60 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 		ImGui::Separator();
 
-		// Cluster Name
-		std::snprintf(ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf), "%s", cluster->name.c_str());
-		if (ImGui::InputText("Name", ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf)))
+		// Cluster Name (must remain unique across all clusters)
+		if (ctx.clusterNameEditId != cluster->id)
 		{
-			cluster->name = ctx.clusterNameBuf;
-			ctx.isSceneDirty = true;
+			std::snprintf(ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf), "%s", cluster->name.c_str());
+			ctx.clusterNameEditId = cluster->id;
+			ctx.clusterNameConflict = false;
+		}
+
+		ImGui::InputText("Name", ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf));
+		const std::string draftName = ctx.clusterNameBuf;
+		const bool isDuplicate = !draftName.empty() && [&]()
+		{
+			for (const auto& c : ctx.services->clusters().getAll())
+			{
+				if (c.id != cluster->id && c.name == draftName)
+				{
+					return true;
+				}
+			}
+			return false;
+		}();
+
+		if (ImGui::IsItemEdited())
+		{
+			if (!draftName.empty() && !isDuplicate)
+			{
+				cluster->name = draftName;
+				ctx.clusterNameConflict = false;
+				ctx.isSceneDirty = true;
+			}
+			else
+			{
+				ctx.clusterNameConflict = true;
+			}
+		}
+		else if (!ImGui::IsItemActive())
+		{
+			if (ctx.clusterNameConflict || draftName != cluster->name)
+			{
+				std::snprintf(ctx.clusterNameBuf, sizeof(ctx.clusterNameBuf), "%s", cluster->name.c_str());
+				ctx.clusterNameConflict = false;
+			}
+		}
+
+		if (ctx.clusterNameConflict)
+		{
+			if (draftName.empty())
+			{
+				ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Cluster name cannot be empty.");
+			}
+			else
+			{
+				ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Name '%s' is already in use.", draftName.c_str());
+			}
 		}
 
 		// Reset Cluster Button

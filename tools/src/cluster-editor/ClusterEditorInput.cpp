@@ -412,6 +412,7 @@ namespace WeirdEngine::Tools
 				{
 					auto& rb = m_tempRegistry->getComponent<RigidBody2D>(e);
 					rb.isFixed = nextPin;
+					rb.type = nextPin ? BodyType::Fixed : BodyType::Dynamic;
 					m_tempRegistry->setComponentDirty(rb);
 				}
 			}
@@ -426,6 +427,7 @@ namespace WeirdEngine::Tools
 		pushUndoState();
 		auto& rb = m_tempRegistry->getComponent<RigidBody2D>(target);
 		rb.isFixed = !rb.isFixed;
+		rb.type = rb.isFixed ? BodyType::Fixed : BodyType::Dynamic;
 		m_tempRegistry->setComponentDirty(rb);
 	}
 
@@ -566,18 +568,38 @@ namespace WeirdEngine::Tools
 		{
 			if (freshClick)
 			{
+				const bool hadStartBall = isValidEntityId(m_constraintStartBall);
 				handleConstraintClick();
+				m_constraintDragActive = !hadStartBall;
+				m_constraintDragChained = false;
 			}
-			else if (leftReleased && isValidEntityId(m_constraintStartBall) && !m_tempSvc->input().isUIClick() &&
-					 isMouseInViewport())
+			else if (leftHeld && m_constraintDragActive && !m_tempSvc->input().isUIClick() && isMouseInViewport())
 			{
 				const Entity hit = pickBallAtMouse();
-				if (isValidEntityId(hit) && hit != m_constraintStartBall)
+				if (isValidEntityId(hit))
 				{
-					const LinkType type = (m_toolMode == ToolMode::Distance) ? LinkType::Distance : LinkType::Spring;
-					addConstraintLink(m_constraintStartBall, hit, type);
+					if (!isValidEntityId(m_constraintStartBall))
+					{
+						m_constraintStartBall = hit;
+					}
+					else if (hit != m_constraintStartBall)
+					{
+						const LinkType type =
+							(m_toolMode == ToolMode::Distance) ? LinkType::Distance : LinkType::Spring;
+						addConstraintLink(m_constraintStartBall, hit, type);
+						m_constraintStartBall = hit;
+						m_constraintDragChained = true;
+					}
+				}
+			}
+			else if (leftReleased || !leftHeld)
+			{
+				if (m_constraintDragActive && m_constraintDragChained)
+				{
 					m_constraintStartBall = static_cast<Entity>(-1);
 				}
+				m_constraintDragActive = false;
+				m_constraintDragChained = false;
 			}
 			return;
 		}

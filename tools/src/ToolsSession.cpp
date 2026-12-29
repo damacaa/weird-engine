@@ -1383,6 +1383,16 @@ namespace WeirdEngine::Tools
 				runner.clearPendingError();
 				ImGui::CloseCurrentPopup();
 			}
+			ImGui::SameLine();
+			if (ImGui::Button("Copy Logs", ImVec2(100.0f, 0.0f)))
+			{
+				std::string text = runner.getLastErrorTitle() + "\n" + runner.getLastErrorMessage();
+				if (!runner.getLastErrorDetails().empty())
+				{
+					text += "\n\n" + runner.getLastErrorDetails();
+				}
+				ImGui::SetClipboardText(text.c_str());
+			}
 			ImGui::EndPopup();
 		}
 	}

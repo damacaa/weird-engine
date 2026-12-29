@@ -9,9 +9,8 @@ namespace PlatformerSceneNamespace
 	{
 		WeirdEngine::Entity player = WeirdEngine::INVALID_ENTITY;
 		WeirdEngine::Entity playerHead = WeirdEngine::INVALID_ENTITY;
-		WeirdEngine::Entity playerShape = WeirdEngine::INVALID_ENTITY;
-
-		WeirdEngine::Material2DHandle playerMaterial;
+		WeirdEngine::vec3 playerSpawnPos{0.0f, 4.0f, 0.0f};
+		WeirdEngine::vec3 playerHeadSpawnPos{0.0f, 5.0f, 0.0f};
 
 		// Platform creation with mouse
 		WeirdEngine::Entity previewBox = WeirdEngine::INVALID_ENTITY;

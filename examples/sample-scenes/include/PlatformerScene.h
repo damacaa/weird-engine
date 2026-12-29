@@ -45,8 +45,9 @@ namespace PlatformerSceneNamespace
 		float wallJumpLockout = 0.18f;
 
 		// Slope tuning
-		float minGroundNormalY = 0.40f;	   // Surfaces with normal.y >= this count as ground or slope
-		float maxWalkableNormalY = 0.68f;  // Slopes steeper than this (normal.y < 0.68) will slide down
+		float minGroundNormalY = 0.40f;	  // Surfaces with normal.y >= this count as ground or slope
+		float maxWalkableNormalY = 0.68f; // Slopes steeper than this (normal.y < 0.68) will slide down
+		float maxSlideNormalY = 0.985f;	  // Gentlest slope (normal.y < 0.985, ~10 deg) that slides while holding Down/S
 		float slopeSlideMultiplier = 1.1f; // Slide acceleration multiplier on steep slopes
 		float maxSlideSpeed = 16.0f;	   // Max terminal slide speed on steep slopes
 

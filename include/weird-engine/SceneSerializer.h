@@ -12,12 +12,16 @@
 namespace WeirdEngine
 {
 	class Scene;
+	struct Light2DComponent;
 
 	class SceneSerializer
 	{
 	public:
 		/// Name map type: entity name → entity id.
 		using NameMap = ::WeirdEngine::NameMap;
+
+		static nlohmann::json serializeLight2D(const Light2DComponent& light);
+		static void deserializeLight2D(const nlohmann::json& j, Light2DComponent& light);
 
 		// Serialize the full scene state (entities, components, physics constraints,
 		// and entity names) into an in-memory JSON object.

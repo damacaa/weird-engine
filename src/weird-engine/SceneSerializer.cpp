@@ -10,6 +10,7 @@
 
 #include "weird-physics/components/RigidBody.h"
 #include "weird-physics/components/Spring.h"
+#include "weird-renderer/components/Light2DComponent.h"
 #include "weird-renderer/components/SDFRenderer.h"
 #include "weird-renderer/components/Shape.h"
 #include "weird-renderer/components/TextRenderer.h"
@@ -24,6 +25,43 @@
 
 namespace WeirdEngine
 {
+	nlohmann::json SceneSerializer::serializeLight2D(const Light2DComponent& light)
+	{
+		return {
+			{"type", static_cast<uint32_t>(light.type)},
+			{"color", {light.color.r, light.color.g, light.color.b, light.color.a}},
+			{"direction", {light.direction.x, light.direction.y}},
+			{"radius", light.radius},
+			{"coneAngle", light.coneAngle},
+			{"conePenumbra", light.conePenumbra},
+			{"castShadows", light.castShadows},
+		};
+	}
+
+	void SceneSerializer::deserializeLight2D(const nlohmann::json& lj, Light2DComponent& light)
+	{
+		const uint32_t rawType = lj.value("type", static_cast<uint32_t>(Light2DType::Directional));
+		light.type = static_cast<Light2DType>(std::min<uint32_t>(rawType, 2u));
+		if (lj.contains("color") && lj["color"].is_array() && lj["color"].size() >= 4)
+		{
+			light.color =
+				vec4(std::clamp(lj["color"][0].get<float>(), 0.0f, 1.0f),
+					 std::clamp(lj["color"][1].get<float>(), 0.0f, 1.0f),
+					 std::clamp(lj["color"][2].get<float>(), 0.0f, 1.0f), std::max(lj["color"][3].get<float>(), 0.0f));
+		}
+		if (lj.contains("direction") && lj["direction"].is_array() && lj["direction"].size() >= 2)
+		{
+			const vec2 fallback =
+				(light.type == Light2DType::Cone) ? vec2(0.0f, -1.0f) : vec2(0.70710678f, 0.70710678f);
+			light.direction = WeirdRenderer::normalizeLightDirection2D(
+				vec2(lj["direction"][0].get<float>(), lj["direction"][1].get<float>()), fallback);
+		}
+		light.radius = std::max(lj.value("radius", 10.0f), 0.0f);
+		light.coneAngle = std::clamp(lj.value("coneAngle", 45.0f), 0.5f, 180.0f);
+		light.conePenumbra = std::clamp(lj.value("conePenumbra", 10.0f), 0.0f, light.coneAngle);
+		light.castShadows = lj.value("castShadows", true);
+	}
+
 	nlohmann::json SceneSerializer::serializeToJson(Scene& scene, const std::string& referencePath,
 													const std::unordered_map<Entity, Entity>* entityIdOverrides)
 	{
@@ -104,6 +142,7 @@ namespace WeirdEngine
 			auto dotArray = scene.m_registry.getComponentArray<Dot>();
 			auto rigidBodyArray = scene.m_registry.getComponentArray<RigidBody2D>();
 			auto textArray = scene.m_registry.getComponentArray<TextRenderer>();
+			auto light2DArray = scene.m_registry.getComponentArray<Light2DComponent>();
 
 			std::unordered_map<Entity, json> entityMap;
 
@@ -277,6 +316,19 @@ namespace WeirdEngine
 				auto& ej = collectEntity(e);
 				ej["textRenderer"] = {
 					{"text", tr.text}, {"material", tr.material}, {"width", tr.width}, {"height", tr.height}};
+			}
+
+			// Light2DComponent
+			if (light2DArray)
+			{
+				for (size_t i = 0; i < light2DArray->getSize(); i++)
+				{
+					Entity e = light2DArray->getEntityAtIdx(i);
+					if (isBlacklisted(e))
+						continue;
+					auto& ej = collectEntity(e);
+					ej["light2D"] = serializeLight2D(light2DArray->getDataAtIdx(i));
+				}
 			}
 
 			// Save entities in deterministic serialized-ID order (SDF evaluation order is persisted explicitly via
@@ -470,6 +522,19 @@ namespace WeirdEngine
 				bgJson["customShaderCode"] = bg.customShaderCode;
 			}
 			j["background"] = std::move(bgJson);
+		}
+
+		// Save 2D lighting settings
+		{
+			const auto& l2d = scene.m_lighting2D;
+			j["lighting2D"] = {
+				{"ambientColor", {l2d.ambientColor.r, l2d.ambientColor.g, l2d.ambientColor.b}},
+				{"ambientIntensity", l2d.ambientIntensity},
+				{"enableShadows", l2d.enableShadows},
+				{"enableLongShadows", l2d.enableLongShadows},
+				{"autoShadowTint", l2d.autoShadowTint},
+				{"shadowTint", {l2d.shadowTint.r, l2d.shadowTint.g, l2d.shadowTint.b}},
+			};
 		}
 
 		return j;
@@ -726,6 +791,13 @@ namespace WeirdEngine
 					tr.width = trj.value("width", 0.0f);
 					tr.height = trj.value("height", 0.0f);
 					scene.m_registry.getComponentArray<TextRenderer>()->setEntityDirty(entity, true);
+				}
+
+				if (ej.contains("light2D") && ej["light2D"].is_object())
+				{
+					auto& light = scene.m_registry.addComponent<Light2DComponent>(entity);
+					deserializeLight2D(ej["light2D"], light);
+					scene.m_registry.getComponentArray<Light2DComponent>()->setEntityDirty(entity, true);
 				}
 
 				if (ej.contains("rigidBody2D"))
@@ -1453,6 +1525,29 @@ namespace WeirdEngine
 			bg.intensity = bgj.value("intensity", bg.intensity);
 			bg.parallax = bgj.value("parallax", bg.parallax);
 			bg.customShaderCode = bgj.value("customShaderCode", std::string{});
+		}
+
+		// Restore 2D lighting settings (only when loading a root scene, not a sub-file or asset cluster)
+		if (!outNames && outEntities == nullptr && j.contains("lighting2D") && j["lighting2D"].is_object())
+		{
+			const auto& lj = j["lighting2D"];
+			auto& l2d = scene.m_lighting2D;
+			if (lj.contains("ambientColor") && lj["ambientColor"].is_array() && lj["ambientColor"].size() >= 3)
+			{
+				l2d.ambientColor = vec3(std::clamp(lj["ambientColor"][0].get<float>(), 0.0f, 1.0f),
+										std::clamp(lj["ambientColor"][1].get<float>(), 0.0f, 1.0f),
+										std::clamp(lj["ambientColor"][2].get<float>(), 0.0f, 1.0f));
+			}
+			l2d.ambientIntensity = std::max(lj.value("ambientIntensity", l2d.ambientIntensity), 0.0f);
+			l2d.enableShadows = lj.value("enableShadows", l2d.enableShadows);
+			l2d.enableLongShadows = lj.value("enableLongShadows", l2d.enableLongShadows);
+			l2d.autoShadowTint = lj.value("autoShadowTint", l2d.autoShadowTint);
+			if (lj.contains("shadowTint") && lj["shadowTint"].is_array() && lj["shadowTint"].size() >= 3)
+			{
+				l2d.shadowTint = vec3(std::clamp(lj["shadowTint"][0].get<float>(), 0.0f, 1.0f),
+									  std::clamp(lj["shadowTint"][1].get<float>(), 0.0f, 1.0f),
+									  std::clamp(lj["shadowTint"][2].get<float>(), 0.0f, 1.0f));
+			}
 		}
 
 		// Automatically refresh loaded cluster instances from their referenced .weirdcluster assets on disk

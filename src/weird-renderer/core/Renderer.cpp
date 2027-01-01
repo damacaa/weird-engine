@@ -445,10 +445,11 @@ namespace WeirdEngine
 				m_uiPipeline->setHdrOutput(uiOutputHdr);
 
 				static const std::vector<Light2D> s_emptyLights2D;
+				static const Lighting2DSettings s_uiLighting{};
 				double time = scene.getTime();
-				finalResultTexture = &m_uiPipeline->render(uiDotData, uiDotCount, uiShapeData, uiShapeBounds,
-														   uiShapeCount, s_emptyLights2D, scene.getMaterials2D(),
-														   m_uiCamera, time, delta, scene.getBackground(), &texture);
+				finalResultTexture = &m_uiPipeline->render(
+					uiDotData, uiDotCount, uiShapeData, uiShapeBounds, uiShapeCount, s_emptyLights2D,
+					scene.getMaterials2D(), m_uiCamera, time, delta, scene.getBackground(), s_uiLighting, &texture);
 			}
 
 			m_postProcessPipeline->renderOutput(*finalResultTexture, uiOutputHdr, scene.getTime(), m_renderScale);
@@ -937,7 +938,7 @@ namespace WeirdEngine
 				auto& lights2D = scene.getLights2D();
 				auto& texture = m_worldPipeline->render(dotData, dotCount, shapeData, shapeBounds, shapeCount, lights2D,
 														scene.getMaterials2D(), sceneCamera, scene.getTime(), delta,
-														scene.getBackground(),
+														scene.getBackground(), scene.getLighting2D(),
 														enable3D ? &m_3DWorldPipeline->getOutputTexture() : nullptr);
 				// In both pure 2D and RayMarchingBoth modes, the 2D pipeline's output is the final result.
 				// When enable3D is true, the 3D texture was already passed as the background so it's baked in.

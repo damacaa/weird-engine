@@ -30,6 +30,7 @@
 #include "weird-physics/components/ShapeManager.h"
 #include "weird-physics/components/SpringManager.h"
 #include "weird-renderer/components/Camera.h"
+#include "weird-renderer/components/Light2DComponent.h"
 #include "weird-renderer/components/SDFRenderer.h"
 #include "weird-renderer/components/Shape.h"
 #include "weird-renderer/components/TextRenderer.h"
@@ -260,6 +261,7 @@ namespace WeirdEngine
 		m_registry.registerComponent<TextToggle>();
 		m_registry.registerComponent<FlyMovement>();
 		m_registry.registerComponent<FlyMovement2D>();
+		m_registry.registerComponent<Light2DComponent>();
 
 		// Create camera
 		m_mainCamera = m_registry.createEntity();
@@ -841,6 +843,23 @@ namespace WeirdEngine
 					ImGui::SliderFloat("Parallax", &m_background.parallax, 0.0f, 1.0f);
 				}
 
+				ImGui::Unindent();
+				ImGui::PopID();
+			}
+
+			if (ImGui::CollapsingHeader("Lighting 2D"))
+			{
+				ImGui::PushID("Lighting2D");
+				ImGui::Indent();
+				ImGui::ColorEdit3("Ambient Color", &m_lighting2D.ambientColor[0]);
+				ImGui::DragFloat("Ambient Intensity", &m_lighting2D.ambientIntensity, 0.02f, 0.0f, 5.0f, "%.2f");
+				ImGui::Checkbox("Enable Shadows", &m_lighting2D.enableShadows);
+				ImGui::Checkbox("Long Shadows", &m_lighting2D.enableLongShadows);
+				ImGui::Checkbox("Auto Shadow Tint", &m_lighting2D.autoShadowTint);
+				if (!m_lighting2D.autoShadowTint)
+				{
+					ImGui::ColorEdit3("Shadow Tint", &m_lighting2D.shadowTint[0]);
+				}
 				ImGui::Unindent();
 				ImGui::PopID();
 			}

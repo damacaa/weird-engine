@@ -60,7 +60,7 @@ namespace WeirdEngine
 
 		bool SDF2DRenderPipeline::shouldRunJfa() const
 		{
-			return m_config.enableJfaNormals || (m_config.enableShadows && m_config.enableLongShadows) ||
+			return m_config.enableJfaNormals || (m_effectiveShadowsEnabled && m_effectiveLongShadows) ||
 				   m_config.debugLightingDistanceField || m_config.debugNormals;
 		}
 
@@ -77,8 +77,8 @@ namespace WeirdEngine
 			const bool jfaActive = shouldRunJfa();
 			setDefine(m_materialColorShader, "JFA_NORMALS", jfaActive);
 			setDefine(m_lightingShader, "JFA_NORMALS", jfaActive);
-			setDefine(m_lightingShader, "SHADOWS_ENABLED", m_config.enableShadows);
-			setDefine(m_lightingShader, "LONG_SHADOWS", m_config.enableLongShadows);
+			setDefine(m_lightingShader, "SHADOWS_ENABLED", m_effectiveShadowsEnabled);
+			setDefine(m_lightingShader, "LONG_SHADOWS", m_effectiveLongShadows);
 			setDefine(m_lightingShader, "SUBSURFACE_SCATTERING", m_config.enableSubsurfaceScattering);
 			setDefine(m_lightingShader, "REFRACTION", m_config.enableRefraction);
 			setDefine(m_lightingShader, "ANTIALIASING", m_config.enableAntialiasing);
@@ -202,6 +202,8 @@ namespace WeirdEngine
 				Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/background.frag");
 			m_lightingShader = Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/lighting.frag");
 
+			m_effectiveShadowsEnabled = m_config.enableShadows;
+			m_effectiveLongShadows = m_config.enableShadows && m_config.enableLongShadows;
 			syncShaderDefines();
 
 			m_shapeTexture = Texture(m_distanceSampleWidth, m_distanceSampleHeight, Texture::TextureType::LinearData);
@@ -454,23 +456,35 @@ namespace WeirdEngine
 											 const Shape2DAABB* shapeBounds, uint32_t shapeCount,
 											 const std::vector<Light2D>& lights, const Material2D* materials,
 											 const Camera& camera, double time, double delta,
-											 const BackgroundParams& bgParams, Texture* backgroundTexture)
+											 const BackgroundParams& bgParams, const Lighting2DSettings& lighting,
+											 Texture* backgroundTexture)
 		{
+			const bool shadowsActive = m_config.enableShadows && lighting.enableShadows;
+			const bool longShadowsActive = shadowsActive && lighting.enableLongShadows;
+			if (shadowsActive != m_effectiveShadowsEnabled || longShadowsActive != m_effectiveLongShadows)
+			{
+				m_effectiveShadowsEnabled = shadowsActive;
+				m_effectiveLongShadows = longShadowsActive;
+				syncShaderDefines();
+			}
+
 			renderDistanceField(dotData, dotCount, shapeData, shapeBounds, shapeCount, camera, time, delta);
 
 			if (shouldRunJfa())
 			{
 				bool hasShadowedLocalLight = false;
-				for (const auto& light : lights)
+				const size_t activeCount = std::min(lights.size(), MAX_LIGHTS_2D);
+				for (size_t i = 0; i < activeCount; ++i)
 				{
-					if (light.castShadows && light.type != 0)
+					const auto& light = lights[i];
+					if (light.castShadows && light.type != 0 && light.color.a > 1e-4f && light.radius > 1e-5f)
 					{
 						hasShadowedLocalLight = true;
 						break;
 					}
 				}
-				applyJumpFloodCorrection(camera, m_config.enableShadows &&
-													 (m_config.enableLongShadows || hasShadowedLocalLight));
+				applyJumpFloodCorrection(camera, m_effectiveShadowsEnabled &&
+													 (m_effectiveLongShadows || hasShadowedLocalLight));
 			}
 
 			upscaleDistance();
@@ -482,21 +496,33 @@ namespace WeirdEngine
 				renderBackground(camera, time, bgParams);
 			}
 
-			// Dynamically set shadow tint based on background primary color; guard achromatic colors against NaN hue.
-			glm::vec3 backgroundRgb = glm::clamp(glm::vec3(bgParams.primaryColor), glm::vec3(0.0f), glm::vec3(1.0f));
-			float maxChannel = std::max(backgroundRgb.r, std::max(backgroundRgb.g, backgroundRgb.b));
-			float minChannel = std::min(backgroundRgb.r, std::min(backgroundRgb.g, backgroundRgb.b));
-			glm::vec3 hsvAmbient =
-				maxChannel - minChannel > 1e-6f ? glm::hsvColor(backgroundRgb) : glm::vec3(0.0f, 0.0f, maxChannel);
+			if (lighting.autoShadowTint)
+			{
+				// Dynamically set shadow tint based on background primary color; guard achromatic colors against NaN.
+				glm::vec3 backgroundRgb =
+					glm::clamp(glm::vec3(bgParams.primaryColor), glm::vec3(0.0f), glm::vec3(1.0f));
+				float maxChannel = std::max(backgroundRgb.r, std::max(backgroundRgb.g, backgroundRgb.b));
+				float minChannel = std::min(backgroundRgb.r, std::min(backgroundRgb.g, backgroundRgb.b));
+				glm::vec3 hsvAmbient =
+					maxChannel - minChannel > 1e-6f ? glm::hsvColor(backgroundRgb) : glm::vec3(0.0f, 0.0f, maxChannel);
 
-			hsvAmbient.x += 15.0f;
-			if (hsvAmbient.x >= 360.0f)
-				hsvAmbient.x -= 360.0f;
-			hsvAmbient.y = std::min(hsvAmbient.y * 1.5f + 0.2f, 1.0f);
-			hsvAmbient.z = 1.0f;
+				hsvAmbient.x += 15.0f;
+				if (hsvAmbient.x >= 360.0f)
+					hsvAmbient.x -= 360.0f;
+				hsvAmbient.y = std::min(hsvAmbient.y * 1.5f + 0.2f, 1.0f);
+				hsvAmbient.z = 1.0f;
 
-			glm::vec3 vibrantColor = glm::rgbColor(hsvAmbient);
-			m_config.shadowTint = glm::mix(glm::vec3(0.68f), glm::vec3(1.0f), vibrantColor);
+				glm::vec3 vibrantColor = glm::rgbColor(hsvAmbient);
+				m_effectiveShadowTint = glm::mix(glm::vec3(0.68f), glm::vec3(1.0f), vibrantColor);
+			}
+			else
+			{
+				m_effectiveShadowTint = glm::clamp(lighting.shadowTint, glm::vec3(0.0f), glm::vec3(1.0f));
+			}
+
+			const glm::vec3 ambientClamped = glm::clamp(lighting.ambientColor, glm::vec3(0.0f), glm::vec3(1.0f));
+			m_effectiveAmbientLight =
+				glm::pow(ambientClamped, glm::vec3(2.2f)) * std::max(lighting.ambientIntensity, 0.0f);
 
 			applyLighting(materials, lights, camera, time, backgroundTexture);
 
@@ -568,7 +594,7 @@ namespace WeirdEngine
 				if (m_config.renderHeight > 0)
 				{
 					float maxSmoothingNorm = 2.0f * (1.0f + overscan) / static_cast<float>(m_config.renderHeight);
-					float aoWorld = (!m_config.enableShadows || !m_config.enableLongShadows)
+					float aoWorld = (!m_effectiveShadowsEnabled || !m_effectiveLongShadows)
 										? (absZoom * m_config.ambienOcclusionRadius * 0.001f)
 										: 0.0f;
 					worldSmoothing = std::max(maxSmoothingNorm * 2.0f * absZoom * aspectRatio, aoWorld);
@@ -759,7 +785,7 @@ namespace WeirdEngine
 			if (!m_config.isUI && m_config.renderHeight > 0)
 			{
 				const float maxSmoothingNorm = 2.0f * (1.0f + overscan) / static_cast<float>(m_config.renderHeight);
-				const float aoWorld = (!m_config.enableShadows || !m_config.enableLongShadows)
+				const float aoWorld = (!m_effectiveShadowsEnabled || !m_effectiveLongShadows)
 										  ? (absZoom * m_config.ambienOcclusionRadius * 0.001f)
 										  : 0.0f;
 				worldSmoothing = std::max(maxSmoothingNorm * 2.0f * absZoom * aspectRatio, aoWorld);
@@ -1210,7 +1236,7 @@ namespace WeirdEngine
 				const float absZoom = std::max(std::abs(camera.view[3].z), 1e-4f);
 				const float overscan = std::clamp(m_config.distanceOverscan, 0.0f, 0.5f);
 				const float shadowFarUV =
-					m_config.enableShadows ? std::min(1.4f, SHADOW_WORLD_DISTANCE / absZoom) : 0.0f;
+					m_effectiveShadowsEnabled ? std::min(1.4f, SHADOW_WORLD_DISTANCE / absZoom) : 0.0f;
 				const float shadowTexels = shadowFarUV * sampleW;
 				const float aoTexels = (m_config.ambienOcclusionRadius * 0.001f / (1.0f + overscan)) * sampleH;
 				const float bevelTexels =
@@ -1576,7 +1602,8 @@ namespace WeirdEngine
 			m_lightingShader.setUniform("u_ambienOcclusionRadius", m_config.ambienOcclusionRadius);
 			m_lightingShader.setUniform("u_ambienOcclusionStrength", m_config.ambienOcclusionStrength);
 			m_lightingShader.setUniform("u_overscan", std::clamp(m_config.distanceOverscan, 0.0f, 0.5f));
-			m_lightingShader.setUniform("u_shadowTint", m_config.shadowTint);
+			m_lightingShader.setUniform("u_shadowTint", m_effectiveShadowTint);
+			m_lightingShader.setUniform("u_ambientLight", m_effectiveAmbientLight);
 			m_lightingShader.setUniform("u_refractionIntensity", m_config.refractionIntensity);
 
 			m_lightingShader.setUniform("u_sssStrength", m_config.sssStrength);
@@ -1584,19 +1611,22 @@ namespace WeirdEngine
 			m_lightingShader.setUniform("u_edgeNormalWidth", m_config.edgeNormalWidth);
 			m_lightingShader.setUniform("u_glassDispersion", m_config.glassDispersion);
 
-			int numLights = std::min(static_cast<int>(lights.size()), 8);
+			int numLights = static_cast<int>(std::min(lights.size(), MAX_LIGHTS_2D));
 			m_lightingShader.setUniform("u_numLights", numLights);
 			for (int i = 0; i < numLights; i++)
 			{
+				const Light2D& l = lights[i];
+				const glm::vec2 fallbackDir =
+					(l.type == 2u) ? glm::vec2(0.0f, -1.0f) : glm::vec2(0.70710678f, 0.70710678f);
 				std::string prefix = "u_lights[" + std::to_string(i) + "].";
-				m_lightingShader.setUniform(prefix + "type", static_cast<int>(lights[i].type));
-				m_lightingShader.setUniform(prefix + "position", lights[i].position);
-				m_lightingShader.setUniform(prefix + "direction", lights[i].direction);
-				m_lightingShader.setUniform(prefix + "color", lights[i].color);
-				m_lightingShader.setUniform(prefix + "radius", lights[i].radius);
-				m_lightingShader.setUniform(prefix + "coneAngle", lights[i].coneAngle);
-				m_lightingShader.setUniform(prefix + "conePenumbra", lights[i].conePenumbra);
-				m_lightingShader.setUniform(prefix + "castShadows", lights[i].castShadows ? 1 : 0);
+				m_lightingShader.setUniform(prefix + "type", static_cast<int>(l.type));
+				m_lightingShader.setUniform(prefix + "position", l.position);
+				m_lightingShader.setUniform(prefix + "direction", normalizeLightDirection2D(l.direction, fallbackDir));
+				m_lightingShader.setUniform(prefix + "color", l.color);
+				m_lightingShader.setUniform(prefix + "radius", std::max(l.radius, 0.0f));
+				m_lightingShader.setUniform(prefix + "coneAngle", l.coneAngle);
+				m_lightingShader.setUniform(prefix + "conePenumbra", l.conePenumbra);
+				m_lightingShader.setUniform(prefix + "castShadows", l.castShadows ? 1 : 0);
 			}
 
 			m_lightingShader.setUniform("t_colorTexture", 0);
@@ -1679,10 +1709,13 @@ namespace WeirdEngine
 			ImGui::SeparatorText("Shadows");
 			if (ImGui::Checkbox("Shadows", &m_config.enableShadows))
 			{
+				m_effectiveShadowsEnabled = m_config.enableShadows;
+				m_effectiveLongShadows = m_config.enableShadows && m_config.enableLongShadows;
 				syncShaderDefines();
 			}
 			if (ImGui::Checkbox("Long Shadows", &m_config.enableLongShadows))
 			{
+				m_effectiveLongShadows = m_effectiveShadowsEnabled && m_config.enableLongShadows;
 				syncShaderDefines();
 			}
 

@@ -5,6 +5,7 @@
 
 #include "weird-engine/Background.h"
 #include "weird-engine/ecs/Registry.h"
+#include "weird-engine/Lighting2D.h"
 #include "weird-engine/systems/SDFRenderSystem.h"
 #include "weird-renderer/components/Camera.h"
 #include "weird-renderer/scene/Light.h"
@@ -24,8 +25,8 @@ namespace WeirdEngine
 		RenderService(Registry& registry, Entity& cameraEntity, SDFRenderSystemContext& context2D,
 					  SDFRenderSystemContext& context3D, SDFRenderSystemContext& contextUI,
 					  std::vector<WeirdRenderer::Light2D>& lights2D, std::vector<WeirdRenderer::Light3D>& lights3D,
-					  BackgroundParams& background, RenderMode& renderMode, bool& resetCameraReprojection,
-					  float& worldSmoothFactorOverride, bool& worldSmoothFactorDirty)
+					  BackgroundParams& background, Lighting2DSettings& lighting2D, RenderMode& renderMode,
+					  bool& resetCameraReprojection, float& worldSmoothFactorOverride, bool& worldSmoothFactorDirty)
 			: m_registry(registry)
 			, m_cameraEntity(cameraEntity)
 			, m_context2D(context2D)
@@ -34,6 +35,7 @@ namespace WeirdEngine
 			, m_lights2D(lights2D)
 			, m_lights3D(lights3D)
 			, m_background(background)
+			, m_lighting2D(lighting2D)
 			, m_renderMode(renderMode)
 			, m_resetCameraReprojection(resetCameraReprojection)
 			, m_worldSmoothFactorOverride(worldSmoothFactorOverride)
@@ -69,6 +71,16 @@ namespace WeirdEngine
 		const BackgroundParams& getBackground() const
 		{
 			return m_background;
+		}
+
+		Lighting2DSettings& getLighting2D()
+		{
+			return m_lighting2D;
+		}
+
+		const Lighting2DSettings& getLighting2D() const
+		{
+			return m_lighting2D;
 		}
 
 		RenderMode getRenderMode() const
@@ -144,6 +156,7 @@ namespace WeirdEngine
 		std::vector<WeirdRenderer::Light2D>& m_lights2D;
 		std::vector<WeirdRenderer::Light3D>& m_lights3D;
 		BackgroundParams& m_background;
+		Lighting2DSettings& m_lighting2D;
 		RenderMode& m_renderMode;
 		bool& m_resetCameraReprojection;
 		float& m_worldSmoothFactorOverride;

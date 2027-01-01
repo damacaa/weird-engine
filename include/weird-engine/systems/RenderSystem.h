@@ -7,6 +7,7 @@
 #include "weird-renderer/components/MeshRenderer.h"
 #include "weird-renderer/resources/DrawCommand.h"
 #include "weird-renderer/scene/Light.h"
+#include <algorithm>
 #include <glm/gtc/constants.hpp>
 #include <vector>
 
@@ -16,6 +17,19 @@ namespace WeirdEngine
 
 	namespace RenderSystem
 	{
+		inline bool isLight2DActive(const Light2DComponent& lc)
+		{
+			if (lc.color.a <= 1e-4f)
+			{
+				return false;
+			}
+			if (lc.type != Light2DType::Directional && lc.radius <= 1e-5f)
+			{
+				return false;
+			}
+			return true;
+		}
+
 		inline void update(Registry& registry, ResourceManager& resourceManager,
 						   std::vector<WeirdRenderer::DrawCommand>& drawQueue,
 						   std::vector<WeirdRenderer::Light2D>& lights2D, std::vector<WeirdRenderer::Light3D>& lights3D)
@@ -37,21 +51,57 @@ namespace WeirdEngine
 					drawQueue.push_back(cmd);
 				});
 
+			struct OrderedLight2D
+			{
+				uint32_t priority;
+				uint32_t entityId;
+				WeirdRenderer::Light2D light;
+			};
+			std::vector<OrderedLight2D> orderedLights;
+
 			registry.forEach<Light2DComponent, Transform>(
 				[&](Entity mOwner, Light2DComponent& lc, Transform& t)
 				{
-					WeirdRenderer::Light2D light;
-					light.type = static_cast<uint32_t>(lc.type);
-					light.position = glm::vec2(t.position.x, t.position.y);
-					light.direction = lc.direction;
-					light.color = lc.color;
-					light.radius = lc.radius;
-					light.coneAngle = glm::radians(lc.coneAngle);
-					light.conePenumbra = glm::radians(lc.conePenumbra);
-					light.castShadows = lc.castShadows ? 1 : 0;
+					if (!isLight2DActive(lc))
+					{
+						return;
+					}
 
-					lights2D.push_back(light);
+					const float clampedAngleDeg = std::clamp(lc.coneAngle, 0.5f, 180.0f);
+					const float clampedPenumbraDeg = std::clamp(lc.conePenumbra, 0.0f, clampedAngleDeg);
+					const uint32_t typeIdx = static_cast<uint32_t>(lc.type);
+
+					WeirdRenderer::Light2D light;
+					light.type = (typeIdx <= 2u) ? typeIdx : 0u;
+					light.position = glm::vec2(t.position.x, t.position.y);
+					const glm::vec2 fallbackDir =
+						(lc.type == Light2DType::Cone) ? glm::vec2(0.0f, -1.0f) : glm::vec2(0.70710678f, 0.70710678f);
+					light.direction = WeirdRenderer::normalizeLightDirection2D(lc.direction, fallbackDir);
+					light.color = glm::vec4(glm::clamp(glm::vec3(lc.color), glm::vec3(0.0f), glm::vec3(1.0f)),
+											std::max(lc.color.a, 0.0f));
+					light.radius = std::max(lc.radius, 0.0f);
+					light.coneAngle = glm::radians(clampedAngleDeg);
+					light.conePenumbra = glm::radians(clampedPenumbraDeg);
+					light.castShadows = lc.castShadows ? 1u : 0u;
+
+					orderedLights.push_back({lc.type == Light2DType::Directional ? 0u : 1u, mOwner.id, light});
 				});
+
+			std::sort(orderedLights.begin(), orderedLights.end(),
+					  [](const OrderedLight2D& a, const OrderedLight2D& b)
+					  {
+						  if (a.priority != b.priority)
+						  {
+							  return a.priority < b.priority;
+						  }
+						  return a.entityId < b.entityId;
+					  });
+
+			lights2D.reserve(orderedLights.size());
+			for (const auto& entry : orderedLights)
+			{
+				lights2D.push_back(entry.light);
+			}
 
 			registry.forEach<Light3DComponent, Transform>(
 				[&](Entity mOwner, Light3DComponent& lc, Transform& t)

@@ -24,7 +24,8 @@ uniform float u_overscan;
 
 uniform float u_ambienOcclusionRadius;
 uniform float u_ambienOcclusionStrength;
-uniform vec3 u_shadowTint; // sRGB shadow transmittance tint derived from background color
+uniform vec3 u_shadowTint;	 // sRGB shadow transmittance tint (auto from background or manual)
+uniform vec3 u_ambientLight; // Linear ambient irradiance floor (used when u_numLights > 0)
 
 uniform float u_refractionIntensity;
 uniform float u_sssStrength;
@@ -247,35 +248,45 @@ float evalLocalLight(Light2D light, vec2 worldPos, out vec2 rd, out float distWo
 
 	float att = clamp(1.0 - distWorld / light.radius, 0.0, 1.0);
 	float factor = att * att;
-	rd = (distWorld > 1e-5) ? (toLight / distWorld) : vec2(0.0, 1.0);
+	vec2 coneDir = safeNorm2(light.direction, vec2(0.0, -1.0), 1e-8);
+	rd = (distWorld > 1e-5) ? (toLight / distWorld) : ((light.type == 2) ? -coneDir : vec2(0.0, 1.0));
 
 	if (light.type == 2)
 	{
-		float cosAngle = dot(-rd, normalize(light.direction));
-		float innerCos = cos(light.coneAngle - light.conePenumbra);
-		float outerCos = cos(light.coneAngle);
+		float cosAngle = dot(-rd, coneDir);
+		float outerAngle = clamp(light.coneAngle, 0.0087, 3.14159265);
+		float penumbra = clamp(light.conePenumbra, 0.0, outerAngle);
+		float innerCos = cos(outerAngle - penumbra);
+		float outerCos = cos(outerAngle);
 		float cone = clamp((cosAngle - outerCos) / max(innerCos - outerCos, 1e-4), 0.0, 1.0);
 		factor *= smoothstep(0.0, 1.0, cone);
 	}
 	return factor;
 }
 
-// Uniform solid SDF soft shadow with continuous per-step distance fade for short shadows
-// and linear overscan hit-position fade for long shadows
+// Uniform solid SDF soft shadow with continuous per-step distance fade for short shadows,
+// linear overscan hit-position fade for long shadows, and endpoint-tapered penumbra for finite local lights
 float traceSoftShadowIso(vec2 startUV, vec2 unitDirIso, float maxDistIso, float k, float aspectRatio,
-						 float jfaTexelIso, bool fadeWithDistance)
+						 float jfaTexelIso, bool fadeWithDistance, bool finiteLight)
 {
 	if (maxDistIso <= 1e-5)
 		return 1.0;
 
 	vec2 dirUV = vec2(unitDirIso.x, unitDirIso.y * aspectRatio);
+	bool fadeOverscan = !fadeWithDistance && (u_overscan > 1e-5);
+	if (finiteLight)
+	{
+		vec2 endUV = startUV + dirUV * maxDistIso;
+		if (inUnit(endUV) && rawToIso(texture(t_rawDistanceOverscan, endUV).x) <= 0.0)
+			return fadeOverscan ? (1.0 - overscanFade(endUV)) : 0.0;
+	}
+
 	float minStep = max(0.75 * jfaTexelIso, 1e-4);
 	float startRaw = rawToIso(texture(t_rawDistanceOverscan, startUV).x);
 	float startDist = sampleSafeUnsignedIso(startUV, startRaw);
 	if (startRaw > 0.0 && startDist >= maxDistIso)
 		return 1.0;
 
-	bool fadeOverscan = !fadeWithDistance && (u_overscan > 1e-5);
 	float res = 1.0;
 	float t = (startRaw > 0.0) ? max(minStep, startDist * 0.5) : minStep;
 	vec2 prevUV = startUV;
@@ -303,7 +314,8 @@ float traceSoftShadowIso(vec2 startUV, vec2 unitDirIso, float maxDistIso, float 
 		float occFade;
 		float uDist = sampleUnsignedAndOverscanFade(uv, rawIso, fadeOverscan, occFade);
 		float stepFade = distFade * occFade;
-		float penumbra = clamp(k * uDist / max(t, minStep), 0.0, 1.0);
+		float penumbraDist = finiteLight ? min(max(t, minStep), max(maxDistIso - t, 1e-5)) : max(t, minStep);
+		float penumbra = clamp(k * uDist / penumbraDist, 0.0, 1.0);
 		res = min(res, mix(1.0, penumbra, stepFade));
 		if (res <= 1.0 - distFade + 0.005 && penumbra < 0.02)
 			return res;
@@ -318,10 +330,21 @@ float traceSoftShadowIso(vec2 startUV, vec2 unitDirIso, float maxDistIso, float 
 float evalDirectionalShadow(vec2 oUV, vec2 rd, float zoom, float aspectRatio, float overscanScale, float jfaTexelIso)
 {
 #ifdef LONG_SHADOWS
-	return traceSoftShadowIso(oUV, rd, 1.45, 14.0, aspectRatio, jfaTexelIso, false);
+	return traceSoftShadowIso(oUV, rd, 1.45, 14.0, aspectRatio, jfaTexelIso, false, false);
 #else
 	float farIso = min(1.45, SHORT_SHADOW_WORLD_DIST / max(zoom * overscanScale, 1e-4));
-	return traceSoftShadowIso(oUV, rd, farIso, 3.5, aspectRatio, jfaTexelIso, true);
+	return traceSoftShadowIso(oUV, rd, farIso, 3.5, aspectRatio, jfaTexelIso, true, false);
+#endif
+}
+
+float evalExteriorShadowIso(vec2 originUV, vec2 rd, bool isDir, float maxDistIso, float zoom, float aspectRatio,
+							float overscanScale, float jfaTexelIso)
+{
+#ifdef SHADOWS_ENABLED
+	return isDir ? evalDirectionalShadow(originUV, rd, zoom, aspectRatio, overscanScale, jfaTexelIso)
+				 : traceSoftShadowIso(originUV, rd, maxDistIso, 10.0, aspectRatio, jfaTexelIso, false, true);
+#else
+	return 1.0;
 #endif
 }
 
@@ -411,10 +434,6 @@ vec3 shadeBackgroundLinear(vec2 sampleScreenUV, vec3 bgLinear, float zoom, float
 	float uDistIso = sampleSafeUnsignedIso(oUV, rawIso);
 	float outerDistH = max(rawIso > 0.0 ? uDistIso : 0.0, 0.0) * overscanScale * aspectRatio;
 
-	float minShadow = 1.0;
-	vec3 localGlow = vec3(0.0);
-
-#ifdef SHADOWS_ENABLED
 	vec2 shadowOUV = oUV;
 	vec2 shadowScreenUV = sampleScreenUV;
 	bool evalShadow = rawIso > 0.0;
@@ -428,51 +447,6 @@ vec3 shadeBackgroundLinear(vec2 sampleScreenUV, vec3 bgLinear, float zoom, float
 		shadowScreenUV = toScreenUV(shadowOUV);
 		evalShadow = true;
 	}
-	if (evalShadow)
-	{
-		if (u_numLights == 0)
-		{
-			float vis = evalDirectionalShadow(shadowOUV, vec2(0.70710678, 0.70710678), zoom, aspectRatio, overscanScale,
-											  jfaTexelIso);
-			minShadow = mix(SHADOW_VALUE, 1.0, vis);
-		}
-		else
-		{
-			vec2 worldPos = screenToWorld(shadowScreenUV, zoom, aspectRatio);
-			float worldToIso = 1.0 / max(2.0 * zoom * aspectRatio * overscanScale, 1e-5);
-			for (int i = 0; i < u_numLights && i < 8; ++i)
-			{
-				Light2D light = u_lights[i];
-				if (light.type == 0)
-				{
-					if (light.castShadows != 0)
-					{
-						float vis = evalDirectionalShadow(shadowOUV, normalize(light.direction), zoom, aspectRatio,
-														  overscanScale, jfaTexelIso);
-						minShadow = min(minShadow, mix(SHADOW_VALUE, 1.0, vis));
-					}
-					continue;
-				}
-
-				vec2 rd;
-				float distWorld;
-				float factor = evalLocalLight(light, worldPos, rd, distWorld);
-				if (factor <= 1e-4)
-					continue;
-
-				float vis = 1.0;
-				if (light.castShadows != 0)
-				{
-					vis = traceSoftShadowIso(shadowOUV, rd, distWorld * worldToIso, 10.0, aspectRatio, jfaTexelIso,
-											 false);
-					minShadow = min(minShadow, mix(1.0, mix(SHADOW_VALUE, 1.0, vis), factor));
-				}
-				if (includeLocalLightGlow)
-					localGlow += toLinear(light.color.rgb) * (light.color.a * factor * vis);
-			}
-		}
-	}
-#endif
 
 	// Soft tinted contact AO around exterior boundaries (gentle around low-alpha crystal glass)
 	float maxAoH = u_ambienOcclusionRadius * 0.001;
@@ -496,12 +470,58 @@ vec3 shadeBackgroundLinear(vec2 sampleScreenUV, vec3 bgLinear, float zoom, float
 		contactAO = mix(1.0, smoothstep(0.0, maxAoH, outerDistH),
 						clamp(u_ambienOcclusionStrength * 1.15 * glassAoScale, 0.0, 0.85));
 	}
-
-	float litFactor = clamp((minShadow - SHADOW_VALUE) / (1.0 - SHADOW_VALUE), 0.0, 1.0);
-	vec3 shadowTrans = mix(shadowTintLin, vec3(1.0), litFactor);
 	vec3 contactTrans = mix(mix(shadowTintLin * 0.75, vec3(1.0), 0.25), vec3(1.0), contactAO);
-	vec3 shadedBg = bgLinear * shadowTrans * contactTrans;
-	return includeLocalLightGlow ? (shadedBg + localGlow * (bgLinear * 0.65 + vec3(0.12))) : shadedBg;
+
+	if (u_numLights == 0)
+	{
+		float vis = evalShadow ? evalExteriorShadowIso(shadowOUV, vec2(0.70710678, 0.70710678), true, 0.0, zoom,
+													   aspectRatio, overscanScale, jfaTexelIso)
+							   : 1.0;
+		vec3 shadowTrans = mix(shadowTintLin, vec3(1.0), vis);
+		return bgLinear * shadowTrans * contactTrans;
+	}
+
+	vec3 ambientBase = u_ambientLight * shadowTintLin;
+	vec3 directScale = max(vec3(1.0) - ambientBase, vec3(0.0));
+	vec3 dirSum = vec3(0.0);
+	vec3 localSum = vec3(0.0);
+	vec2 worldPos = screenToWorld(shadowScreenUV, zoom, aspectRatio);
+	float worldToIso = 1.0 / max(2.0 * zoom * aspectRatio * overscanScale, 1e-5);
+
+	for (int i = 0; i < u_numLights && i < 8; ++i)
+	{
+		Light2D light = u_lights[i];
+		if (light.color.a <= 1e-4)
+			continue;
+
+		vec3 lightLin = toLinear(light.color.rgb) * light.color.a;
+		if (light.type == 0)
+		{
+			vec2 dir = safeNorm2(light.direction, vec2(0.70710678, 0.70710678), 1e-8);
+			float vis = (evalShadow && light.castShadows != 0)
+							? evalExteriorShadowIso(shadowOUV, dir, true, 0.0, zoom, aspectRatio, overscanScale,
+													jfaTexelIso)
+							: 1.0;
+			dirSum += lightLin * vis;
+			continue;
+		}
+
+		vec2 rd;
+		float distWorld;
+		float factor = evalLocalLight(light, worldPos, rd, distWorld);
+		if (factor <= 1e-4)
+			continue;
+
+		float vis = (evalShadow && light.castShadows != 0)
+						? evalExteriorShadowIso(shadowOUV, rd, false, distWorld * worldToIso, zoom, aspectRatio,
+												overscanScale, jfaTexelIso)
+						: 1.0;
+		localSum += lightLin * (factor * vis);
+	}
+
+	vec3 bgIrradiance = ambientBase + dirSum * directScale + localSum;
+	vec3 shadedBg = bgLinear * bgIrradiance * contactTrans;
+	return includeLocalLightGlow ? (shadedBg + localSum * 0.08) : shadedBg;
 }
 
 struct ShapeLightCtx
@@ -516,14 +536,17 @@ struct ShapeLightCtx
 
 struct ShapeLightAccum
 {
-	vec3 sssShallow, sssSoft, frontRim, oppRim, glassSpec, diffuse;
+	vec3 sssShallow, sssSoft, frontRim, oppRim, glassSpec, dirDiffuse, localDiffuse;
 };
 
 void accumulateLight(ShapeLightCtx ctx, vec2 rd, vec3 lightRad, bool castShadow, bool isDir, float localDistIso,
 					 float lightZ, float rimSpecScale, inout ShapeLightAccum acc)
 {
 	float ndlSharp = max(dot(ctx.normalSharp, rd), 0.0);
-	acc.diffuse += lightRad;
+	if (isDir)
+		acc.dirDiffuse += lightRad;
+	else
+		acc.localDiffuse += lightRad;
 
 	if (ctx.needSss)
 	{
@@ -542,10 +565,9 @@ void accumulateLight(ShapeLightCtx ctx, vec2 rd, vec3 lightRad, bool castShadow,
 				vec2 shadowOrigin = ctx.overscanUV + vec2(rd.x, rd.y * ctx.aspectRatio) * (exitT + shadowOffset);
 				if (inUnit(shadowOrigin))
 				{
-					extVis = isDir ? evalDirectionalShadow(shadowOrigin, rd, ctx.zoom, ctx.aspectRatio,
-														   ctx.overscanScale, ctx.jfaTexelIso)
-								   : traceSoftShadowIso(shadowOrigin, rd, max(localDistIso - exitT - shadowOffset, 0.0),
-														10.0, ctx.aspectRatio, ctx.jfaTexelIso, false);
+					extVis =
+						evalExteriorShadowIso(shadowOrigin, rd, isDir, max(localDistIso - exitT - shadowOffset, 0.0),
+											  ctx.zoom, ctx.aspectRatio, ctx.overscanScale, ctx.jfaTexelIso);
 				}
 			}
 #endif
@@ -567,11 +589,26 @@ void accumulateLight(ShapeLightCtx ctx, vec2 rd, vec3 lightRad, bool castShadow,
 #ifdef SHADOWS_ENABLED
 		if (castShadow)
 		{
-			vec2 rimOrigin = clamp(ctx.contSurfUV + vec2(rd.x, rd.y * ctx.aspectRatio) * ctx.rimOffsetIso, 0.0, 1.0);
-			vis = isDir ? evalDirectionalShadow(rimOrigin, rd, ctx.zoom, ctx.aspectRatio, ctx.overscanScale,
-												ctx.jfaTexelIso)
-						: traceSoftShadowIso(rimOrigin, rd, localDistIso, 10.0, ctx.aspectRatio, ctx.jfaTexelIso,
-											 false);
+			vec2 dirUV = vec2(rd.x, rd.y * ctx.aspectRatio);
+			vec2 rimOrigin = clamp(ctx.contSurfUV + dirUV * ctx.rimOffsetIso, 0.0, 1.0);
+			if (isDir)
+			{
+				vis = evalExteriorShadowIso(rimOrigin, rd, true, 0.0, ctx.zoom, ctx.aspectRatio, ctx.overscanScale,
+											ctx.jfaTexelIso);
+			}
+			else
+			{
+				vec2 lightUV = ctx.overscanUV + dirUV * localDistIso;
+				vec2 rimToLightIso =
+					vec2(lightUV.x - rimOrigin.x, (lightUV.y - rimOrigin.y) / max(ctx.aspectRatio, 1e-5));
+				if (dot(rimToLightIso, rd) > 0.0)
+				{
+					float rimDistIso = length(rimToLightIso);
+					vec2 rimRd = (rimDistIso > 1e-5) ? (rimToLightIso / rimDistIso) : rd;
+					vis = evalExteriorShadowIso(rimOrigin, rimRd, false, rimDistIso, ctx.zoom, ctx.aspectRatio,
+												ctx.overscanScale, ctx.jfaTexelIso);
+				}
+			}
 		}
 #endif
 		vec3 contrib = lightRad * vis;
@@ -789,7 +826,8 @@ void main()
 #endif
 	lctx.needGlassRim = isGlass && (innerDepthH < bevelH * 1.15);
 
-	ShapeLightAccum acc = ShapeLightAccum(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+	ShapeLightAccum acc =
+		ShapeLightAccum(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
 	if (u_numLights == 0)
 	{
 		accumulateLight(lctx, vec2(0.70710678, 0.70710678), vec3(1.0), true, true, 0.0, 0.62, 0.6, acc);
@@ -801,11 +839,14 @@ void main()
 		for (int i = 0; i < u_numLights && i < 8; ++i)
 		{
 			Light2D light = u_lights[i];
+			if (light.color.a <= 1e-4)
+				continue;
+
 			vec3 lightLin = toLinear(light.color.rgb) * light.color.a;
 			if (light.type == 0)
 			{
-				accumulateLight(lctx, normalize(light.direction), lightLin, light.castShadows != 0, true, 0.0, 0.62,
-								0.6, acc);
+				vec2 dir = safeNorm2(light.direction, vec2(0.70710678, 0.70710678), 1e-8);
+				accumulateLight(lctx, dir, lightLin, light.castShadows != 0, true, 0.0, 0.62, 0.6, acc);
 			}
 			else
 			{
@@ -822,8 +863,12 @@ void main()
 		}
 	}
 
-	// 8. Opaque liquid body: flat non-plastic core + multiplicative hue-shifted SSS glow
-	vec3 bodyMul = (u_numLights > 0) ? clamp(acc.diffuse, vec3(0.18), vec3(2.0)) : vec3(1.0);
+	// 8. Opaque liquid body: flat non-plastic core matched to background ambient + hue-shifted SSS glow
+	vec3 ambientBase = u_ambientLight * shadowTintLin;
+	vec3 directScale = max(vec3(1.0) - ambientBase, vec3(0.0));
+	vec3 bodyMul = (u_numLights > 0)
+					   ? max(ambientBase + acc.dirDiffuse * directScale + acc.localDiffuse, vec3(0.0))
+					   : vec3(1.0);
 	vec3 liquidBody = albedoLinear * bodyMul;
 #ifdef SUBSURFACE_SCATTERING
 	if (lctx.needSss)

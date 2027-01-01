@@ -12,6 +12,7 @@
 #include "weird-renderer/resources/DrawCommand.h"
 
 #include "weird-engine/Background.h"
+#include "weird-engine/Lighting2D.h"
 #include "weird-engine/Material2D.h"
 #include "weird-engine/Material3D.h"
 #include "weird-engine/services/ServiceProvider.h"
@@ -277,6 +278,16 @@ namespace WeirdEngine
 			return m_background;
 		}
 
+		Lighting2DSettings& getLighting2D()
+		{
+			return m_lighting2D;
+		}
+
+		const Lighting2DSettings& getLighting2D() const
+		{
+			return m_lighting2D;
+		}
+
 		RenderMode getRenderMode() const;
 		float getTime();
 		float getLastDelta() const
@@ -464,6 +475,7 @@ namespace WeirdEngine
 		std::string m_name;
 		bool m_enableSnapshotHotkeys = true;
 		BackgroundParams m_background;
+		Lighting2DSettings m_lighting2D;
 		Material2D m_materials2D[16];
 		uint16_t m_material2DCount = 0;
 		std::unordered_map<std::string, uint16_t> m_material2DNameToId;

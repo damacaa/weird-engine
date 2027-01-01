@@ -1,16 +1,36 @@
 #pragma once
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <glm/glm.hpp>
 
 namespace WeirdEngine
 {
 	namespace WeirdRenderer
 	{
+		inline constexpr size_t MAX_LIGHTS_2D = 8;
+
+		inline glm::vec2 normalizeLightDirection2D(const glm::vec2& dir,
+												   const glm::vec2& fallback = glm::vec2(0.70710678f, 0.70710678f))
+		{
+			if (!std::isfinite(dir.x) || !std::isfinite(dir.y))
+			{
+				return fallback;
+			}
+			const float lenSq = dir.x * dir.x + dir.y * dir.y;
+			if (lenSq <= 1e-8f)
+			{
+				return fallback;
+			}
+			return dir / std::sqrt(lenSq);
+		}
+
 		struct Light2D
 		{
 			uint32_t type = 0; // 0 = Directional, 1 = Point, 2 = Cone
 			glm::vec2 position = glm::vec2(0.0f);
-			glm::vec2 direction = glm::vec2(0.7071f, 0.7071f);
-			glm::vec4 color = glm::vec4(1.0f); // RGB = color, A = intensity multiplier
+			glm::vec2 direction = glm::vec2(0.70710678f, 0.70710678f);
+			glm::vec4 color = glm::vec4(1.0f); // RGB = sRGB color, A = intensity multiplier
 			float radius = 10.0f;
 			float coneAngle = 0.785398f;	// Radians (45 deg)
 			float conePenumbra = 0.174533f; // Radians (10 deg)

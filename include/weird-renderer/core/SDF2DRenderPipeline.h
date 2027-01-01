@@ -1,6 +1,7 @@
 #pragma once
 
 #include "weird-engine/Background.h"
+#include "weird-engine/Lighting2D.h"
 #include "weird-engine/Material2D.h"
 #include "weird-engine/vec.h"
 #include "weird-renderer/components/Shape.h"
@@ -107,7 +108,8 @@ namespace WeirdEngine
 			Texture& render(const vec4* dotData, uint32_t dotCount, const vec4* shapeData,
 							const Shape2DAABB* shapeBounds, uint32_t shapeCount, const std::vector<Light2D>& lights,
 							const Material2D* materials, const Camera& camera, double time, double delta,
-							const BackgroundParams& bgParams, Texture* backgroundTexture = nullptr);
+							const BackgroundParams& bgParams, const Lighting2DSettings& lighting,
+							Texture* backgroundTexture = nullptr);
 			void resize(unsigned int newWidth, unsigned int newHeight);
 			void free();
 			void showDebugUI();
@@ -122,6 +124,10 @@ namespace WeirdEngine
 
 			bool m_hasMaterialHistory = false;
 			bool m_hasBackgroundHistory = false;
+			bool m_effectiveShadowsEnabled = true;
+			bool m_effectiveLongShadows = false;
+			glm::vec3 m_effectiveShadowTint = glm::vec3(0.68f, 0.76f, 0.88f);
+			glm::vec3 m_effectiveAmbientLight = glm::vec3(0.2f);
 
 			Shader m_shapeShader;
 			Shader m_distanceShader;

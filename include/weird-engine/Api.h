@@ -19,6 +19,7 @@
 #include "weird-renderer/components/Button.h"
 #include "weird-renderer/components/Camera.h"
 #include "weird-renderer/components/InstancedMeshRenderer.h"
+#include "weird-renderer/components/Light2DComponent.h"
 #include "weird-renderer/components/LightComponent.h"
 #include "weird-renderer/components/MeshRenderer.h"
 #include "weird-renderer/components/SDFRenderer.h"

@@ -3,8 +3,10 @@
 #include "weird-engine/math/Default2DSDFs.h"
 #include "weird-engine/SceneSerializer.h"
 #include "weird-engine/services/ShapeService.h"
+#include "weird-engine/systems/RenderSystem.h"
 #include "weird-engine/systems/ShapeBindingSystem.h"
 #include "weird-physics/components/Spring.h"
+#include "weird-renderer/components/Light2DComponent.h"
 #include "weird-renderer/components/SDFRenderer.h"
 #include "weird-renderer/core/Display.h"
 
@@ -2055,6 +2057,135 @@ namespace
 			require(id0 != id1, "Partial entityIdOverrides must never emit duplicate serialized entity IDs.");
 		}
 	}
+
+	void testLight2DSerializationAndRenderSystem()
+	{
+		auto& manager = SceneManager::getInstance();
+		PhysicsSettings settings;
+		settings.runSimulationInThread = false;
+		manager.setPhysicsSettings(settings);
+		WeirdRenderer::Display::width = 800;
+		WeirdRenderer::Display::height = 800;
+
+		const std::string srcName = "test-light2d-src";
+		const std::string dstName = "test-light2d-dst";
+		manager.registerScene<InspectableScene<Scene>>(srcName);
+		manager.registerScene<InspectableScene<Scene>>(dstName);
+		manager.loadScene(srcName);
+
+		nlohmann::json serialized;
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			auto& reg = *scene.registry;
+			auto& l2d = scene.services->render().getLighting2D();
+			l2d.ambientColor = vec3(0.2f, 0.3f, 0.4f);
+			l2d.ambientIntensity = 0.65f;
+			l2d.enableShadows = false;
+			l2d.enableLongShadows = true;
+			l2d.autoShadowTint = false;
+			l2d.shadowTint = vec3(0.5f, 0.6f, 0.9f);
+
+			// Directional light
+			Entity dirEnt = reg.createEntity();
+			reg.addComponent<Transform>(dirEnt).position = vec3(1.0f, 2.0f, 0.0f);
+			auto& dir = reg.addComponent<Light2DComponent>(dirEnt);
+			dir.type = Light2DType::Directional;
+			dir.color = vec4(1.0f, 0.9f, 0.8f, 1.4f);
+			dir.direction = vec2(0.0f, 0.0f); // Should safely normalize to fallback on deserialize / RenderSystem
+			dir.castShadows = true;
+			scene.services->names().setName(dirEnt, "sun");
+
+			// Point light (inactive intensity = 0 should be skipped by RenderSystem, preserved in JSON)
+			Entity offPoint = reg.createEntity();
+			reg.addComponent<Transform>(offPoint).position = vec3(3.0f, 4.0f, 0.0f);
+			auto& offL = reg.addComponent<Light2DComponent>(offPoint);
+			offL.type = Light2DType::Point;
+			offL.color = vec4(0.2f, 0.5f, 1.0f, 0.0f);
+			offL.radius = 15.0f;
+			offL.castShadows = false;
+			scene.services->names().setName(offPoint, "off_point");
+
+			// Cone light with penumbra > coneAngle (must clamp cleanly)
+			Entity coneEnt = reg.createEntity();
+			reg.addComponent<Transform>(coneEnt).position = vec3(-2.0f, 5.0f, 0.0f);
+			auto& cone = reg.addComponent<Light2DComponent>(coneEnt);
+			cone.type = Light2DType::Cone;
+			cone.color = vec4(0.3f, 1.0f, 0.4f, 2.2f);
+			cone.direction = vec2(3.0f, -4.0f);
+			cone.radius = 22.0f;
+			cone.coneAngle = 30.0f;
+			cone.conePenumbra = 55.0f;
+			cone.castShadows = true;
+			scene.services->names().setName(coneEnt, "spot");
+
+			serialized = SceneSerializer::serializeToJson(scene);
+			require(serialized.contains("lighting2D"), "SceneSerializer must emit lighting2D settings block.");
+		}
+
+		manager.loadScene(dstName);
+		{
+			auto& scene = *static_cast<InspectableScene<Scene>*>(manager.getCurrentScene());
+			SceneSerializer::loadFromJson(scene, serialized);
+			auto& reg = *scene.registry;
+			auto& names = scene.services->names();
+
+			const auto& l2d = scene.services->render().getLighting2D();
+			require(std::abs(l2d.ambientColor.r - 0.2f) < 1e-4f && std::abs(l2d.ambientColor.g - 0.3f) < 1e-4f &&
+						std::abs(l2d.ambientColor.b - 0.4f) < 1e-4f && std::abs(l2d.ambientIntensity - 0.65f) < 1e-4f,
+					"Ambient lighting2D settings must round-trip.");
+			require(!l2d.enableShadows && l2d.enableLongShadows && !l2d.autoShadowTint &&
+						std::abs(l2d.shadowTint.b - 0.9f) < 1e-4f,
+					"Shadow lighting2D settings must round-trip.");
+
+			const Entity sun = names.getEntityByName("sun");
+			const Entity off = names.getEntityByName("off_point");
+			const Entity spot = names.getEntityByName("spot");
+			require(sun != INVALID_ENTITY && off != INVALID_ENTITY && spot != INVALID_ENTITY,
+					"All serialized Light2D entities must be restored.");
+
+			const auto& sunL = reg.getComponent<Light2DComponent>(sun);
+			require(sunL.type == Light2DType::Directional && std::abs(sunL.color.a - 1.4f) < 1e-4f &&
+						std::abs(glm::length(sunL.direction) - 1.0f) < 1e-4f && sunL.castShadows,
+					"Directional light must round-trip with safe normalized direction.");
+
+			const auto& offL = reg.getComponent<Light2DComponent>(off);
+			require(offL.type == Light2DType::Point && std::abs(offL.color.a) < 1e-4f && !offL.castShadows,
+					"Inactive point light must remain preserved in JSON round-trip.");
+
+			const auto& spotL = reg.getComponent<Light2DComponent>(spot);
+			require(spotL.type == Light2DType::Cone && std::abs(spotL.coneAngle - 30.0f) < 1e-4f &&
+						std::abs(spotL.conePenumbra - 30.0f) < 1e-4f && std::abs(spotL.direction.x - 0.6f) < 1e-4f &&
+						std::abs(spotL.direction.y - (-0.8f)) < 1e-4f,
+					"Cone light must normalize direction and clamp penumbra <= coneAngle.");
+
+			// Verify RenderSystem skips inactive light and orders Directional before local lights deterministically
+			std::vector<WeirdRenderer::DrawCommand> drawQueue;
+			std::vector<WeirdRenderer::Light2D> lights2D;
+			std::vector<WeirdRenderer::Light3D> lights3D;
+			ResourceManager resMgr;
+			RenderSystem::update(reg, resMgr, drawQueue, lights2D, lights3D);
+			require(lights2D.size() == 2, "RenderSystem must skip inactive (intensity=0) light.");
+			require(lights2D[0].type == 0u && lights2D[1].type == 2u,
+					"RenderSystem must sort Directional light ahead of local lights.");
+			require(std::abs(lights2D[1].coneAngle - glm::radians(30.0f)) < 1e-4f &&
+						std::abs(lights2D[1].conePenumbra - glm::radians(30.0f)) < 1e-4f,
+					"RenderSystem must convert clamped cone angles to radians.");
+
+			// Add 8 more point lights so total active lights > MAX_LIGHTS_2D and verify directional stays first
+			for (int i = 0; i < 8; ++i)
+			{
+				Entity p = reg.createEntity();
+				reg.addComponent<Transform>(p).position = vec3(static_cast<float>(i), 0.0f, 0.0f);
+				auto& pl = reg.addComponent<Light2DComponent>(p);
+				pl.type = Light2DType::Point;
+				pl.color = vec4(1.0f, 1.0f, 1.0f, 1.0f);
+				pl.radius = 5.0f;
+			}
+			RenderSystem::update(reg, resMgr, drawQueue, lights2D, lights3D);
+			require(lights2D.size() == 10 && lights2D[0].type == 0u && lights2D[1].type == 2u,
+					"RenderSystem must deterministically keep Directional first when >8 active lights exist.");
+		}
+	}
 } // namespace
 
 int main(int argc, char** argv)
@@ -2079,5 +2210,6 @@ int main(int argc, char** argv)
 			{"ClusterMoveToAndShapeOnlyLifecycle-single", []() { testClusterMoveToAndShapeOnlyLifecycle(false); }},
 			{"ClusterMoveToAndShapeOnlyLifecycle-threaded", []() { testClusterMoveToAndShapeOnlyLifecycle(true); }},
 			{"ClusterDestroyOrderAndSerializerEdgeCases", testClusterDestroyOrderAndSerializerEdgeCases},
+			{"Light2DSerializationAndRenderSystem", testLight2DSerializationAndRenderSystem},
 		});
 }

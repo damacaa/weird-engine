@@ -25,7 +25,7 @@ namespace WeirdEngine::Tools
 		ProjectRunner(const ProjectRunner&) = delete;
 		ProjectRunner& operator=(const ProjectRunner&) = delete;
 
-		/// Begins configuring (if needed), building, and running the project at `projectRoot`.
+		/// Begins configuring (if needed), building in RelWithDebInfo, and running the project at `projectRoot`.
 		/// Optional `extraArgs` are split like shell arguments and passed to the launched executable.
 		/// Returns false and sets the last error if launch preconditions fail immediately.
 		bool runProject(const std::string& projectRoot, const std::string& extraArgs = {});
@@ -85,10 +85,10 @@ namespace WeirdEngine::Tools
 
 		std::filesystem::path m_cmakeExecutable;
 		std::filesystem::path m_projectRoot;
+		std::filesystem::path m_sourceDir;
 		std::filesystem::path m_buildDir;
 		std::filesystem::path m_buildSubDir;
 		std::string m_targetName;
-		std::string m_buildConfig;
 		bool m_isMultiConfig = false;
 		std::vector<std::string> m_extraArgs;
 

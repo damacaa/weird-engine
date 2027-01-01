@@ -124,6 +124,7 @@ int main(int argc, char* argv[])
 	displaySettings.height = 800;
 	displaySettings.worldSmoothFactor = 0.5f;
 	displaySettings.windowTitle = "Weird Editor";
+	displaySettings.disableRenderingWhenUnfocused = true;
 
 	SceneManager& sceneManager = SceneManager::getInstance();
 	sceneManager.registerScene<Tools::MainMenuScene>(Tools::SCENE_MAIN_MENU);

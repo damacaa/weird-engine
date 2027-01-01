@@ -21,6 +21,7 @@ namespace WeirdEngine::Tools
 	{
 		constexpr size_t MAX_OUTPUT_TAIL_BYTES = 4096;
 		constexpr size_t MAX_ERROR_DETAIL_LINES = 18;
+		constexpr const char* BUILD_CONFIG = "RelWithDebInfo";
 
 		std::string toLowerCopy(std::string s)
 		{
@@ -594,8 +595,10 @@ namespace WeirdEngine::Tools
 		}
 
 		// Determine build directory: prefer <projectRoot>/build, or parent engine build for examples/*
+		m_sourceDir = m_projectRoot;
 		m_buildDir = m_projectRoot / "build";
 		m_buildSubDir.clear();
+		m_isMultiConfig = false;
 
 		const std::filesystem::path localCache = m_buildDir / "CMakeCache.txt";
 		if (!isBuildCacheValid(localCache) && m_projectRoot.has_parent_path())
@@ -609,6 +612,7 @@ namespace WeirdEngine::Tools
 				if (isBuildCacheValid(engineCache) &&
 					toLowerCopy(readCMakeCacheValue(engineCache, "WEIRD_ENGINE_BUILD_EXAMPLES")) == "on")
 				{
+					m_sourceDir = engineRoot;
 					m_buildDir = engineBuild;
 					m_buildSubDir = std::filesystem::relative(m_projectRoot, engineRoot, ec);
 				}
@@ -627,17 +631,14 @@ namespace WeirdEngine::Tools
 			return false;
 		}
 
-#ifdef WEIRD_DEBUG
-		m_buildConfig = "Debug";
-#else
-		m_buildConfig = "Release";
-#endif
-
 		const std::filesystem::path cachePath = m_buildDir / "CMakeCache.txt";
 		if (isBuildCacheValid(cachePath))
 		{
 			m_isMultiConfig = !readCMakeCacheValue(cachePath, "CMAKE_CONFIGURATION_TYPES").empty();
-			return startBuild();
+			if (m_isMultiConfig || readCMakeCacheValue(cachePath, "CMAKE_BUILD_TYPE") == BUILD_CONFIG)
+			{
+				return startBuild();
+			}
 		}
 
 		return startConfigure();
@@ -754,11 +755,12 @@ namespace WeirdEngine::Tools
 		m_outputTail.clear();
 		std::vector<std::string> args = {
 			m_cmakeExecutable.string(), "-S",
-			m_projectRoot.string(),		"-B",
-			m_buildDir.string(),		"-DCMAKE_BUILD_TYPE=" + m_buildConfig,
+			m_sourceDir.string(),		"-B",
+			m_buildDir.string(),		std::string("-DCMAKE_BUILD_TYPE=") + BUILD_CONFIG,
 		};
 
-		Logger::log("[ProjectRunner] Configuring project: " + m_projectRoot.generic_string());
+		Logger::log("[ProjectRunner] Configuring project (" + std::string(BUILD_CONFIG) +
+					"): " + m_sourceDir.generic_string());
 		m_process = spawnSDLProcess(args, true);
 		if (m_process == nullptr)
 		{
@@ -779,14 +781,14 @@ namespace WeirdEngine::Tools
 			m_cmakeExecutable.string(), "--build", m_buildDir.string(), "--target", m_targetName,
 		};
 
-		if (m_isMultiConfig && !m_buildConfig.empty())
+		if (m_isMultiConfig)
 		{
 			args.push_back("--config");
-			args.push_back(m_buildConfig);
+			args.push_back(BUILD_CONFIG);
 		}
 		args.push_back("--parallel");
 
-		Logger::log("[ProjectRunner] Building target '" + m_targetName + "'...");
+		Logger::log("[ProjectRunner] Building target '" + m_targetName + "' (" + std::string(BUILD_CONFIG) + ")...");
 		m_process = spawnSDLProcess(args, true);
 		if (m_process == nullptr)
 		{
@@ -803,7 +805,7 @@ namespace WeirdEngine::Tools
 	bool ProjectRunner::launchExecutable()
 	{
 		const std::filesystem::path exePath =
-			findBuiltExecutable(m_buildDir, m_buildSubDir, m_targetName, m_buildConfig, m_isMultiConfig);
+			findBuiltExecutable(m_buildDir, m_buildSubDir, m_targetName, BUILD_CONFIG, m_isMultiConfig);
 		if (exePath.empty())
 		{
 			fail("Executable Not Found", "Build succeeded, but the executable for target '" + m_targetName +

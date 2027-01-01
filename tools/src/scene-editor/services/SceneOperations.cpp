@@ -97,10 +97,11 @@ namespace WeirdEngine::Tools::SceneEd
 			mat.customPatternCode.clear();
 		}
 
-		// 6b. Reset background
+		// 6b. Reset background & 2D lighting
 		auto& bg = m_ctx.services->render().getBackground();
 		bg = BackgroundParams{};
 		bg.parallax = 1.0f;
+		m_ctx.services->render().getLighting2D() = Lighting2DSettings{};
 
 		// 7. Update render contexts
 		m_ctx.worldRenderContext->shapesNeedUpdate = true;
@@ -632,6 +633,50 @@ namespace WeirdEngine::Tools::SceneEd
 		m_ctx.registry->setComponentDirty(t);
 
 		m_ctx.services->names().setName(e, makeUniqueEntityName("Empty"));
+
+		selectEntity(e, false);
+		m_ctx.shiftAnchorItem = {HierarchyItemType::Entity, static_cast<uint32_t>(e)};
+		m_ctx.hasShiftAnchor = true;
+		m_ctx.isSceneDirty = true;
+		m_pendingUndoSync = true;
+		return e;
+	}
+
+	Entity SceneOperations::spawnLight2D(Light2DType type, vec2 pos)
+	{
+		Entity e = m_ctx.registry->createEntity();
+		auto& t = m_ctx.registry->addComponent<Transform>(e);
+		t.position = vec3(pos.x, pos.y, 0.0f);
+		m_ctx.registry->setComponentDirty(t);
+
+		auto& light = m_ctx.registry->addComponent<Light2DComponent>(e);
+		light.type = type;
+		light.castShadows = true;
+		std::string baseName = "Light";
+		switch (type)
+		{
+			case Light2DType::Directional:
+				baseName = "DirectionalLight";
+				light.color = vec4(1.0f, 0.98f, 0.92f, 1.0f);
+				light.direction = vec2(0.70710678f, 0.70710678f);
+				break;
+			case Light2DType::Point:
+				baseName = "PointLight";
+				light.color = vec4(1.0f, 0.90f, 0.72f, 1.0f);
+				light.radius = 12.0f;
+				break;
+			case Light2DType::Cone:
+				baseName = "ConeLight";
+				light.color = vec4(1.0f, 0.95f, 0.80f, 1.2f);
+				light.direction = vec2(0.0f, -1.0f);
+				light.radius = 18.0f;
+				light.coneAngle = 35.0f;
+				light.conePenumbra = 10.0f;
+				break;
+		}
+		m_ctx.registry->setComponentDirty(light);
+
+		m_ctx.services->names().setName(e, makeUniqueEntityName(baseName));
 
 		selectEntity(e, false);
 		m_ctx.shiftAnchorItem = {HierarchyItemType::Entity, static_cast<uint32_t>(e)};

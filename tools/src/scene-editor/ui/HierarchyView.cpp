@@ -1,11 +1,14 @@
 #include "scene-editor/ui/HierarchyView.h"
 #include "scene-editor/services/ExternalToolsManager.h"
 #include "scene-editor/services/SceneOperations.h"
+#include "scene-editor/ui/LightingEditorView.h"
 
 #include "weird-engine.h"
 #include "weird-physics/components/DistanceConstraint.h"
 #include "weird-physics/components/Spring.h"
+#include "weird-renderer/components/Light2DComponent.h"
 #include "weird-renderer/components/Shape.h"
+#include "weird-renderer/scene/Light.h"
 
 #include <algorithm>
 #include <imgui.h>
@@ -24,6 +27,11 @@ namespace WeirdEngine::Tools::SceneEd
 							  return true;
 						  if (b == camEntity)
 							  return false;
+
+						  const bool aLight = ctx.registry->hasComponent<Light2DComponent>(a);
+						  const bool bLight = ctx.registry->hasComponent<Light2DComponent>(b);
+						  if (aLight != bLight)
+							  return aLight;
 
 						  const bool aShape = ctx.registry->hasComponent<Shape>(a);
 						  const bool bShape = ctx.registry->hasComponent<Shape>(b);
@@ -240,6 +248,11 @@ namespace WeirdEngine::Tools::SceneEd
 			{
 				sceneOps.createGroup();
 			}
+			if (ImGui::BeginMenu("+ New Light 2D"))
+			{
+				LightingEditorView::renderLight2DCreationMenuItems(sceneOps.getCameraCenterWorld(), sceneOps);
+				ImGui::EndMenu();
+			}
 			if (ImGui::MenuItem("Deselect All", "Esc", false, ctx.hasSelection()))
 			{
 				sceneOps.deselectAll();
@@ -261,8 +274,18 @@ namespace WeirdEngine::Tools::SceneEd
 												  SceneOperations& sceneOps)
 	{
 		const bool hasShape = ctx.registry->hasComponent<Shape>(e);
+		const bool hasLight = ctx.registry->hasComponent<Light2DComponent>(e);
 		std::string label = sceneOps.formatEntityLabel(e, parentCluster);
-		if (hasShape)
+		Light2DSlotInfo lightInfo;
+		size_t activeLightCount = 0;
+		if (hasLight)
+		{
+			LightingEditorView::findLight2DSlot(*ctx.registry, e, lightInfo, activeLightCount);
+			label = std::string(
+						LightingEditorView::getLightTypeBadge(ctx.registry->getComponent<Light2DComponent>(e).type)) +
+					" " + label;
+		}
+		else if (hasShape)
 		{
 			label = formatShapeHierarchyPrefix(ctx.registry->getComponent<Shape>(e)) + label;
 		}
@@ -283,7 +306,26 @@ namespace WeirdEngine::Tools::SceneEd
 		}
 
 		ImGui::PushID(static_cast<int>(e));
+		const bool dimLight = hasLight && !lightInfo.active;
+		const bool overflowLight =
+			hasLight && lightInfo.active && lightInfo.slotIndex >= static_cast<int>(WeirdRenderer::MAX_LIGHTS_2D);
+		if (overflowLight)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.35f, 1.0f));
+		}
+		else if (dimLight)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.55f, 0.58f, 1.0f));
+		}
+		else if (hasLight)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.88f, 0.50f, 1.0f));
+		}
 		ImGui::TreeNodeEx((void*)(uintptr_t)e, flags, "%s", label.c_str());
+		if (hasLight)
+		{
+			ImGui::PopStyleColor();
+		}
 
 		const ImVec2 itemMin = ImGui::GetItemRectMin();
 		const ImVec2 itemMax = ImGui::GetItemRectMax();

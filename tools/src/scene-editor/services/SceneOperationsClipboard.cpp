@@ -429,16 +429,7 @@ namespace WeirdEngine::Tools::SceneEd
 			}
 			if (reg.hasComponent<Light2DComponent>(e))
 			{
-				const auto& l = reg.getComponent<Light2DComponent>(e);
-				comps["light2D"] = {
-					{"type", static_cast<uint32_t>(l.type)},
-					{"color", {l.color.r, l.color.g, l.color.b, l.color.a}},
-					{"direction", {l.direction.x, l.direction.y}},
-					{"radius", l.radius},
-					{"coneAngle", l.coneAngle},
-					{"conePenumbra", l.conePenumbra},
-					{"castShadows", l.castShadows},
-				};
+				comps["light2D"] = SceneSerializer::serializeLight2D(reg.getComponent<Light2DComponent>(e));
 			}
 			if (reg.hasComponent<ShapeButton>(e))
 			{
@@ -650,23 +641,9 @@ namespace WeirdEngine::Tools::SceneEd
 
 			if (comps.contains("light2D"))
 			{
-				const auto& lj = comps["light2D"];
 				auto& l = reg.hasComponent<Light2DComponent>(e) ? reg.getComponent<Light2DComponent>(e)
 																: reg.addComponent<Light2DComponent>(e);
-				l.type = static_cast<Light2DType>(lj.value("type", static_cast<uint32_t>(Light2DType::Directional)));
-				if (lj.contains("color") && lj["color"].is_array() && lj["color"].size() >= 4)
-				{
-					l.color = vec4(lj["color"][0].get<float>(), lj["color"][1].get<float>(),
-								   lj["color"][2].get<float>(), lj["color"][3].get<float>());
-				}
-				if (lj.contains("direction") && lj["direction"].is_array() && lj["direction"].size() >= 2)
-				{
-					l.direction = vec2(lj["direction"][0].get<float>(), lj["direction"][1].get<float>());
-				}
-				l.radius = lj.value("radius", 10.0f);
-				l.coneAngle = lj.value("coneAngle", 45.0f);
-				l.conePenumbra = lj.value("conePenumbra", 10.0f);
-				l.castShadows = lj.value("castShadows", true);
+				SceneSerializer::deserializeLight2D(comps["light2D"], l);
 				reg.setComponentDirty(l);
 			}
 

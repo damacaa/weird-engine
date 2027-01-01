@@ -7,6 +7,7 @@
 #include "scene-editor/ui/ContentBrowserView.h"
 #include "scene-editor/ui/HierarchyView.h"
 #include "scene-editor/ui/InspectorView.h"
+#include "scene-editor/ui/LightingEditorView.h"
 #include "scene-editor/ui/MaterialEditorView.h"
 #include "scene-editor/ui/MenuBarView.h"
 #include "scene-editor/ui/ViewportInteraction.h"
@@ -41,6 +42,7 @@ namespace WeirdEngine
 		Tools::SceneEd::HierarchyView m_hierarchy;
 		Tools::SceneEd::MaterialEditorView m_materials;
 		Tools::SceneEd::BackgroundEditorView m_background;
+		Tools::SceneEd::LightingEditorView m_lighting;
 		Tools::SceneEd::InspectorView m_inspector;
 		bool m_wasWindowFocused = true;
 	};

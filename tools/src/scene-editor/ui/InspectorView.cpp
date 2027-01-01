@@ -1,6 +1,7 @@
 #include "scene-editor/ui/InspectorView.h"
 #include "scene-editor/services/ExternalToolsManager.h"
 #include "scene-editor/services/SceneOperations.h"
+#include "scene-editor/ui/LightingEditorView.h"
 #include "scene-editor/ui/MaterialEditorView.h"
 #include "shared/ShapeBindingInspectorWidget.h"
 #include "shared/ShapeEditorUtils.h"
@@ -25,6 +26,7 @@
 #include "weird-renderer/components/SDFRenderer.h"
 #include "weird-renderer/components/Shape.h"
 #include "weird-renderer/components/TextRenderer.h"
+#include "weird-renderer/scene/Light.h"
 
 #include <algorithm>
 #include <array>
@@ -1530,31 +1532,94 @@ namespace WeirdEngine::Tools::SceneEd
 			if (ImGui::CollapsingHeader("Light 2D", ImGuiTreeNodeFlags_DefaultOpen))
 			{
 				auto& light = ctx.registry->getComponent<Light2DComponent>(e);
+				Light2DSlotInfo slotInfo;
+				size_t activeLightCount = 0;
+				LightingEditorView::findLight2DSlot(*ctx.registry, e, slotInfo, activeLightCount);
+
+				if (!slotInfo.hasTransform)
+				{
+					ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.25f, 1.0f), "Missing Transform — light will not render.");
+					if (ImGui::Button("Add Transform", ImVec2(-1.0f, 22.0f)))
+					{
+						auto& t = ctx.registry->addComponent<Transform>(e);
+						t.position = vec3(sceneOps.getCameraCenterWorld(), 0.0f);
+						ctx.registry->setComponentDirty(t);
+						ctx.isSceneDirty = true;
+					}
+				}
+				else if (!slotInfo.active)
+				{
+					ImGui::TextDisabled("Inactive (intensity = 0 or radius = 0)");
+				}
+				else if (slotInfo.slotIndex >= static_cast<int>(WeirdRenderer::MAX_LIGHTS_2D))
+				{
+					ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "Not rendered: %zu active lights (max %zu).",
+									   activeLightCount, WeirdRenderer::MAX_LIGHTS_2D);
+				}
+				else
+				{
+					ImGui::TextDisabled("Slot %d / %zu", slotInfo.slotIndex + 1, WeirdRenderer::MAX_LIGHTS_2D);
+				}
 
 				const char* lightTypes[] = {"Directional", "Point", "Cone"};
 				int typeIdx = static_cast<int>(light.type);
 				if (ImGui::Combo("Light Type", &typeIdx, lightTypes, IM_ARRAYSIZE(lightTypes)))
 				{
 					light.type = static_cast<Light2DType>(typeIdx);
+					if (light.type == Light2DType::Cone)
+					{
+						light.coneAngle = std::clamp(light.coneAngle, 0.5f, 180.0f);
+						light.conePenumbra = std::clamp(light.conePenumbra, 0.0f, light.coneAngle);
+					}
 					ctx.registry->setComponentDirty(light);
 					ctx.isSceneDirty = true;
 				}
 
-				float col[4] = {light.color.r, light.color.g, light.color.b, light.color.a};
-				if (ImGui::ColorEdit4("Color & Intensity", col))
+				float col[3] = {light.color.r, light.color.g, light.color.b};
+				if (ImGui::ColorEdit3("Color", col))
 				{
-					light.color = glm::vec4(col[0], col[1], col[2], col[3]);
+					light.color.r = col[0];
+					light.color.g = col[1];
+					light.color.b = col[2];
+					ctx.registry->setComponentDirty(light);
+					ctx.isSceneDirty = true;
+				}
+
+				if (ImGui::DragFloat("Intensity", &light.color.a, 0.02f, 0.0f, 10.0f, "%.2f"))
+				{
+					light.color.a = std::max(light.color.a, 0.0f);
 					ctx.registry->setComponentDirty(light);
 					ctx.isSceneDirty = true;
 				}
 
 				if (light.type == Light2DType::Directional || light.type == Light2DType::Cone)
 				{
+					const vec2 fallbackDir =
+						(light.type == Light2DType::Cone) ? vec2(0.0f, -1.0f) : vec2(0.70710678f, 0.70710678f);
+					const vec2 normDir = WeirdRenderer::normalizeLightDirection2D(light.direction, fallbackDir);
+					float angleDeg = glm::degrees(std::atan2(normDir.y, normDir.x));
+					if (ImGui::SliderFloat("Angle (deg)", &angleDeg, -180.0f, 180.0f, "%.1f"))
+					{
+						const float rad = glm::radians(angleDeg);
+						light.direction = vec2(std::cos(rad), std::sin(rad));
+						ctx.registry->setComponentDirty(light);
+						ctx.isSceneDirty = true;
+					}
+					if (ImGui::IsItemHovered())
+					{
+						ImGui::SetTooltip(light.type == Light2DType::Directional
+											  ? "Direction toward the light source (sun)."
+											  : "Forward beam direction.");
+					}
+
 					float dir[2] = {light.direction.x, light.direction.y};
 					if (ImGui::DragFloat2("Direction", dir, 0.05f))
 					{
-						if (glm::length(glm::vec2(dir[0], dir[1])) > 0.001f)
-							light.direction = glm::normalize(glm::vec2(dir[0], dir[1]));
+						const vec2 rawDir(dir[0], dir[1]);
+						if (glm::dot(rawDir, rawDir) > 1e-6f)
+						{
+							light.direction = glm::normalize(rawDir);
+						}
 						ctx.registry->setComponentDirty(light);
 						ctx.isSceneDirty = true;
 					}
@@ -1562,8 +1627,9 @@ namespace WeirdEngine::Tools::SceneEd
 
 				if (light.type == Light2DType::Point || light.type == Light2DType::Cone)
 				{
-					if (ImGui::DragFloat("Radius", &light.radius, 0.5f, 0.1f, 1000.0f))
+					if (ImGui::DragFloat("Radius", &light.radius, 0.25f, 0.1f, 1000.0f, "%.2f"))
 					{
+						light.radius = std::max(light.radius, 0.1f);
 						ctx.registry->setComponentDirty(light);
 						ctx.isSceneDirty = true;
 					}
@@ -1571,12 +1637,13 @@ namespace WeirdEngine::Tools::SceneEd
 
 				if (light.type == Light2DType::Cone)
 				{
-					if (ImGui::SliderFloat("Cone Angle", &light.coneAngle, 1.0f, 180.0f))
+					if (ImGui::SliderFloat("Cone Half-Angle", &light.coneAngle, 0.5f, 180.0f, "%.1f deg"))
 					{
+						light.conePenumbra = std::min(light.conePenumbra, light.coneAngle);
 						ctx.registry->setComponentDirty(light);
 						ctx.isSceneDirty = true;
 					}
-					if (ImGui::SliderFloat("Cone Penumbra", &light.conePenumbra, 0.0f, 90.0f))
+					if (ImGui::SliderFloat("Cone Penumbra", &light.conePenumbra, 0.0f, light.coneAngle, "%.1f deg"))
 					{
 						ctx.registry->setComponentDirty(light);
 						ctx.isSceneDirty = true;
@@ -1866,6 +1933,25 @@ namespace WeirdEngine::Tools::SceneEd
 
 		ImGui::Spacing();
 		ImGui::Separator();
+		if (e != ctx.services->render().getCameraEntity() && !ctx.registry->hasComponent<Light2DComponent>(e))
+		{
+			if (ImGui::Button("+ Add Light 2D", ImVec2(-1.0f, 22.0f)))
+			{
+				if (!ctx.registry->hasComponent<Transform>(e))
+				{
+					auto& t = ctx.registry->addComponent<Transform>(e);
+					t.position = vec3(sceneOps.getEntityPosition(e), 0.0f);
+					ctx.registry->setComponentDirty(t);
+				}
+				auto& light = ctx.registry->addComponent<Light2DComponent>(e);
+				light.type = Light2DType::Point;
+				light.color = vec4(1.0f, 0.90f, 0.72f, 1.5f);
+				light.radius = 12.0f;
+				light.castShadows = true;
+				ctx.registry->setComponentDirty(light);
+				ctx.isSceneDirty = true;
+			}
+		}
 		if (ImGui::Button("Delete Entity", ImVec2(-1.0f, 26.0f)))
 		{
 			sceneOps.deleteSelected();

@@ -543,6 +543,7 @@ namespace WeirdEngine::Tools::SceneEd
 
 		const float edgeTol = (worldPerPixel > 0.0f) ? std::clamp(worldPerPixel * 4.0f, 0.03f, 0.18f) : 0.1f;
 		const float markerTol = (worldPerPixel > 0.0f) ? (std::max)(0.35f, worldPerPixel * 10.0f) : 0.35f;
+		const float lightTol = (worldPerPixel > 0.0f) ? (std::max)(0.40f, worldPerPixel * 12.0f) : 0.45f;
 		const bool pickIndividual = m_ctx.selectIndividualClusterEntities || ImGui::GetIO().KeyAlt;
 		const Entity camEntity = m_ctx.services->render().getCameraEntity();
 
@@ -563,6 +564,33 @@ namespace WeirdEngine::Tools::SceneEd
 			res.isDirectInside = directInside;
 			return res;
 		};
+
+		// Light icons sit visually on top of shapes so users can always select and drag them.
+		if (auto lightArray = m_ctx.registry->getComponentArray<Light2DComponent>())
+		{
+			WorldPickResult bestLightHit;
+			float bestLightDist = lightTol;
+			for (size_t i = 0; i < lightArray->getSize(); ++i)
+			{
+				Entity e = lightArray->getEntityAtIdx(i);
+				if (e == camEntity || m_ctx.registry->isEntityDestroyed(e) ||
+					!m_ctx.registry->hasComponent<Transform>(e))
+				{
+					continue;
+				}
+				const vec2 pos(m_ctx.registry->getComponent<Transform>(e).position);
+				const float dist = glm::distance(worldPos, pos);
+				if (dist < bestLightDist)
+				{
+					bestLightDist = dist;
+					bestLightHit = makeHitForEntity(e, false);
+				}
+			}
+			if (bestLightHit.kind != WorldPickResult::Kind::None)
+			{
+				return bestLightHit;
+			}
+		}
 
 		WorldPickResult bestInsideHit;
 		WorldPickResult bestEdgeHit;
@@ -633,7 +661,8 @@ namespace WeirdEngine::Tools::SceneEd
 			for (size_t i = 0; i < transformArray->getSize(); ++i)
 			{
 				Entity e = transformArray->getEntityAtIdx(i);
-				if (e == camEntity || m_ctx.registry->isEntityDestroyed(e) || m_ctx.registry->hasComponent<Shape>(e))
+				if (e == camEntity || m_ctx.registry->isEntityDestroyed(e) || m_ctx.registry->hasComponent<Shape>(e) ||
+					m_ctx.registry->hasComponent<Light2DComponent>(e))
 				{
 					continue;
 				}

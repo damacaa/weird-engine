@@ -3,6 +3,7 @@
 #include "scene-editor/core/EditorContext.h"
 #include "shared/AsyncFileDialog.h"
 #include "UndoHistory.h"
+#include "weird-renderer/components/Light2DComponent.h"
 #include <functional>
 #include <json/json.h>
 #include <string>
@@ -52,6 +53,7 @@ namespace WeirdEngine::Tools::SceneEd
 		Entity spawnDefaultShape(uint16_t shapeType, vec2 pos);
 		Entity spawnCustomShape(const std::string& assetPath, vec2 pos);
 		Entity spawnEmptyEntity(vec2 pos);
+		Entity spawnLight2D(Light2DType type, vec2 pos);
 		void spawnCluster(const std::string& assetPath, vec2 pos);
 		vec2 getCameraCenterWorld() const;
 

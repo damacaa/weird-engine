@@ -1,10 +1,12 @@
 #include "scene-editor/ui/ViewportInteraction.h"
 #include "scene-editor/services/SceneOperations.h"
+#include "scene-editor/ui/LightingEditorView.h"
 #include "shared/ShapeBindingInspectorWidget.h"
 #include "shared/ShapeEditorUtils.h"
 #include "ToolsSession.h"
 #include "UndoHistory.h"
 #include "weird-renderer/components/Light2DComponent.h"
+#include "weird-renderer/scene/Light.h"
 
 #include "weird-engine.h"
 #include "weird-engine/components/ShapeParamBindings.h"
@@ -30,18 +32,214 @@ namespace WeirdEngine::Tools::SceneEd
 		constexpr float kGizmoCenterHitRadiusPx = 8.5f;
 		constexpr float kGizmoHandleDrawRadiusPx = 5.5f;
 		constexpr float kGizmoHandleHoverRadiusPx = 7.5f;
+		constexpr float kLightDirHandlePx = 68.0f;
 		constexpr float kTwoPi = 6.28318530718f;
+
+		vec2 rotateVec2(vec2 v, float angleRad)
+		{
+			const float c = std::cos(angleRad);
+			const float s = std::sin(angleRad);
+			return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+		}
 
 		struct GizmoLayout
 		{
 			bool visible = false;
 			bool isLine = false;
 			bool isVerticalOnly = false;
+			bool isLight = false;
+			Light2DType lightType = Light2DType::Directional;
+			vec2 lightDir{0.70710678f, 0.70710678f};
+			float lightRadius = 10.0f;
+			float lightConeAngleDeg = 45.0f;
 			Entity targetEntity = INVALID_ENTITY;
 			vec2 centerWorld{0.0f, 0.0f};
 			vec2 lineStartWorld{0.0f, 0.0f};
 			vec2 lineEndWorld{0.0f, 0.0f};
 		};
+
+		struct LightHandlesPx
+		{
+			bool hasDir = false;
+			bool hasRadius = false;
+			bool hasCone = false;
+			ImVec2 dirPx{0.0f, 0.0f};
+			ImVec2 radiusPx{0.0f, 0.0f};
+			ImVec2 conePx{0.0f, 0.0f};
+		};
+
+		LightHandlesPx computeLightHandlesPx(const GizmoLayout& layout, const Transform& cam, float winH)
+		{
+			LightHandlesPx h;
+			if (!layout.isLight || cam.position.z == 0.0f)
+			{
+				return h;
+			}
+
+			const ImVec2 centerPx = Shared::worldToImGuiScreen(cam, winH, layout.centerWorld);
+			const float worldPerPixel = (std::max)(1e-5f, std::abs(cam.position.z) / (std::max)(1.0f, winH * 0.5f));
+			const vec2 fallbackDir =
+				(layout.lightType == Light2DType::Cone) ? vec2(0.0f, -1.0f) : vec2(0.70710678f, 0.70710678f);
+			const vec2 dir = WeirdRenderer::normalizeLightDirection2D(layout.lightDir, fallbackDir);
+
+			if (layout.lightType == Light2DType::Directional || layout.lightType == Light2DType::Cone)
+			{
+				h.hasDir = true;
+				h.dirPx = ImVec2(centerPx.x + dir.x * kLightDirHandlePx, centerPx.y - dir.y * kLightDirHandlePx);
+			}
+			if (layout.lightType == Light2DType::Point)
+			{
+				h.hasRadius = true;
+				const vec2 diag(0.70710678f, 0.70710678f);
+				h.radiusPx = Shared::worldToImGuiScreen(cam, winH, layout.centerWorld + diag * layout.lightRadius);
+			}
+			else if (layout.lightType == Light2DType::Cone)
+			{
+				const float halfRad = glm::radians(std::clamp(layout.lightConeAngleDeg, 0.5f, 180.0f));
+				h.hasRadius = true;
+				const vec2 negEdge = rotateVec2(dir, -halfRad);
+				h.radiusPx = Shared::worldToImGuiScreen(cam, winH, layout.centerWorld + negEdge * layout.lightRadius);
+
+				h.hasCone = true;
+				const vec2 posEdge = rotateVec2(dir, halfRad);
+				const float coneLenWorld =
+					std::clamp(layout.lightRadius, worldPerPixel * 48.0f, worldPerPixel * 105.0f);
+				h.conePx = Shared::worldToImGuiScreen(cam, winH, layout.centerWorld + posEdge * coneLenWorld);
+			}
+			return h;
+		}
+
+		ImU32 toLightImColor(const glm::vec4& color, float alphaScale)
+		{
+			const int r = static_cast<int>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f);
+			const int g = static_cast<int>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f);
+			const int b = static_cast<int>(std::clamp(color.b, 0.0f, 1.0f) * 255.0f);
+			const int a = static_cast<int>(std::clamp(alphaScale, 0.0f, 1.0f) * 255.0f);
+			return IM_COL32(r, g, b, a);
+		}
+
+		void drawLight2DGizmo(ImDrawList* dl, const Light2DComponent& light, const Transform& t, const Transform& cam,
+							  float winH, bool selected, bool active, bool overflowed)
+		{
+			const vec2 centerWorld(t.position.x, t.position.y);
+			const ImVec2 c = Shared::worldToImGuiScreen(cam, winH, centerWorld);
+			const float worldPerPixel = (std::max)(1e-5f, std::abs(cam.position.z) / (std::max)(1.0f, winH * 0.5f));
+			const float alphaBase = active ? (selected ? 0.95f : 0.65f) : (selected ? 0.55f : 0.30f);
+			const ImU32 tintCol = overflowed ? IM_COL32(255, 115, 80, static_cast<int>(alphaBase * 255.0f))
+											 : toLightImColor(light.color, alphaBase);
+			const ImU32 rangeCol = overflowed
+									   ? IM_COL32(255, 115, 80, selected ? 180 : 65)
+									   : toLightImColor(light.color, selected ? 0.65f : (active ? 0.22f : 0.10f));
+			const ImU32 darkFill = IM_COL32(18, 22, 30, 210);
+			const vec2 fallbackDir =
+				(light.type == Light2DType::Cone) ? vec2(0.0f, -1.0f) : vec2(0.70710678f, 0.70710678f);
+			const vec2 dir = WeirdRenderer::normalizeLightDirection2D(light.direction, fallbackDir);
+
+			if (light.type == Light2DType::Directional)
+			{
+				const ImVec2 tip(c.x + dir.x * (selected ? kLightDirHandlePx : 36.0f),
+								 c.y - dir.y * (selected ? kLightDirHandlePx : 36.0f));
+				dl->AddLine(c, tip, tintCol, selected ? 2.2f : 1.6f);
+				const vec2 perp(-dir.y, dir.x);
+				const ImVec2 headA(tip.x - dir.x * 8.0f + perp.x * 4.5f, tip.y + dir.y * 8.0f - perp.y * 4.5f);
+				const ImVec2 headB(tip.x - dir.x * 8.0f - perp.x * 4.5f, tip.y + dir.y * 8.0f + perp.y * 4.5f);
+				dl->AddTriangleFilled(tip, headA, headB, tintCol);
+
+				dl->AddCircleFilled(c, 7.5f, darkFill);
+				dl->AddCircleFilled(c, 4.5f, tintCol);
+				for (int i = 0; i < 8; ++i)
+				{
+					const float a = kTwoPi * (static_cast<float>(i) / 8.0f);
+					const float ca = std::cos(a);
+					const float sa = std::sin(a);
+					dl->AddLine(ImVec2(c.x + ca * 8.5f, c.y + sa * 8.5f), ImVec2(c.x + ca * 12.5f, c.y + sa * 12.5f),
+								tintCol, 1.5f);
+				}
+			}
+			else if (light.type == Light2DType::Point)
+			{
+				const float radiusPx = std::max(0.0f, light.radius) / worldPerPixel;
+				if (radiusPx > 4.0f)
+				{
+					constexpr int kSegs = 48;
+					ImVec2 pts[kSegs];
+					for (int i = 0; i < kSegs; ++i)
+					{
+						const float a = kTwoPi * (static_cast<float>(i) / static_cast<float>(kSegs));
+						pts[i] = ImVec2(c.x + std::cos(a) * radiusPx, c.y + std::sin(a) * radiusPx);
+					}
+					if (selected)
+					{
+						Shared::drawDottedPolyline(dl, pts, kSegs, true, rangeCol, 1.6f);
+					}
+					else
+					{
+						dl->AddCircle(c, radiusPx, rangeCol, kSegs, 1.0f);
+					}
+				}
+				dl->AddCircleFilled(c, 8.5f, darkFill);
+				dl->AddCircle(c, 8.5f, tintCol, 0, selected ? 2.2f : 1.5f);
+				dl->AddCircleFilled(c, 4.2f, tintCol);
+			}
+			else // Cone
+			{
+				const float radius = std::max(0.0f, light.radius);
+				const float halfRad = glm::radians(std::clamp(light.coneAngle, 0.5f, 180.0f));
+				const float innerRad =
+					glm::radians(std::max(0.0f, std::clamp(light.coneAngle, 0.5f, 180.0f) - light.conePenumbra));
+				const float radiusPx = radius / worldPerPixel;
+
+				if (radiusPx > 4.0f)
+				{
+					const vec2 sideA = rotateVec2(dir, halfRad);
+					const vec2 sideB = rotateVec2(dir, -halfRad);
+					const ImVec2 endA(c.x + sideA.x * radiusPx, c.y - sideA.y * radiusPx);
+					const ImVec2 endB(c.x + sideB.x * radiusPx, c.y - sideB.y * radiusPx);
+					dl->AddLine(c, endA, rangeCol, selected ? 1.8f : 1.1f);
+					dl->AddLine(c, endB, rangeCol, selected ? 1.8f : 1.1f);
+
+					constexpr int kArcSegs = 28;
+					ImVec2 arcPts[kArcSegs + 1];
+					for (int i = 0; i <= kArcSegs; ++i)
+					{
+						const float tNorm = static_cast<float>(i) / static_cast<float>(kArcSegs);
+						const float a = -halfRad + (2.0f * halfRad) * tNorm;
+						const vec2 p = rotateVec2(dir, a);
+						arcPts[i] = ImVec2(c.x + p.x * radiusPx, c.y - p.y * radiusPx);
+					}
+					if (selected)
+					{
+						Shared::drawDottedPolyline(dl, arcPts, kArcSegs + 1, false, rangeCol, 1.5f);
+						if (innerRad > 0.01f && innerRad < halfRad - 0.01f)
+						{
+							const ImU32 penCol = toLightImColor(light.color, 0.30f);
+							const vec2 inA = rotateVec2(dir, innerRad);
+							const vec2 inB = rotateVec2(dir, -innerRad);
+							dl->AddLine(c, ImVec2(c.x + inA.x * radiusPx, c.y - inA.y * radiusPx), penCol, 1.0f);
+							dl->AddLine(c, ImVec2(c.x + inB.x * radiusPx, c.y - inB.y * radiusPx), penCol, 1.0f);
+						}
+					}
+					else
+					{
+						dl->AddPolyline(arcPts, kArcSegs + 1, rangeCol, 0, 1.0f);
+					}
+				}
+
+				if (selected)
+				{
+					dl->AddLine(c, ImVec2(c.x + dir.x * kLightDirHandlePx, c.y - dir.y * kLightDirHandlePx), tintCol,
+								2.0f);
+				}
+
+				const vec2 perp(-dir.y, dir.x);
+				const ImVec2 nose(c.x + dir.x * 10.0f, c.y - dir.y * 10.0f);
+				const ImVec2 backA(c.x - dir.x * 6.0f + perp.x * 6.5f, c.y + dir.y * 6.0f - perp.y * 6.5f);
+				const ImVec2 backB(c.x - dir.x * 6.0f - perp.x * 6.5f, c.y + dir.y * 6.0f + perp.y * 6.5f);
+				dl->AddTriangleFilled(nose, backA, backB, darkFill);
+				dl->AddTriangle(nose, backA, backB, tintCol, selected ? 2.0f : 1.5f);
+				dl->AddCircleFilled(c, 3.0f, tintCol);
+			}
+		}
 
 		ImVec2 worldToImGuiScreen(const Transform& cam, float winH, vec2 worldPos)
 		{
@@ -161,6 +359,17 @@ namespace WeirdEngine::Tools::SceneEd
 						return layout;
 					}
 				}
+				if (ctx.registry->hasComponent<Light2DComponent>(e) && ctx.registry->hasComponent<Transform>(e))
+				{
+					const auto& lc = ctx.registry->getComponent<Light2DComponent>(e);
+					layout.isLight = true;
+					layout.lightType = lc.type;
+					layout.lightDir = lc.direction;
+					layout.lightRadius = lc.radius;
+					layout.lightConeAngleDeg = lc.coneAngle;
+					layout.centerWorld = vec2(ctx.registry->getComponent<Transform>(e).position);
+					return layout;
+				}
 				layout.centerWorld = sceneOps.getEntityPosition(e);
 				return layout;
 			}
@@ -228,6 +437,23 @@ namespace WeirdEngine::Tools::SceneEd
 			if (distPx(mousePx, centerPx) <= kGizmoCenterHitRadiusPx)
 			{
 				return ViewportGizmoHandle::MoveFree;
+			}
+
+			if (layout.isLight)
+			{
+				const LightHandlesPx lh = computeLightHandlesPx(layout, cam, winH);
+				if (lh.hasDir && distPx(mousePx, lh.dirPx) <= kGizmoHandleHitRadiusPx)
+				{
+					return ViewportGizmoHandle::LightDirection;
+				}
+				if (lh.hasRadius && distPx(mousePx, lh.radiusPx) <= kGizmoHandleHitRadiusPx)
+				{
+					return ViewportGizmoHandle::LightRadius;
+				}
+				if (lh.hasCone && distPx(mousePx, lh.conePx) <= kGizmoHandleHitRadiusPx)
+				{
+					return ViewportGizmoHandle::LightConeAngle;
+				}
 			}
 
 			if (!layout.isVerticalOnly)
@@ -732,6 +958,16 @@ namespace WeirdEngine::Tools::SceneEd
 				ctx.isDragging = true;
 				ctx.dragHasMoved = false;
 			}
+			else if (handleHit == ViewportGizmoHandle::LightDirection ||
+					 handleHit == ViewportGizmoHandle::LightRadius || handleHit == ViewportGizmoHandle::LightConeAngle)
+			{
+				ctx.activeGizmoHandle = handleHit;
+				ctx.gizmoTargetEntity = layout.targetEntity;
+				ctx.dragStartPos = layout.centerWorld;
+				ctx.dragStartMouseWorld = mouseWorld;
+				ctx.isDragging = true;
+				ctx.dragHasMoved = false;
+			}
 			else if (handleHit != ViewportGizmoHandle::None)
 			{
 				beginSelectionDrag(handleHit);
@@ -865,6 +1101,60 @@ namespace WeirdEngine::Tools::SceneEd
 					}
 					const int endpointIdx = (ctx.activeGizmoHandle == ViewportGizmoHandle::LineStart) ? 0 : 1;
 					sceneOps.setLineEndpoint(ctx.gizmoTargetEntity, endpointIdx, targetPos);
+					ctx.isSceneDirty = true;
+				}
+			}
+			else if (ctx.activeGizmoHandle == ViewportGizmoHandle::LightDirection ||
+					 ctx.activeGizmoHandle == ViewportGizmoHandle::LightRadius ||
+					 ctx.activeGizmoHandle == ViewportGizmoHandle::LightConeAngle)
+			{
+				if (ctx.gizmoTargetEntity != INVALID_ENTITY &&
+					ctx.registry->hasComponent<Light2DComponent>(ctx.gizmoTargetEntity) &&
+					ctx.registry->hasComponent<Transform>(ctx.gizmoTargetEntity))
+				{
+					auto& light = ctx.registry->getComponent<Light2DComponent>(ctx.gizmoTargetEntity);
+					const vec2 origin(ctx.registry->getComponent<Transform>(ctx.gizmoTargetEntity).position);
+					const vec2 toMouse = mouseWorld - origin;
+					if (ctx.activeGizmoHandle == ViewportGizmoHandle::LightDirection)
+					{
+						if (glm::dot(toMouse, toMouse) > 1e-6f)
+						{
+							float angle = std::atan2(toMouse.y, toMouse.x);
+							if (io.KeyShift)
+							{
+								const float step = glm::radians(15.0f);
+								angle = std::round(angle / step) * step;
+							}
+							light.direction = vec2(std::cos(angle), std::sin(angle));
+						}
+					}
+					else if (ctx.activeGizmoHandle == ViewportGizmoHandle::LightRadius)
+					{
+						float newRadius = glm::length(toMouse);
+						if (ctx.gridSnap && ctx.gridSize > 0.001f)
+						{
+							newRadius = std::round(newRadius / ctx.gridSize) * ctx.gridSize;
+						}
+						light.radius = std::max(0.1f, newRadius);
+					}
+					else
+					{
+						const vec2 dir = WeirdRenderer::normalizeLightDirection2D(light.direction, vec2(0.0f, -1.0f));
+						if (glm::dot(toMouse, toMouse) > 1e-6f)
+						{
+							const vec2 mDir = glm::normalize(toMouse);
+							const float dotVal = std::clamp(glm::dot(dir, mDir), -1.0f, 1.0f);
+							float deg = glm::degrees(std::acos(dotVal));
+							if (io.KeyShift)
+							{
+								deg = std::round(deg / 5.0f) * 5.0f;
+							}
+							light.coneAngle = std::clamp(deg, 0.5f, 180.0f);
+							light.conePenumbra = std::min(light.conePenumbra, light.coneAngle);
+						}
+					}
+					ctx.registry->setComponentDirty(light);
+					ctx.dragHasMoved = true;
 					ctx.isSceneDirty = true;
 				}
 			}
@@ -1069,10 +1359,29 @@ namespace WeirdEngine::Tools::SceneEd
 					dl->AddLine(ImVec2(c.x, c.y - halfH * 2.0f), ImVec2(c.x, c.y + halfH * 2.0f), emptyGizmoCol, 1.5f);
 				}
 			}
+
+			// Draw 2D light gizmos (unselected and selected)
+			const auto lightSlots = LightingEditorView::collectLight2DSlots(*ctx.registry);
+			for (const auto& info : lightSlots)
+			{
+				if (!info.hasTransform || ctx.registry->isEntityDestroyed(info.entity))
+				{
+					continue;
+				}
+				const auto& light = ctx.registry->getComponent<Light2DComponent>(info.entity);
+				const auto& t = ctx.registry->getComponent<Transform>(info.entity);
+				const bool isSel = drawEntities.count(info.entity) > 0;
+				const bool isOverflow = info.active && info.slotIndex >= static_cast<int>(WeirdRenderer::MAX_LIGHTS_2D);
+				drawLight2DGizmo(dl, light, t, cam, winH, isSel, info.active, isOverflow);
+			}
 		}
 
 		for (Entity e : drawEntities)
 		{
+			if (ctx.registry->hasComponent<Light2DComponent>(e) && ctx.registry->hasComponent<Transform>(e))
+			{
+				continue;
+			}
 			if (ctx.registry->hasComponent<Shape>(e))
 			{
 				const auto& s = ctx.registry->getComponent<Shape>(e);
@@ -1190,6 +1499,29 @@ namespace WeirdEngine::Tools::SceneEd
 																			 : IM_COL32(240, 248, 255, 245));
 				drawHandleCircle(dl, centerPx, freeHot ? kGizmoHandleHoverRadiusPx : kGizmoHandleDrawRadiusPx,
 								 centerCol, darkFill);
+
+				if (layout.isLight)
+				{
+					const LightHandlesPx lh = computeLightHandlesPx(layout, cam, winH);
+					if (lh.hasDir)
+					{
+						const bool dirHot = (highlight == ViewportGizmoHandle::LightDirection);
+						drawHandleCircle(dl, lh.dirPx, dirHot ? kGizmoHandleHoverRadiusPx : kGizmoHandleDrawRadiusPx,
+										 dirHot ? hotRing : IM_COL32(255, 215, 95, 250), darkFill);
+					}
+					if (lh.hasRadius)
+					{
+						const bool radHot = (highlight == ViewportGizmoHandle::LightRadius);
+						drawHandleCircle(dl, lh.radiusPx, radHot ? kGizmoHandleHoverRadiusPx : kGizmoHandleDrawRadiusPx,
+										 radHot ? hotRing : IM_COL32(130, 225, 255, 245), darkFill);
+					}
+					if (lh.hasCone)
+					{
+						const bool coneHot = (highlight == ViewportGizmoHandle::LightConeAngle);
+						drawHandleCircle(dl, lh.conePx, coneHot ? kGizmoHandleHoverRadiusPx : kGizmoHandleDrawRadiusPx,
+										 coneHot ? hotRing : IM_COL32(255, 165, 95, 245), darkFill);
+					}
+				}
 			}
 		}
 
@@ -1599,6 +1931,11 @@ namespace WeirdEngine::Tools::SceneEd
 					if (ImGui::MenuItem("Empty Entity"))
 					{
 						sceneOps.spawnEmptyEntity(spawnPos);
+					}
+					if (ImGui::BeginMenu("Light 2D"))
+					{
+						LightingEditorView::renderLight2DCreationMenuItems(spawnPos, sceneOps);
+						ImGui::EndMenu();
 					}
 					const auto& clusterAssets = ctx.project.getClusters();
 					if (ImGui::BeginMenu("Clusters"))

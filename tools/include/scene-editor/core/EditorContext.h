@@ -55,7 +55,10 @@ namespace WeirdEngine::Tools::SceneEd
 		MoveX,
 		MoveY,
 		LineStart,
-		LineEnd
+		LineEnd,
+		LightDirection,
+		LightRadius,
+		LightConeAngle
 	};
 
 	struct EditorContext

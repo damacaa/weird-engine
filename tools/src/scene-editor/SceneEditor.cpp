@@ -4,7 +4,6 @@
 #include "weird-engine/components/Transform.h"
 #include "weird-engine/SceneSerializer.h"
 #include "weird-engine/systems/ShapeBindingSystem.h"
-#include "weird-renderer/components/Light2DComponent.h"
 
 #include <algorithm>
 #include <chrono>
@@ -31,7 +30,6 @@ namespace WeirdEngine
 		m_context.uiRenderContext = &m_UIRenderContext;
 
 		services.render().setWorldSmoothFactor(0.5f);
-		m_context.registry->registerComponent<Light2DComponent>();
 
 		// Turn OFF debug input so clicking in the viewport does NOT spawn physics test balls!
 		m_context.services->debug().setDebugInput(false);
@@ -790,6 +788,11 @@ namespace WeirdEngine
 					if (ImGui::BeginTabItem("Background"))
 					{
 						m_background.renderBackgroundTab(m_context);
+						ImGui::EndTabItem();
+					}
+					if (ImGui::BeginTabItem("Lighting"))
+					{
+						m_lighting.renderLightingTab(m_context, m_sceneOps);
 						ImGui::EndTabItem();
 					}
 					ImGui::EndTabBar();

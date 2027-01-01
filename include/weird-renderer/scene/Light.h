@@ -34,6 +34,7 @@ namespace WeirdEngine
 			float radius = 10.0f;
 			float coneAngle = 0.785398f;	// Radians (45 deg)
 			float conePenumbra = 0.174533f; // Radians (10 deg)
+			float coneTilt = 0.174533f;		// Radians (10 deg)
 			uint32_t castShadows = 1;
 		};
 

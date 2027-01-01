@@ -2081,7 +2081,7 @@ namespace
 			l2d.ambientColor = vec3(0.2f, 0.3f, 0.4f);
 			l2d.ambientIntensity = 0.65f;
 			l2d.enableShadows = false;
-			l2d.enableLongShadows = true;
+			l2d.enableFullShadows = true;
 			l2d.autoShadowTint = false;
 			l2d.shadowTint = vec3(0.5f, 0.6f, 0.9f);
 
@@ -2115,6 +2115,7 @@ namespace
 			cone.radius = 22.0f;
 			cone.coneAngle = 30.0f;
 			cone.conePenumbra = 55.0f;
+			cone.coneTilt = 18.0f;
 			cone.castShadows = true;
 			scene.services->names().setName(coneEnt, "spot");
 
@@ -2133,7 +2134,7 @@ namespace
 			require(std::abs(l2d.ambientColor.r - 0.2f) < 1e-4f && std::abs(l2d.ambientColor.g - 0.3f) < 1e-4f &&
 						std::abs(l2d.ambientColor.b - 0.4f) < 1e-4f && std::abs(l2d.ambientIntensity - 0.65f) < 1e-4f,
 					"Ambient lighting2D settings must round-trip.");
-			require(!l2d.enableShadows && l2d.enableLongShadows && !l2d.autoShadowTint &&
+			require(!l2d.enableShadows && l2d.enableFullShadows && !l2d.autoShadowTint &&
 						std::abs(l2d.shadowTint.b - 0.9f) < 1e-4f,
 					"Shadow lighting2D settings must round-trip.");
 
@@ -2154,9 +2155,9 @@ namespace
 
 			const auto& spotL = reg.getComponent<Light2DComponent>(spot);
 			require(spotL.type == Light2DType::Cone && std::abs(spotL.coneAngle - 30.0f) < 1e-4f &&
-						std::abs(spotL.conePenumbra - 30.0f) < 1e-4f && std::abs(spotL.direction.x - 0.6f) < 1e-4f &&
-						std::abs(spotL.direction.y - (-0.8f)) < 1e-4f,
-					"Cone light must normalize direction and clamp penumbra <= coneAngle.");
+						std::abs(spotL.conePenumbra - 30.0f) < 1e-4f && std::abs(spotL.coneTilt - 18.0f) < 1e-4f &&
+						std::abs(spotL.direction.x - 0.6f) < 1e-4f && std::abs(spotL.direction.y - (-0.8f)) < 1e-4f,
+					"Cone light must normalize direction, preserve tilt, and clamp penumbra <= coneAngle.");
 
 			// Verify RenderSystem skips inactive light and orders Directional before local lights deterministically
 			std::vector<WeirdRenderer::DrawCommand> drawQueue;
@@ -2168,7 +2169,8 @@ namespace
 			require(lights2D[0].type == 0u && lights2D[1].type == 2u,
 					"RenderSystem must sort Directional light ahead of local lights.");
 			require(std::abs(lights2D[1].coneAngle - glm::radians(30.0f)) < 1e-4f &&
-						std::abs(lights2D[1].conePenumbra - glm::radians(30.0f)) < 1e-4f,
+						std::abs(lights2D[1].conePenumbra - glm::radians(30.0f)) < 1e-4f &&
+						std::abs(lights2D[1].coneTilt - glm::radians(18.0f)) < 1e-4f,
 					"RenderSystem must convert clamped cone angles to radians.");
 
 			// Add 8 more point lights so total active lights > MAX_LIGHTS_2D and verify directional stays first

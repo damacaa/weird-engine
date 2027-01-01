@@ -672,6 +672,7 @@ namespace WeirdEngine::Tools::SceneEd
 				light.radius = 18.0f;
 				light.coneAngle = 35.0f;
 				light.conePenumbra = 10.0f;
+				light.coneTilt = 10.0f;
 				break;
 		}
 		m_ctx.registry->setComponentDirty(light);

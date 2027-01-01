@@ -34,6 +34,7 @@ namespace WeirdEngine
 			{"radius", light.radius},
 			{"coneAngle", light.coneAngle},
 			{"conePenumbra", light.conePenumbra},
+			{"coneTilt", light.coneTilt},
 			{"castShadows", light.castShadows},
 		};
 	}
@@ -59,6 +60,7 @@ namespace WeirdEngine
 		light.radius = std::max(lj.value("radius", 10.0f), 0.0f);
 		light.coneAngle = std::clamp(lj.value("coneAngle", 45.0f), 0.5f, 180.0f);
 		light.conePenumbra = std::clamp(lj.value("conePenumbra", 10.0f), 0.0f, light.coneAngle);
+		light.coneTilt = std::clamp(lj.value("coneTilt", 10.0f), 0.0f, 45.0f);
 		light.castShadows = lj.value("castShadows", true);
 	}
 
@@ -531,7 +533,7 @@ namespace WeirdEngine
 				{"ambientColor", {l2d.ambientColor.r, l2d.ambientColor.g, l2d.ambientColor.b}},
 				{"ambientIntensity", l2d.ambientIntensity},
 				{"enableShadows", l2d.enableShadows},
-				{"enableLongShadows", l2d.enableLongShadows},
+				{"enableFullShadows", l2d.enableFullShadows},
 				{"autoShadowTint", l2d.autoShadowTint},
 				{"shadowTint", {l2d.shadowTint.r, l2d.shadowTint.g, l2d.shadowTint.b}},
 			};
@@ -1540,7 +1542,7 @@ namespace WeirdEngine
 			}
 			l2d.ambientIntensity = std::max(lj.value("ambientIntensity", l2d.ambientIntensity), 0.0f);
 			l2d.enableShadows = lj.value("enableShadows", l2d.enableShadows);
-			l2d.enableLongShadows = lj.value("enableLongShadows", l2d.enableLongShadows);
+			l2d.enableFullShadows = lj.value("enableFullShadows", l2d.enableFullShadows);
 			l2d.autoShadowTint = lj.value("autoShadowTint", l2d.autoShadowTint);
 			if (lj.contains("shadowTint") && lj["shadowTint"].is_array() && lj["shadowTint"].size() >= 3)
 			{

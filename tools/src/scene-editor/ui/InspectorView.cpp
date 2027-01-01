@@ -1570,6 +1570,7 @@ namespace WeirdEngine::Tools::SceneEd
 					{
 						light.coneAngle = std::clamp(light.coneAngle, 0.5f, 180.0f);
 						light.conePenumbra = std::clamp(light.conePenumbra, 0.0f, light.coneAngle);
+						light.coneTilt = std::clamp(light.coneTilt, 0.0f, 45.0f);
 					}
 					ctx.registry->setComponentDirty(light);
 					ctx.isSceneDirty = true;
@@ -1647,6 +1648,16 @@ namespace WeirdEngine::Tools::SceneEd
 					{
 						ctx.registry->setComponentDirty(light);
 						ctx.isSceneDirty = true;
+					}
+					if (ImGui::SliderFloat("Cone Tilt", &light.coneTilt, 0.0f, 45.0f, "%.1f deg"))
+					{
+						ctx.registry->setComponentDirty(light);
+						ctx.isSceneDirty = true;
+					}
+					if (ImGui::IsItemHovered())
+					{
+						ImGui::SetTooltip("Elevation tilt into the 2D plane (0 = sharp flat cone, higher = softer "
+										  "rounded origin).");
 					}
 				}
 

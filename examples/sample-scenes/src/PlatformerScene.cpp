@@ -24,12 +24,6 @@ namespace PlatformerSceneNamespace
 		services.debug().setDebugInput(false);
 		services.debug().setDebugFly(false);
 
-		auto& background = services.render().getBackground();
-		background.type = BackgroundType::Sky;
-		background.primaryColor = vec4(0.2f, 0.55f, 0.9f, 1.0f);
-		background.secondaryColor = vec4(0.4f, 0.75f, 0.85f, 1.0f);
-		background.scale = 0.2f;
-
 		services.physics().setGravity(-25.0f);
 		services.physics().setDamping(0.02f);
 		services.physics().setFriction(0.5f);

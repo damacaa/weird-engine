@@ -67,7 +67,6 @@ namespace WeirdEngine
 			worldConfig.isUI = false;
 			worldConfig.transparentBackground = m_transparentBackground;
 			worldConfig.enableShadows = settings.enable2DLigthing;
-			worldConfig.enableLongShadows = settings.enableLongShadows;
 			worldConfig.enableJfaNormals = settings.enable2DLigthing;
 			worldConfig.enableSubsurfaceScattering = settings.enable2DLigthing;
 			worldConfig.sssStrength = settings.sssStrength;
@@ -100,7 +99,6 @@ namespace WeirdEngine
 			uiConfig.isUI = true;
 			uiConfig.transparentBackground = m_transparentBackground;
 			uiConfig.enableShadows = false;
-			uiConfig.enableLongShadows = false;
 			uiConfig.enableJfaNormals = settings.enable2DLigthing;
 			uiConfig.enableSubsurfaceScattering = true;
 			uiConfig.sssStrength = 3.0f;
@@ -252,7 +250,7 @@ namespace WeirdEngine
 
 						if (ImGui::BeginTabItem("Renderer"))
 						{
-							m_worldPipeline->showDebugUI();
+							m_worldPipeline->showDebugUI(&scene.getLighting2D());
 							m_uiPipeline->showDebugUI();
 							m_3DWorldPipeline->showDebugUI();
 							m_meshPipeline->showDebugUI();

@@ -854,7 +854,15 @@ namespace WeirdEngine
 				ImGui::ColorEdit3("Ambient Color", &m_lighting2D.ambientColor[0]);
 				ImGui::DragFloat("Ambient Intensity", &m_lighting2D.ambientIntensity, 0.02f, 0.0f, 5.0f, "%.2f");
 				ImGui::Checkbox("Enable Shadows", &m_lighting2D.enableShadows);
-				ImGui::Checkbox("Long Shadows", &m_lighting2D.enableLongShadows);
+				if (!m_lighting2D.enableShadows)
+				{
+					ImGui::BeginDisabled();
+				}
+				ImGui::Checkbox("Full Shadows", &m_lighting2D.enableFullShadows);
+				if (!m_lighting2D.enableShadows)
+				{
+					ImGui::EndDisabled();
+				}
 				ImGui::Checkbox("Auto Shadow Tint", &m_lighting2D.autoShadowTint);
 				if (!m_lighting2D.autoShadowTint)
 				{

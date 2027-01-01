@@ -69,6 +69,7 @@ namespace WeirdEngine
 
 					const float clampedAngleDeg = std::clamp(lc.coneAngle, 0.5f, 180.0f);
 					const float clampedPenumbraDeg = std::clamp(lc.conePenumbra, 0.0f, clampedAngleDeg);
+					const float clampedTiltDeg = std::clamp(lc.coneTilt, 0.0f, 45.0f);
 					const uint32_t typeIdx = static_cast<uint32_t>(lc.type);
 
 					WeirdRenderer::Light2D light;
@@ -82,6 +83,7 @@ namespace WeirdEngine
 					light.radius = std::max(lc.radius, 0.0f);
 					light.coneAngle = glm::radians(clampedAngleDeg);
 					light.conePenumbra = glm::radians(clampedPenumbraDeg);
+					light.coneTilt = glm::radians(clampedTiltDeg);
 					light.castShadows = lc.castShadows ? 1u : 0u;
 
 					orderedLights.push_back({lc.type == Light2DType::Directional ? 0u : 1u, mOwner.id, light});

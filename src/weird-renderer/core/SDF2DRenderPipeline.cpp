@@ -60,7 +60,7 @@ namespace WeirdEngine
 
 		bool SDF2DRenderPipeline::shouldRunJfa() const
 		{
-			return m_config.enableJfaNormals || (m_effectiveShadowsEnabled && m_effectiveLongShadows) ||
+			return m_config.enableJfaNormals || (m_effectiveShadowsEnabled && m_effectiveFullShadows) ||
 				   m_config.debugLightingDistanceField || m_config.debugNormals;
 		}
 
@@ -78,7 +78,7 @@ namespace WeirdEngine
 			setDefine(m_materialColorShader, "JFA_NORMALS", jfaActive);
 			setDefine(m_lightingShader, "JFA_NORMALS", jfaActive);
 			setDefine(m_lightingShader, "SHADOWS_ENABLED", m_effectiveShadowsEnabled);
-			setDefine(m_lightingShader, "LONG_SHADOWS", m_effectiveLongShadows);
+			setDefine(m_lightingShader, "FULL_SHADOWS", m_effectiveFullShadows);
 			setDefine(m_lightingShader, "SUBSURFACE_SCATTERING", m_config.enableSubsurfaceScattering);
 			setDefine(m_lightingShader, "REFRACTION", m_config.enableRefraction);
 			setDefine(m_lightingShader, "ANTIALIASING", m_config.enableAntialiasing);
@@ -203,7 +203,7 @@ namespace WeirdEngine
 			m_lightingShader = Shader(SHADERS_PATH "common/screen_plane.vert", SHADERS_PATH "2d/lighting.frag");
 
 			m_effectiveShadowsEnabled = m_config.enableShadows;
-			m_effectiveLongShadows = m_config.enableShadows && m_config.enableLongShadows;
+			m_effectiveFullShadows = false;
 			syncShaderDefines();
 
 			m_shapeTexture = Texture(m_distanceSampleWidth, m_distanceSampleHeight, Texture::TextureType::LinearData);
@@ -460,11 +460,11 @@ namespace WeirdEngine
 											 Texture* backgroundTexture)
 		{
 			const bool shadowsActive = m_config.enableShadows && lighting.enableShadows;
-			const bool longShadowsActive = shadowsActive && lighting.enableLongShadows;
-			if (shadowsActive != m_effectiveShadowsEnabled || longShadowsActive != m_effectiveLongShadows)
+			const bool fullShadowsActive = shadowsActive && lighting.enableFullShadows;
+			if (shadowsActive != m_effectiveShadowsEnabled || fullShadowsActive != m_effectiveFullShadows)
 			{
 				m_effectiveShadowsEnabled = shadowsActive;
-				m_effectiveLongShadows = longShadowsActive;
+				m_effectiveFullShadows = fullShadowsActive;
 				syncShaderDefines();
 			}
 
@@ -484,7 +484,7 @@ namespace WeirdEngine
 					}
 				}
 				applyJumpFloodCorrection(camera, m_effectiveShadowsEnabled &&
-													 (m_effectiveLongShadows || hasShadowedLocalLight));
+													 (m_effectiveFullShadows || hasShadowedLocalLight));
 			}
 
 			upscaleDistance();
@@ -594,7 +594,7 @@ namespace WeirdEngine
 				if (m_config.renderHeight > 0)
 				{
 					float maxSmoothingNorm = 2.0f * (1.0f + overscan) / static_cast<float>(m_config.renderHeight);
-					float aoWorld = (!m_effectiveShadowsEnabled || !m_effectiveLongShadows)
+					float aoWorld = (!m_effectiveShadowsEnabled || !m_effectiveFullShadows)
 										? (absZoom * m_config.ambienOcclusionRadius * 0.001f)
 										: 0.0f;
 					worldSmoothing = std::max(maxSmoothingNorm * 2.0f * absZoom * aspectRatio, aoWorld);
@@ -785,7 +785,7 @@ namespace WeirdEngine
 			if (!m_config.isUI && m_config.renderHeight > 0)
 			{
 				const float maxSmoothingNorm = 2.0f * (1.0f + overscan) / static_cast<float>(m_config.renderHeight);
-				const float aoWorld = (!m_effectiveShadowsEnabled || !m_effectiveLongShadows)
+				const float aoWorld = (!m_effectiveShadowsEnabled || !m_effectiveFullShadows)
 										  ? (absZoom * m_config.ambienOcclusionRadius * 0.001f)
 										  : 0.0f;
 				worldSmoothing = std::max(maxSmoothingNorm * 2.0f * absZoom * aspectRatio, aoWorld);
@@ -1626,6 +1626,7 @@ namespace WeirdEngine
 				m_lightingShader.setUniform(prefix + "radius", std::max(l.radius, 0.0f));
 				m_lightingShader.setUniform(prefix + "coneAngle", l.coneAngle);
 				m_lightingShader.setUniform(prefix + "conePenumbra", l.conePenumbra);
+				m_lightingShader.setUniform(prefix + "coneTilt", l.coneTilt);
 				m_lightingShader.setUniform(prefix + "castShadows", l.castShadows ? 1 : 0);
 			}
 
@@ -1672,7 +1673,7 @@ namespace WeirdEngine
 			Profiler::get().gpuSync();
 		}
 
-		void SDF2DRenderPipeline::showDebugUI()
+		void SDF2DRenderPipeline::showDebugUI(Lighting2DSettings* lighting)
 		{
 #ifndef WEIRD_DISABLE_IMGUI
 			const char* label = m_config.isUI ? "UI Pipeline" : "World Pipeline";
@@ -1709,14 +1710,29 @@ namespace WeirdEngine
 			ImGui::SeparatorText("Shadows");
 			if (ImGui::Checkbox("Shadows", &m_config.enableShadows))
 			{
-				m_effectiveShadowsEnabled = m_config.enableShadows;
-				m_effectiveLongShadows = m_config.enableShadows && m_config.enableLongShadows;
+				const bool sceneShadows = (lighting != nullptr) ? lighting->enableShadows : true;
+				const bool sceneFullShadows = (lighting != nullptr) ? lighting->enableFullShadows : false;
+				m_effectiveShadowsEnabled = m_config.enableShadows && sceneShadows;
+				m_effectiveFullShadows = m_effectiveShadowsEnabled && sceneFullShadows;
 				syncShaderDefines();
 			}
-			if (ImGui::Checkbox("Long Shadows", &m_config.enableLongShadows))
+			if (lighting != nullptr)
 			{
-				m_effectiveLongShadows = m_effectiveShadowsEnabled && m_config.enableLongShadows;
-				syncShaderDefines();
+				const bool shadowsAvailable = m_config.enableShadows && lighting->enableShadows;
+				if (!shadowsAvailable)
+				{
+					ImGui::BeginDisabled();
+				}
+				if (ImGui::Checkbox("Full Shadows", &lighting->enableFullShadows))
+				{
+					m_effectiveShadowsEnabled = shadowsAvailable;
+					m_effectiveFullShadows = shadowsAvailable && lighting->enableFullShadows;
+					syncShaderDefines();
+				}
+				if (!shadowsAvailable)
+				{
+					ImGui::EndDisabled();
+				}
 			}
 
 			ImGui::SeparatorText("Rendering");

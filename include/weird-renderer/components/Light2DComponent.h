@@ -18,6 +18,7 @@ namespace WeirdEngine
 		float radius = 10.0f;							   // Max attenuation radius (Point & Cone)
 		float coneAngle = 45.0f;						   // Cone angle in degrees (Cone lights)
 		float conePenumbra = 10.0f;						   // Soft penumbra angle in degrees (Cone lights)
+		float coneTilt = 10.0f;							   // Z-tilt angle in degrees (Cone lights, 0 = flat 2D)
 		bool castShadows = true;
 	};
 } // namespace WeirdEngine

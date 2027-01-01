@@ -42,6 +42,7 @@ struct Light2D
 	float radius;		// Attenuation radius (Point & Cone)
 	float coneAngle;	// Cone half-angle in radians
 	float conePenumbra; // Cone penumbra angle in radians
+	float coneTilt;		// Cone z-tilt angle in radians (0 = flat 2D)
 	int castShadows;	// 1 = true, 0 = false
 };
 
@@ -253,19 +254,38 @@ float evalLocalLight(Light2D light, vec2 worldPos, out vec2 rd, out float distWo
 
 	if (light.type == 2)
 	{
-		float cosAngle = dot(-rd, coneDir);
 		float outerAngle = clamp(light.coneAngle, 0.0087, 3.14159265);
 		float penumbra = clamp(light.conePenumbra, 0.0, outerAngle);
-		float innerCos = cos(outerAngle - penumbra);
-		float outerCos = cos(outerAngle);
+
+		// Model the cone as originating slightly in front of z = 0 (+z) and tilted into the plane
+		// so its base is smoothly rounded and softly faded instead of pinching to a sharp 2D tip,
+		// while preserving the far-field 2D cone angle and relaxing to 2D as outerAngle -> 180 deg.
+		float coneWeight = 1.0 - smoothstep(1.5707963, 3.14159265, outerAngle);
+		float tiltRad = clamp(light.coneTilt, 0.0, 0.78539816) * coneWeight;
+		float tiltStrength = clamp(2.0 * sin(tiltRad), 0.0, 1.5);
+		float angleScale = 0.55 + 0.45 * smoothstep(0.1396263, 0.6981317, outerAngle);
+		float apexDist = 0.12 * light.radius * angleScale * tiltStrength;
+		float cosTilt = cos(tiltRad);
+
+		float forward = -dot(toLight, coneDir);
+		float fwdProj = forward * cosTilt;
+		float wLen = sqrt(max(distWorld * distWorld + 2.0 * apexDist * fwdProj + apexDist * apexDist, 0.0));
+		float cosAngle = (wLen > 1e-5) ? ((fwdProj + apexDist) / wLen) : 1.0;
+
+		float innerCos = cosTilt * cos(outerAngle - penumbra);
+		float outerCos = cosTilt * cos(outerAngle);
 		float cone = clamp((cosAngle - outerCos) / max(innerCos - outerCos, 1e-4), 0.0, 1.0);
 		factor *= smoothstep(0.0, 1.0, cone);
+
+		float uRamp = (apexDist > 1e-5) ? smoothstep(-0.75 * apexDist, 1.75 * apexDist, forward) : 1.0;
+		float fadeWeight = (1.0 - smoothstep(1.3089969, 2.0943951, outerAngle)) * smoothstep(0.0, 0.35, tiltStrength);
+		factor *= mix(1.0, uRamp, fadeWeight);
 	}
 	return factor;
 }
 
 // Uniform solid SDF soft shadow with continuous per-step distance fade for short shadows,
-// linear overscan hit-position fade for long shadows, and endpoint-tapered penumbra for finite local lights
+// linear overscan hit-position fade for full shadows, and endpoint-tapered penumbra for finite local lights
 float traceSoftShadowIso(vec2 startUV, vec2 unitDirIso, float maxDistIso, float k, float aspectRatio,
 						 float jfaTexelIso, bool fadeWithDistance, bool finiteLight)
 {
@@ -329,7 +349,7 @@ float traceSoftShadowIso(vec2 startUV, vec2 unitDirIso, float maxDistIso, float 
 
 float evalDirectionalShadow(vec2 oUV, vec2 rd, float zoom, float aspectRatio, float overscanScale, float jfaTexelIso)
 {
-#ifdef LONG_SHADOWS
+#ifdef FULL_SHADOWS
 	return traceSoftShadowIso(oUV, rd, 1.45, 14.0, aspectRatio, jfaTexelIso, false, false);
 #else
 	float farIso = min(1.45, SHORT_SHADOW_WORLD_DIST / max(zoom * overscanScale, 1e-4));

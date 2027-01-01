@@ -169,7 +169,7 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			ImGui::BeginDisabled();
 		}
-		if (ImGui::Checkbox("Long Shadows", &lighting.enableLongShadows))
+		if (ImGui::Checkbox("Full Shadows", &lighting.enableFullShadows))
 		{
 			ctx.isSceneDirty = true;
 		}

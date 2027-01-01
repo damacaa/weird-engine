@@ -43,7 +43,6 @@ namespace WeirdEngine
 			float motionBlurBlendSpeed = 25.0f;
 			MotionBlurMethod motionBlurMethod = MotionBlurMethod::AsymmetricDelta;
 			PostProcessSettings postProcess{};
-			bool enableLongShadows = false;
 			vec3 shadowTint = vec3(0.4f, 0.6f, 0.8f);
 			float worldSmoothFactor = 0.5f;
 			float uiSmoothFactor = 3.0f;

@@ -11,7 +11,7 @@
     {"id":9,"shape":{"combination":0,"hasCollisions":false,"layer":10,"material":0,"order":2,"parameters":[0.0,1.149999976158142,0.10000000149011612,0.0,0.0,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Circle"},"shapeParamBindings":[{"entityA":2,"offset":0.0,"param":0,"scale":1.0,"source":"PosX"},{"entityA":2,"offset":0.1499999761581421,"param":1,"scale":1.0,"source":"PosY"}]}
   ],
   "entityTags": [],
-  "lighting2D": {"ambientColor":[1.0,1.0,1.0],"ambientIntensity":1.0,"autoShadowTint":true,"enableLongShadows":false,"enableShadows":true,"shadowTint":[0.6800000071525574,0.7599999904632568,0.8799999952316284]},
+  "lighting2D": {"ambientColor":[1.0,1.0,1.0],"ambientIntensity":1.0,"autoShadowTint":true,"enableFullShadows":false,"enableShadows":true,"shadowTint":[0.6800000071525574,0.7599999904632568,0.8799999952316284]},
   "materials2D": [
     {"color":[0.02500000037252903,0.02500000037252903,0.05000000074505806,1.0],"emission":0.0,"id":0,"name":"default","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
     {"color":[1.0,1.0,1.0,1.0],"emission":0.0,"id":1,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},

@@ -67,6 +67,7 @@ namespace WeirdEngine
 			worldConfig.isUI = false;
 			worldConfig.transparentBackground = m_transparentBackground;
 			worldConfig.enableShadows = settings.enable2DLigthing;
+			worldConfig.enableTransparentShadows = settings.enableTransparentShadows;
 			worldConfig.enableJfaNormals = settings.enable2DLigthing;
 			worldConfig.enableSubsurfaceScattering = settings.enable2DLigthing;
 			worldConfig.sssStrength = settings.sssStrength;
@@ -99,6 +100,7 @@ namespace WeirdEngine
 			uiConfig.isUI = true;
 			uiConfig.transparentBackground = m_transparentBackground;
 			uiConfig.enableShadows = false;
+			uiConfig.enableTransparentShadows = false;
 			uiConfig.enableJfaNormals = settings.enable2DLigthing;
 			uiConfig.enableSubsurfaceScattering = true;
 			uiConfig.sssStrength = 3.0f;

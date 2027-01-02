@@ -35,6 +35,7 @@ namespace WeirdEngine
 				float renderScale = 1.0f;
 				bool isUI; // UI mode: origin at bottom-left, [0,1] UV space, UI-specific distance clamping
 				bool enableShadows;
+				bool enableTransparentShadows = true;
 				bool enableJfaNormals = true;
 				bool enableSubsurfaceScattering = true;
 				float sssStrength = 1.0f;
@@ -125,6 +126,7 @@ namespace WeirdEngine
 			bool m_hasBackgroundHistory = false;
 			bool m_effectiveShadowsEnabled = true;
 			bool m_effectiveFullShadows = false;
+			bool m_hasTransparentMaterials = false;
 			glm::vec3 m_effectiveShadowTint = glm::vec3(0.68f, 0.76f, 0.88f);
 			glm::vec3 m_effectiveAmbientLight = glm::vec3(0.2f);
 

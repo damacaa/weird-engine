@@ -172,11 +172,16 @@ void main()
 			float instantMask = clamp(mask, 0.0, 1.0);
 
 			vec4 currentColor = clamp(texture(t_currentColorTexture, prevTexCoord), 0.0, 1.0);
-			vec4 blendedColor = mix(currentColor, c, alphaBlend);
+			// Ensure temporal blending always advances past FP16 ULP (~0.0005 near 1.0) at high FPS
+			// so opaque materials never stall permanently below 0.995 in RGBA16F history.
+			vec4 colorDiff = c - currentColor;
+			vec4 blendedColor =
+				currentColor + sign(colorDiff) * min(abs(colorDiff), max(abs(colorDiff) * alphaBlend, vec4(0.002)));
 			c = mix(blendedColor, c, instantMask);
 
 			// Preserve HDR emission range during temporal liquid mixing
-			vec4 currentProps = clamp(texture(t_currentPropsTexture, prevTexCoord), vec4(0.0), vec4(64.0, 2.0, 1.0, 1.0));
+			vec4 currentProps =
+				clamp(texture(t_currentPropsTexture, prevTexCoord), vec4(0.0), vec4(64.0, 2.0, 1.0, 1.0));
 			vec4 blendedProps = mix(currentProps, props, alphaBlend);
 			props = mix(blendedProps, props, instantMask);
 		}

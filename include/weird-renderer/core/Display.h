@@ -49,6 +49,7 @@ namespace WeirdEngine
 			float worldAmbientOcclusionStrength = 0.2f;
 			float uiAmbientOcclusionStrength = 0.3f;
 			bool enable2DLigthing = true;
+			bool enableTransparentShadows = true;
 			float sssStrength = 1.0f;
 			float sssRadius = 0.005f;
 			float edgeNormalWidth = 0.024f;

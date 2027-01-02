@@ -79,6 +79,8 @@ namespace WeirdEngine
 			setDefine(m_lightingShader, "JFA_NORMALS", jfaActive);
 			setDefine(m_lightingShader, "SHADOWS_ENABLED", m_effectiveShadowsEnabled);
 			setDefine(m_lightingShader, "FULL_SHADOWS", m_effectiveFullShadows);
+			setDefine(m_lightingShader, "TRANSPARENT_SHADOWS",
+					  m_effectiveShadowsEnabled && m_config.enableTransparentShadows && m_hasTransparentMaterials);
 			setDefine(m_lightingShader, "SUBSURFACE_SCATTERING", m_config.enableSubsurfaceScattering);
 			setDefine(m_lightingShader, "REFRACTION", m_config.enableRefraction);
 			setDefine(m_lightingShader, "ANTIALIASING", m_config.enableAntialiasing);
@@ -459,12 +461,27 @@ namespace WeirdEngine
 											 const BackgroundParams& bgParams, const Lighting2DSettings& lighting,
 											 Texture* backgroundTexture)
 		{
+			bool hasTransparentMaterials = false;
+			if (materials != nullptr)
+			{
+				for (int i = 0; i < 16; ++i)
+				{
+					if (materials[i].color.a < 0.985f)
+					{
+						hasTransparentMaterials = true;
+						break;
+					}
+				}
+			}
+
 			const bool shadowsActive = m_config.enableShadows && lighting.enableShadows;
 			const bool fullShadowsActive = shadowsActive && lighting.enableFullShadows;
-			if (shadowsActive != m_effectiveShadowsEnabled || fullShadowsActive != m_effectiveFullShadows)
+			if (shadowsActive != m_effectiveShadowsEnabled || fullShadowsActive != m_effectiveFullShadows ||
+				hasTransparentMaterials != m_hasTransparentMaterials)
 			{
 				m_effectiveShadowsEnabled = shadowsActive;
 				m_effectiveFullShadows = fullShadowsActive;
+				m_hasTransparentMaterials = hasTransparentMaterials;
 				syncShaderDefines();
 			}
 
@@ -1588,13 +1605,29 @@ namespace WeirdEngine
 		void SDF2DRenderPipeline::applyLighting(const Material2D* materials, const std::vector<Light2D>& lights,
 												const Camera& camera, double time, Texture* backgroundTexture)
 		{
-			(void)materials;
 			PROFILE_SCOPE(m_config.isUI ? "applyLighting (UI)" : "applyLighting (World)");
 
 			m_litSceneRender.bind();
 			invalidateColorAttachment0();
 
 			m_lightingShader.use();
+			if (m_effectiveShadowsEnabled && m_config.enableTransparentShadows && m_hasTransparentMaterials &&
+				materials != nullptr)
+			{
+				glm::vec4 materialShadow[16];
+				for (int i = 0; i < 16; ++i)
+				{
+					const glm::vec3 cLin = glm::pow(
+						glm::clamp(glm::vec3(materials[i].color), glm::vec3(0.0f), glm::vec3(1.0f)), glm::vec3(2.2f));
+					const float a = std::clamp(materials[i].color.a, 0.0f, 1.0f);
+					const float a2 = a * a;
+					const float a4 = a2 * a2;
+					const glm::vec3 chromaAbs = (glm::vec3(1.0f) - cLin) * (1.8f + 14.0f * a);
+					const float opaqueAbs = a2 * a * 10.0f + a4 * a4 * 48.0f;
+					materialShadow[i] = glm::vec4(chromaAbs + glm::vec3(opaqueAbs), a);
+				}
+				m_lightingShader.setUniform("u_materialShadow", materialShadow, 16);
+			}
 			m_lightingShader.setUniform("u_camMatrix", camera.view);
 			m_lightingShader.setUniform("u_time", static_cast<float>(time));
 			m_lightingShader.setUniform("u_resolution", glm::vec2(m_config.renderWidth, m_config.renderHeight));
@@ -1716,23 +1749,27 @@ namespace WeirdEngine
 				m_effectiveFullShadows = m_effectiveShadowsEnabled && sceneFullShadows;
 				syncShaderDefines();
 			}
+			const bool shadowsAvailable = m_config.enableShadows && (lighting == nullptr || lighting->enableShadows);
+			if (!shadowsAvailable)
+			{
+				ImGui::BeginDisabled();
+			}
 			if (lighting != nullptr)
 			{
-				const bool shadowsAvailable = m_config.enableShadows && lighting->enableShadows;
-				if (!shadowsAvailable)
-				{
-					ImGui::BeginDisabled();
-				}
 				if (ImGui::Checkbox("Full Shadows", &lighting->enableFullShadows))
 				{
 					m_effectiveShadowsEnabled = shadowsAvailable;
 					m_effectiveFullShadows = shadowsAvailable && lighting->enableFullShadows;
 					syncShaderDefines();
 				}
-				if (!shadowsAvailable)
-				{
-					ImGui::EndDisabled();
-				}
+			}
+			if (ImGui::Checkbox("Transparent Shadows", &m_config.enableTransparentShadows))
+			{
+				syncShaderDefines();
+			}
+			if (!shadowsAvailable)
+			{
+				ImGui::EndDisabled();
 			}
 
 			ImGui::SeparatorText("Rendering");

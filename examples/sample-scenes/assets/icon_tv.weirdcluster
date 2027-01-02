@@ -1,0 +1,40 @@
+{
+  "background": {"intensity":1.0,"parallax":1.0,"primaryColor":[0.699999988079071,0.699999988079071,0.7099999785423279,1.0],"scale":1.0,"secondaryColor":[0.550000011920929,0.550000011920929,0.5799999833106995,1.0],"type":1},
+  "camera": {"position":[2.359415054321289,0.7431921362876892,11.076743125915527],"rotation":[0.0,0.0,-1.0],"scale":[1.0,1.0,1.0]},
+  "clusters": [],
+  "entities": [
+    {"id":1,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":9,"parameters":[2.0624260902404785,-2.7940497398376465,3.112314224243164,-2.7940497398376465,0.30000001192092896,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":2,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":7,"parameters":[0.2583494186401367,-2.573028087615967,0.8582944869995117,-2.573028087615967,0.30000001192092896,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":3,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":5,"parameters":[-4.359650611877441,-2.5500102043151855,-3.309762954711914,-2.5500102043151855,0.30000001192092896,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":4,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":3,"parameters":[-2.1978445053100586,6.267650604248047,-0.14828014373779297,4.367684364318848,0.15000000596046448,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":5,"shape":{"combination":1,"hasCollisions":true,"layer":0,"material":0,"order":1,"parameters":[-0.44655704498291016,1.5002307891845703,3.200000047683716,2.549999952316284,0.30000001192092896,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Box"}},
+    {"id":6,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":8,"parameters":[1.7813735008239746,-1.7450013160705566,2.116638660430908,-2.7952284812927246,0.15000000596046448,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":7,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":6,"parameters":[1.1498661041259766,-1.5569801330566406,0.9846363067626953,-2.6072072982788086,0.15000000596046448,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":8,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":4,"parameters":[0.14850616455078125,4.450599670410156,3.1485061645507813,7.350492477416992,0.15000000596046448,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":9,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":2,"parameters":[-3.2491931915283203,-1.3689594268798828,-3.4144229888916016,-2.419186592102051,0.15000000596046448,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Line"}},
+    {"id":10,"shape":{"combination":0,"hasCollisions":true,"layer":0,"material":0,"order":0,"parameters":[0.9756784439086914,1.4449262619018555,5.349999904632568,3.0999999046325684,0.0,0.0,0.0,0.0],"smoothFactor":1.0,"type":"Box"}}
+  ],
+  "entityTags": [],
+  "lighting2D": {"ambientColor":[1.0,1.0,1.0],"ambientIntensity":1.0,"autoShadowTint":true,"enableFullShadows":false,"enableShadows":true,"shadowTint":[0.6800000071525574,0.7599999904632568,0.8799999952316284]},
+  "materials2D": [
+    {"color":[0.02500000037252903,0.02500000037252903,0.05000000074505806,1.0],"emission":0.0,"id":0,"name":"default","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[1.0,1.0,1.0,1.0],"emission":0.0,"id":1,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.48399999737739563,0.48399999737739563,0.5839999914169312,1.0],"emission":0.0,"id":2,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.7519999742507935,0.7620000243186951,0.7799999713897705,1.0],"emission":0.0,"id":3,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.800000011920929,0.20000000298023224,0.20000000298023224,1.0],"emission":0.0,"id":4,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.10000000149011612,0.949999988079071,0.10000000149011612,1.0],"emission":0.0,"id":5,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.15000000596046448,0.25,0.8500000238418579,1.0],"emission":0.0,"id":6,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[1.0,0.8999999761581421,0.20000000298023224,1.0],"emission":0.0,"id":7,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.949999988079071,0.4000000059604645,0.10000000149011612,1.0],"emission":0.0,"id":8,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.5,0.0,1.0,1.0],"emission":0.0,"id":9,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.0,0.8999999761581421,0.8999999761581421,1.0],"emission":0.0,"id":10,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[1.0,0.30000001192092896,0.6000000238418579,1.0],"emission":0.0,"id":11,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.5,1.0,0.5,1.0],"emission":0.0,"id":12,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[1.0,0.5,0.5,1.0],"emission":0.0,"id":13,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.5,0.5,1.0,1.0],"emission":0.0,"id":14,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5},
+    {"color":[0.4000000059604645,0.25,0.10000000149011612,1.0],"emission":0.0,"id":15,"name":"","pattern":0,"patternScale":1.0,"roughness":0.11999999731779099,"secondaryColor":[0.0,0.0,0.0,1.0],"subsurface":0.5}
+  ],
+  "names": [],
+  "physics": {"distanceConstraints":[],"springs":[]},
+  "version": 2
+}

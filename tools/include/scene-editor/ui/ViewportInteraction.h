@@ -12,6 +12,7 @@ namespace WeirdEngine::Tools::SceneEd
 		void handleHotkeys(EditorContext& ctx, SceneOperations& sceneOps);
 		void handleCustomUIShortcuts(EditorContext& ctx, SceneOperations& sceneOps);
 		void handleCameraInput(EditorContext& ctx);
+		void handleArrowKeyNudge(EditorContext& ctx, SceneOperations& sceneOps);
 		void zoomCamera(EditorContext& ctx, float steps);
 		void panCamera(EditorContext& ctx, vec2 screenDelta);
 		void resetCamera(EditorContext& ctx);

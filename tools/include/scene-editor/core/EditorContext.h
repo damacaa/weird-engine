@@ -101,6 +101,8 @@ namespace WeirdEngine::Tools::SceneEd
 		// Drag state
 		bool isDragging = false;
 		bool dragHasMoved = false;
+		bool isArrowNudging = false;
+		float arrowNudgeRepeatTimer = 0.0f;
 		vec2 dragStartMouseWorld{0.0f, 0.0f};
 		vec2 dragStartPos{0.0f, 0.0f};
 		std::unordered_map<Entity, vec2> dragEntityStartPositions;
@@ -234,6 +236,8 @@ namespace WeirdEngine::Tools::SceneEd
 		{
 			isDragging = false;
 			dragHasMoved = false;
+			isArrowNudging = false;
+			arrowNudgeRepeatTimer = 0.0f;
 			dragEntityStartPositions.clear();
 			dragClusterStartPositions.clear();
 			dragEntityOffsets.clear();

@@ -92,6 +92,7 @@ if(WEIRD_TOOLS_SHAPE_EDITOR_ONLY)
     )
     list(APPEND WEIRD_TOOLS_HEADERS
         "${CMAKE_CURRENT_SOURCE_DIR}/include/shared/AsyncFileDialog.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/shared/EditorCameraInput.h"
     )
     message(STATUS "WeirdEditor: Configuring Shape Editor ONLY mode (target: ${WEIRD_TOOLS_TARGET})")
 else()

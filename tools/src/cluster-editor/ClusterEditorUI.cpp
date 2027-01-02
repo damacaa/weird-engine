@@ -1175,7 +1175,7 @@ namespace WeirdEngine::Tools
 			ImGui::BulletText("H: show / hide gizmos");
 			ImGui::BulletText("Esc: cancel pick/link/box-select, clear selection, or return to Select");
 			ImGui::Separator();
-			ImGui::TextWrapped("Right-click drag or middle-click drag pans the camera; mouse wheel zooms. "
+			ImGui::TextWrapped("WASD, right-click drag, or middle-click drag pans the camera; mouse wheel zooms. "
 							   "A quick right-click cancels a pending link or binding pick.");
 			ImGui::Separator();
 			ImGui::BulletText("Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y): undo / redo");
@@ -1317,7 +1317,8 @@ namespace WeirdEngine::Tools
 
 		const float spacing = ImGui::GetStyle().ItemSpacing.x;
 		const float thirdW = (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f;
-		const char* filterLabels[3] = {"All", "Springs", "Distance"};
+		const char* filterLabels[3] = {"All##LinkFilterAll", "Springs##LinkFilterSprings",
+									   "Distance##LinkFilterDistance"};
 		const LinkFilterMode filterModes[3] = {LinkFilterMode::All, LinkFilterMode::Springs, LinkFilterMode::Distance};
 		for (int i = 0; i < 3; ++i)
 		{
@@ -1341,21 +1342,21 @@ namespace WeirdEngine::Tools
 		}
 
 		const float quarterW = (ImGui::GetContentRegionAvail().x - spacing * 3.0f) * 0.25f;
-		if (ImGui::Button("Sel Shown", ImVec2(quarterW, 20.0f)))
+		if (ImGui::Button("Sel Shown##LinkSelShown", ImVec2(quarterW, 20.0f)))
 		{
 			clearBallSelection();
 			clearShapeSelection();
 			selectLinksByFilter(m_linkFilter);
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Springs", ImVec2(quarterW, 20.0f)))
+		if (ImGui::Button("Springs##LinkSelSprings", ImVec2(quarterW, 20.0f)))
 		{
 			clearBallSelection();
 			clearShapeSelection();
 			selectLinksByFilter(LinkFilterMode::Springs);
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Dist", ImVec2(quarterW, 20.0f)))
+		if (ImGui::Button("Dist##LinkSelDist", ImVec2(quarterW, 20.0f)))
 		{
 			clearBallSelection();
 			clearShapeSelection();
@@ -1367,7 +1368,7 @@ namespace WeirdEngine::Tools
 		{
 			ImGui::BeginDisabled();
 		}
-		if (ImGui::Button("Clear", ImVec2(quarterW, 20.0f)))
+		if (ImGui::Button("Clear##LinkSelClear", ImVec2(quarterW, 20.0f)))
 		{
 			clearLinkSelection();
 		}

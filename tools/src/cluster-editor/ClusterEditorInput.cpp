@@ -1,4 +1,5 @@
 #include "cluster-editor/ClusterEditor.h"
+#include "shared/EditorCameraInput.h"
 
 namespace WeirdEngine::Tools
 {
@@ -460,6 +461,11 @@ namespace WeirdEngine::Tools
 			panCamera(vec2(m_tempSvc->input().getMouseDeltaXRaw(), -m_tempSvc->input().getMouseDeltaYRaw()));
 		}
 		m_middleWasDown = middleDown && (m_middleWasDown || inViewport);
+
+		if (Shared::applyWasdCameraMovement2D(*m_tempRegistry, *m_tempSvc))
+		{
+			m_cameraPosition = m_tempRegistry->getComponent<Transform>(m_tempSvc->render().getCameraEntity()).position;
+		}
 	}
 
 	void ClusterEditor::zoomCamera(float steps)

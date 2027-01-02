@@ -1367,7 +1367,7 @@ namespace WeirdEngine::Tools::SceneEd
 		const bool isItemActive = ImGui::IsAnyItemActive();
 		m_wasAnyImGuiItemActive = isItemActive;
 
-		if (m_ctx.isSimulating || m_ctx.isDragging || m_ctx.isBoxSelecting || isItemActive ||
+		if (m_ctx.isSimulating || m_ctx.isDragging || m_ctx.isBoxSelecting || m_ctx.isArrowNudging || isItemActive ||
 			ImGui::IsMouseDown(ImGuiMouseButton_Left))
 		{
 			return;
@@ -1387,8 +1387,9 @@ namespace WeirdEngine::Tools::SceneEd
 
 	void SceneOperations::undo()
 	{
-		if (m_ctx.isSimulating || m_ctx.isDragging || m_ctx.isBoxSelecting || m_ctx.scene == nullptr ||
-			m_ctx.services == nullptr || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))
+		if (m_ctx.isSimulating || m_ctx.isDragging || m_ctx.isBoxSelecting || m_ctx.isArrowNudging ||
+			m_ctx.scene == nullptr || m_ctx.services == nullptr || ImGui::IsAnyItemActive() ||
+			ImGui::IsMouseDown(ImGuiMouseButton_Left))
 		{
 			return;
 		}
@@ -1407,8 +1408,9 @@ namespace WeirdEngine::Tools::SceneEd
 
 	void SceneOperations::redo()
 	{
-		if (m_ctx.isSimulating || m_ctx.isDragging || m_ctx.isBoxSelecting || m_ctx.scene == nullptr ||
-			m_ctx.services == nullptr || ImGui::IsAnyItemActive() || ImGui::IsMouseDown(ImGuiMouseButton_Left))
+		if (m_ctx.isSimulating || m_ctx.isDragging || m_ctx.isBoxSelecting || m_ctx.isArrowNudging ||
+			m_ctx.scene == nullptr || m_ctx.services == nullptr || ImGui::IsAnyItemActive() ||
+			ImGui::IsMouseDown(ImGuiMouseButton_Left))
 		{
 			return;
 		}

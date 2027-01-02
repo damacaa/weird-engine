@@ -1,6 +1,7 @@
 #include "scene-editor/ui/ViewportInteraction.h"
 #include "scene-editor/services/SceneOperations.h"
 #include "scene-editor/ui/LightingEditorView.h"
+#include "shared/EditorCameraInput.h"
 #include "shared/ShapeBindingInspectorWidget.h"
 #include "shared/ShapeEditorUtils.h"
 #include "ToolsSession.h"
@@ -34,6 +35,9 @@ namespace WeirdEngine::Tools::SceneEd
 		constexpr float kGizmoHandleHoverRadiusPx = 7.5f;
 		constexpr float kLightDirHandlePx = 68.0f;
 		constexpr float kTwoPi = 6.28318530718f;
+		constexpr float kArrowNudgeStep = 0.1f;
+		constexpr float kArrowNudgeRepeatDelay = 0.30f;
+		constexpr float kArrowNudgeRepeatRate = 0.05f;
 
 		vec2 rotateVec2(vec2 v, float angleRad)
 		{
@@ -561,7 +565,7 @@ namespace WeirdEngine::Tools::SceneEd
 			return;
 		}
 
-		const bool allowUndo = !ctx.isSimulating && !ctx.isDragging && !ctx.isBoxSelecting &&
+		const bool allowUndo = !ctx.isSimulating && !ctx.isDragging && !ctx.isBoxSelecting && !ctx.isArrowNudging &&
 							   !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left);
 		switch (Tools::pollUndoShortcut(allowUndo))
 		{
@@ -640,34 +644,193 @@ namespace WeirdEngine::Tools::SceneEd
 
 	void ViewportInteraction::handleCameraInput(EditorContext& ctx)
 	{
-		ImGuiIO& io = ImGui::GetIO();
-		if (io.WantCaptureMouse)
+		if (ctx.registry == nullptr || ctx.services == nullptr)
 		{
 			return;
 		}
 
-		// Zoom with scroll wheel
-		float wheel = 0.0f;
-		if (ctx.services->input().getMouseButtonDown(Input::WheelUp))
+		ImGuiIO& io = ImGui::GetIO();
+		if (!io.WantCaptureMouse)
 		{
-			wheel += 1.0f;
-		}
-		if (ctx.services->input().getMouseButtonDown(Input::WheelDown))
-		{
-			wheel -= 1.0f;
-		}
-		if (wheel != 0.0f)
-		{
-			zoomCamera(ctx, wheel);
+			// Zoom with scroll wheel
+			float wheel = 0.0f;
+			if (ctx.services->input().getMouseButtonDown(Input::WheelUp))
+			{
+				wheel += 1.0f;
+			}
+			if (ctx.services->input().getMouseButtonDown(Input::WheelDown))
+			{
+				wheel -= 1.0f;
+			}
+			if (wheel != 0.0f)
+			{
+				zoomCamera(ctx, wheel);
+			}
+
+			// Middle-mouse drag pan
+			bool middleDown = ctx.services->input().getMouseButton(Input::MiddleClick);
+			if (middleDown && ctx.middleWasDown)
+			{
+				panCamera(ctx,
+						  vec2(ctx.services->input().getMouseDeltaXRaw(), -ctx.services->input().getMouseDeltaYRaw()));
+			}
+			ctx.middleWasDown = middleDown;
 		}
 
-		// Middle-mouse drag pan
-		bool middleDown = ctx.services->input().getMouseButton(Input::MiddleClick);
-		if (middleDown && ctx.middleWasDown)
+		// WASD camera movement
+		const bool modalBlocking = !ctx.project.isOpen() || ctx.unsavedPrompt.isOpenOrPending() ||
+								   ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+		if (!modalBlocking)
 		{
-			panCamera(ctx, vec2(ctx.services->input().getMouseDeltaXRaw(), -ctx.services->input().getMouseDeltaYRaw()));
+			Shared::applyWasdCameraMovement2D(*ctx.registry, *ctx.services);
 		}
-		ctx.middleWasDown = middleDown;
+	}
+
+	void ViewportInteraction::handleArrowKeyNudge(EditorContext& ctx, SceneOperations& sceneOps)
+	{
+		auto resetNudge = [&]()
+		{
+			ctx.isArrowNudging = false;
+			ctx.arrowNudgeRepeatTimer = 0.0f;
+		};
+
+		if (ctx.registry == nullptr || ctx.services == nullptr)
+		{
+			resetNudge();
+			return;
+		}
+
+		const ImGuiIO& io = ImGui::GetIO();
+		const auto& input = ctx.services->input();
+		const bool modalBlocking = !ctx.project.isOpen() || ctx.unsavedPrompt.isOpenOrPending() ||
+								   ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+		const bool modifierBlocked =
+			io.KeyCtrl || io.KeyAlt || io.KeySuper || input.getKey(Input::LeftCtrl) || input.getKey(Input::LeftAlt);
+		if (modalBlocking || io.WantCaptureKeyboard || io.WantTextInput || ImGui::IsAnyItemActive() ||
+			modifierBlocked || ctx.isDragging || ctx.isBoxSelecting || ctx.bindingPick.active)
+		{
+			resetNudge();
+			return;
+		}
+
+		const Entity camEntity = ctx.services->render().getCameraEntity();
+		if (camEntity == INVALID_ENTITY || !ctx.registry->hasComponent<Transform>(camEntity))
+		{
+			resetNudge();
+			return;
+		}
+
+		const auto& cam = ctx.registry->getComponent<Transform>(camEntity);
+		const GizmoLayout layout = computeActiveGizmoLayout(ctx, sceneOps, cam);
+		if (!layout.visible)
+		{
+			resetNudge();
+			return;
+		}
+
+		const bool upDown = input.getKeyDown(Input::Up);
+		const bool downDown = input.getKeyDown(Input::Down);
+		const bool leftDown = input.getKeyDown(Input::Left);
+		const bool rightDown = input.getKeyDown(Input::Right);
+
+		const bool upHeld = input.getKey(Input::Up);
+		const bool downHeld = input.getKey(Input::Down);
+		const bool leftHeld = input.getKey(Input::Left);
+		const bool rightHeld = input.getKey(Input::Right);
+
+		const bool anyDown = upDown || downDown || leftDown || rightDown;
+		const bool anyHeld = upHeld || downHeld || leftHeld || rightHeld;
+		if (!anyHeld)
+		{
+			resetNudge();
+			return;
+		}
+
+		vec2 dir(0.0f, 0.0f);
+		if (anyDown)
+		{
+			if (rightDown)
+			{
+				dir.x += 1.0f;
+			}
+			if (leftDown)
+			{
+				dir.x -= 1.0f;
+			}
+			if (upDown)
+			{
+				dir.y += 1.0f;
+			}
+			if (downDown)
+			{
+				dir.y -= 1.0f;
+			}
+			ctx.arrowNudgeRepeatTimer = kArrowNudgeRepeatDelay;
+		}
+		else if (ctx.isArrowNudging)
+		{
+			const float dt = (std::clamp)(ctx.services->time().deltaTime(), 0.0f, Shared::kWasdCameraMaxDelta);
+			ctx.arrowNudgeRepeatTimer -= dt;
+			if (ctx.arrowNudgeRepeatTimer <= 0.0f)
+			{
+				if (rightHeld)
+				{
+					dir.x += 1.0f;
+				}
+				if (leftHeld)
+				{
+					dir.x -= 1.0f;
+				}
+				if (upHeld)
+				{
+					dir.y += 1.0f;
+				}
+				if (downHeld)
+				{
+					dir.y -= 1.0f;
+				}
+				ctx.arrowNudgeRepeatTimer = kArrowNudgeRepeatRate;
+			}
+		}
+
+		if (layout.isVerticalOnly)
+		{
+			dir.x = 0.0f;
+		}
+		if (dir.x == 0.0f && dir.y == 0.0f)
+		{
+			return;
+		}
+
+		const float step = (ctx.gridSnap && ctx.gridSize > 0.001f) ? ctx.gridSize : kArrowNudgeStep;
+		const vec2 delta = dir * step;
+
+		std::unordered_set<Entity> entities;
+		std::unordered_set<uint32_t> clusters;
+		gatherEffectiveSelection(ctx, entities, clusters);
+		if (entities.empty() && clusters.empty())
+		{
+			resetNudge();
+			return;
+		}
+
+		for (Entity e : entities)
+		{
+			sceneOps.setEntityPosition(e, sceneOps.getEntityPosition(e) + delta);
+		}
+		for (uint32_t cId : clusters)
+		{
+			if (auto* c = ctx.services->clusters().getById(cId))
+			{
+				sceneOps.setClusterPosition(cId, c->position + delta);
+			}
+		}
+
+		ctx.isArrowNudging = true;
+		if (!ctx.isSimulating)
+		{
+			ctx.isSceneDirty = true;
+		}
 	}
 
 	void ViewportInteraction::zoomCamera(EditorContext& ctx, float steps)

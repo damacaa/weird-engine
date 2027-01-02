@@ -7,6 +7,7 @@
 #include "shape-editor/services/NodeClipboard.h"
 #include "shape-editor/ui/EditorTheme.h"
 #include "shape-editor/ui/MenuBarView.h"
+#include "shared/EditorCameraInput.h"
 #include <imgui.h>
 
 namespace WeirdEngine::Tools::ShapeEd
@@ -18,6 +19,19 @@ namespace WeirdEngine::Tools::ShapeEd
 								const std::function<void()>& onResetGraph)
 	{
 		bool canvasEdited = false;
+		const ImGuiIO& io = ImGui::GetIO();
+		const bool modalBlocking = externalModalBlocking || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+
+		if (!modalBlocking)
+		{
+			const ImVec2 panDelta = Shared::computeWasdCanvasPanDelta();
+			if (panDelta.x != 0.0f || panDelta.y != 0.0f)
+			{
+				const ImVec2 pan = ImNodes::EditorContextGetPanning();
+				ImNodes::EditorContextResetPanning(ImVec2(pan.x + panDelta.x, pan.y + panDelta.y));
+			}
+		}
+
 		ImNodes::BeginNodeEditor();
 
 		// 0. Auto-sync positions to ImNodes if graph was laid out or preset loaded
@@ -243,8 +257,7 @@ namespace WeirdEngine::Tools::ShapeEd
 		}
 
 		// 5. Delete key handling for selected nodes/links
-		const bool modalBlocking = externalModalBlocking || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-		if (!modalBlocking && !ImGui::GetIO().WantTextInput &&
+		if (!modalBlocking && !io.WantTextInput &&
 			(ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_X)))
 		{
 			int numNodes = ImNodes::NumSelectedNodes();
@@ -279,7 +292,6 @@ namespace WeirdEngine::Tools::ShapeEd
 		}
 
 		// 5b. Copy / paste shortcuts
-		const ImGuiIO& io = ImGui::GetIO();
 		if (!modalBlocking && io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.WantTextInput)
 		{
 			if (ImGui::IsKeyPressed(ImGuiKey_C, false))

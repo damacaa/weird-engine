@@ -194,6 +194,7 @@ namespace WeirdEngine
 		m_viewport.handleCameraInput(m_context);
 		const bool wasDragMoved = m_context.dragHasMoved;
 		m_viewport.handleViewportMouseInput(m_context, m_sceneOps);
+		m_viewport.handleArrowKeyNudge(m_context, m_sceneOps);
 		m_sceneOps.noteViewportDragState(wasDragMoved || m_context.dragHasMoved);
 	}
 
